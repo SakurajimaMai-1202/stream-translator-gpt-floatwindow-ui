@@ -2,7 +2,7 @@
 import AppIcon from '../AppIcon.vue';
 import { useHomeContext } from '../../composables/home/homeContext';
 const {
-  publicPort, lanAddresses, selectedLanHost, isLoopbackHost, activeCopyPath,
+  publicPort, publicServerRunning, publicServerError, lanAddresses, selectedLanHost, isLoopbackHost, activeCopyPath,
   subtitleSharingEnabled, subtitleSharingStatusKnown, isUpdatingSubtitleSharing,
   getPublicBase, copyLink, toggleSubtitleSharing
 } = useHomeContext();
@@ -27,6 +27,17 @@ const {
 
             <div v-if="!subtitleSharingStatusKnown" class="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-200">
               尚未連接字幕分享服務，連線恢復後會顯示實際狀態與分享連結。
+            </div>
+
+            <div v-else-if="subtitleSharingEnabled && !publicServerRunning && publicServerError" role="alert"
+              class="rounded-lg border border-rose-500/20 bg-rose-500/5 p-3 text-xs leading-relaxed text-rose-300">
+              <p class="font-semibold">字幕分享服務無法在連接埠 {{ publicPort }} 啟動。</p>
+              <p class="mt-1 break-words">{{ publicServerError }}</p>
+            </div>
+
+            <div v-else-if="subtitleSharingEnabled && !publicServerRunning"
+              class="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-200">
+              字幕分享服務正在連接埠 {{ publicPort }} 啟動中，請稍候再重新整理頁面。
             </div>
 
             <div v-else-if="subtitleSharingEnabled" class="space-y-2.5">

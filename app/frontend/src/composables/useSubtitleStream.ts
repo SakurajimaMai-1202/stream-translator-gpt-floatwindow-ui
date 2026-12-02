@@ -14,6 +14,7 @@ export interface SubtitleStreamOptions {
 export function useSubtitleStream(options: SubtitleStreamOptions) {
   const subtitles = ref<SubtitleLine[]>([]);
   const status = ref<'connecting' | 'connected' | 'waiting' | 'error'>('connecting');
+  const isConnected = ref(false);
   const statusText = ref('連線中...');
   const scrollToBottom = options.scrollToBottom;
   const typingTimers = new Map<number, ReturnType<typeof setInterval>>();
@@ -86,13 +87,29 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
   let sse: EventSource | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
+  let discoveryController: AbortController | null = null;
+  let connectionGeneration = 0;
+  let disposed = false;
+
+  function closeSource() {
+    const source = sse;
+    sse = null;
+    source?.close();
+    isConnected.value = false;
+  }
+
+  function clearReconnectTimer() {
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
   function getApiBase(): string {
     return `${location.protocol}//${location.host}`;
   }
 
-  async function getActiveTaskId(): Promise<string | null> {
+  async function getActiveTaskId(signal?: AbortSignal): Promise<string | null> {
     try {
-      const res = await fetch(`${getApiBase()}/api/translation/active-task`);
+      const res = await fetch(`${getApiBase()}/api/translation/active-task`, { signal });
       const data = await res.json();
       return data.success ? data.task_id : null;
     } catch {
@@ -101,11 +118,24 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
   }
 
   async function connect() {
-    if (options.transport === 'broadcast') { initSubtitleChannel(); return; }
+    if (disposed) return;
+    if (options.transport === 'broadcast') {
+      if (!subtitleChannel) initSubtitleChannel();
+      return;
+    }
+
+    const generation = ++connectionGeneration;
+    clearReconnectTimer();
+    closeSource();
+    discoveryController?.abort();
+    const controller = typeof AbortController === 'undefined' ? null : new AbortController();
+    discoveryController = controller;
     status.value = 'connecting';
     statusText.value = '取得任務中...';
 
-    const taskId = await getActiveTaskId();
+    const taskId = await getActiveTaskId(controller?.signal);
+    if (disposed || generation !== connectionGeneration) return;
+    discoveryController = null;
     if (!taskId) {
       status.value = 'waiting';
       statusText.value = '等待翻譯任務啟動...';
@@ -113,35 +143,44 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
       return;
     }
 
-    status.value = 'connected';
-    statusText.value = '已連線';
-
+    statusText.value = '正在連線...';
     const url = `${getApiBase()}/api/translation/stream/${taskId}`;
-    sse = new EventSource(url);
+    const source = new EventSource(url);
+    sse = source;
 
-    sse.addEventListener('subtitle', (e: MessageEvent) => {
+    source.onopen = () => {
+      if (sse !== source) return;
+      isConnected.value = true;
+      status.value = 'connected';
+      statusText.value = '已連線';
+    };
+
+    source.addEventListener('subtitle', (e: MessageEvent) => {
+      if (sse !== source) return;
       try {
         const data = JSON.parse(e.data);
         addOrUpdateSubtitle(data);
       } catch {}
     });
 
-    sse.addEventListener('status', (e: MessageEvent) => {
+    source.addEventListener('status', (e: MessageEvent) => {
+      if (sse !== source) return;
       try {
         const data = JSON.parse(e.data);
         if (data.status === 'completed' || data.status === 'error') {
           statusText.value = '任務已結束，重新連線中...';
           status.value = 'waiting';
-          sse?.close();
+          closeSource();
           reconnectTimer = setTimeout(connect, 3000);
         }
       } catch {}
     });
 
-    sse.onerror = () => {
+    source.onerror = () => {
+      if (sse !== source) return;
       status.value = 'error';
       statusText.value = '連線中斷，重連中...';
-      sse?.close();
+      closeSource();
       reconnectTimer = setTimeout(connect, 3000);
     };
   }
@@ -165,7 +204,7 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
     try {
       subtitleChannel = new BroadcastChannel('subtitle-updates');
       subtitleChannel.onmessage = (event) => {
-        addOrUpdateSubtitle(event.data);
+        if (!disposed) addOrUpdateSubtitle(event.data);
       };
       console.log('字幕 BroadcastChannel 已初始化');
     } catch (error) {
@@ -175,10 +214,13 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
 
 
   function dispose() {
-    sse?.close();
-    if (reconnectTimer) clearTimeout(reconnectTimer);
+    disposed = true;
+    discoveryController?.abort();
+    discoveryController = null;
+    closeSource();
+    clearReconnectTimer();
     subtitleChannel?.close();
     clearAllTypingTimers();
   }
-  return { subtitles, status, statusText, typingItemIds, hasPendingText, connect, dispose, clearAllTypingTimers };
+  return { subtitles, status, isConnected, statusText, typingItemIds, hasPendingText, connect, dispose, clearAllTypingTimers };
 }

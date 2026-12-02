@@ -43,6 +43,8 @@ const modelDownloadStore = useModelDownloadStore();
 
 // 公開端口（分享用）
 const publicPort = ref(8765);
+const publicServerRunning = ref<boolean>(true);
+const publicServerError = ref<string>('');
 const lanAddresses = ref<string[]>([]);
 const selectedLanHost = ref<string>('');
 const isLoopbackHost = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
@@ -81,6 +83,8 @@ async function fetchPublicPort() {
     const data = await serverApi.getInfo();
     subtitleSharingStatusKnown.value = true;
     if (data.public_port) publicPort.value = data.public_port;
+    publicServerRunning.value = data.public_server_running ?? true;
+    publicServerError.value = data.public_server_error ?? '';
     lanAddresses.value = data.lan_addresses ?? [];
     if (!lanAddresses.value.includes(selectedLanHost.value)) {
       const preferred = lanAddresses.value.find(ip => ip.startsWith('192.168.'))
@@ -1227,7 +1231,7 @@ provideHomeContext({
   allowedFasterWhisperModels, allowedQwen3AsrModels, allowedParakeetModels, modelDownloadStore, selectedDownloadEngine,
   selectedModelComputeBackend, selectedAsrDownloadTask, selectedAsrModelDownloaded, isConfigReady, handleStart,
   handleStop, openSubtitleWindow, llamaStore, externalFamilyEndpoint, logs,
-  logContainer, publicPort, lanAddresses, selectedLanHost, isLoopbackHost,
+  logContainer, publicPort, publicServerRunning, publicServerError, lanAddresses, selectedLanHost, isLoopbackHost,
   activeCopyPath, subtitleSharingEnabled, subtitleSharingStatusKnown,
   isUpdatingSubtitleSharing, getPublicBase, copyLink, toggleSubtitleSharing,
 });

@@ -1,69 +1,60 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import HomeView from '../views/HomeView.vue';
-import SettingsView from '../views/SettingsView.vue';
-import FloatingSubtitleView from '../views/FloatingSubtitleView.vue';
-import SubtitleSettingsView from '../views/SubtitleSettingsView.vue';
-import MobileSubtitleView from '../views/MobileSubtitleView.vue';
-import DesktopSubtitleView from '../views/DesktopSubtitleView.vue';
-import MainLayout from '../components/MainLayout.vue';
-import LocalTranslationView from '../views/LocalTranslationView.vue';
-import GuideView from '../views/GuideView.vue';
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
       path: '/',
-      component: MainLayout,
+      component: () => import('../components/MainLayout.vue'),
       children: [
         {
           path: '',
           name: 'home',
-          component: HomeView
+          component: () => import('../views/HomeView.vue')
         },
         {
           path: 'settings',
           name: 'settings',
-          component: SettingsView
+          component: () => import('../views/SettingsView.vue')
         },
         {
           path: 'subtitle-style',
           name: 'subtitle-style',
-          component: SubtitleSettingsView
+          component: () => import('../views/SubtitleSettingsView.vue')
         },
         {
           path: 'local-translation',
           name: 'local-translation',
-          component: LocalTranslationView
+          component: () => import('../views/LocalTranslationView.vue')
         },
         { path: 'llm-models', redirect: '/local-translation' },
         { path: 'translation-models', redirect: '/local-translation' },
         {
           path: 'guide',
           name: 'guide',
-          component: GuideView
+          component: () => import('../views/GuideView.vue')
         }
       ]
     },
     {
       path: '/subtitle-settings',
       name: 'subtitle-settings',
-      component: SubtitleSettingsView
+      component: () => import('../views/SubtitleSettingsView.vue')
     },
     {
       path: '/subtitle',
       name: 'subtitle',
-      component: FloatingSubtitleView
+      component: () => import('../views/FloatingSubtitleView.vue')
     },
     {
       path: '/mobile',
       name: 'mobile-subtitle',
-      component: MobileSubtitleView
+      component: () => import('../views/MobileSubtitleView.vue')
     },
     {
       path: '/desktop',
       name: 'desktop-subtitle',
-      component: DesktopSubtitleView
+      component: () => import('../views/DesktopSubtitleView.vue')
     }
   ]
 });

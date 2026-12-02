@@ -98,6 +98,8 @@ export interface HomeContext {
   logs: Ref<string[]>;
   logContainer: Ref<HTMLElement | null>;
   publicPort: Ref<number>;
+  publicServerRunning: Ref<boolean>;
+  publicServerError: Ref<string>;
   lanAddresses: Ref<string[]>;
   selectedLanHost: Ref<string>;
   isLoopbackHost: boolean;

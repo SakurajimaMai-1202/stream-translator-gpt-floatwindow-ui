@@ -84,6 +84,8 @@ export interface TranslationStatus {
 
 export interface ServerInfo {
   public_port: number;
+  public_server_running?: boolean;
+  public_server_error?: string;
   enable_subtitle_sharing: boolean;
   lan_addresses: string[];
   allow_lan_admin?: boolean;

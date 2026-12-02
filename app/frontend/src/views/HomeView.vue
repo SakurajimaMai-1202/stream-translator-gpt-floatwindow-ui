@@ -43,6 +43,9 @@ const modelDownloadStore = useModelDownloadStore();
 
 // 公開端口（分享用）
 const publicPort = ref(8765);
+const lanAddresses = ref<string[]>([]);
+const selectedLanHost = ref<string>('');
+const isLoopbackHost = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
 const activeCopyPath = ref<string | null>(null);
 const subtitleSharingEnabled = ref(true);
 const subtitleSharingStatusKnown = ref(false);
@@ -78,6 +81,14 @@ async function fetchPublicPort() {
     const data = await serverApi.getInfo();
     subtitleSharingStatusKnown.value = true;
     if (data.public_port) publicPort.value = data.public_port;
+    lanAddresses.value = data.lan_addresses ?? [];
+    if (!lanAddresses.value.includes(selectedLanHost.value)) {
+      const preferred = lanAddresses.value.find(ip => ip.startsWith('192.168.'))
+        || lanAddresses.value.find(ip => ip.startsWith('10.'))
+        || lanAddresses.value[0]
+        || '';
+      selectedLanHost.value = preferred;
+    }
     if (typeof data.enable_subtitle_sharing === 'boolean') {
       subtitleSharingEnabled.value = data.enable_subtitle_sharing;
     }
@@ -96,8 +107,10 @@ async function checkSystemDependencies() {
   } catch {}
 }
 function getPublicBase() {
-  const host = location.hostname;
-  return `http://${host}:${publicPort.value}`;
+  const lanHost = selectedLanHost.value || lanAddresses.value[0];
+  const host = isLoopbackHost && lanHost ? lanHost : location.hostname;
+  const urlHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  return `http://${urlHost}:${publicPort.value}`;
 }
 
 async function copyLink(path: string) {
@@ -1164,7 +1177,10 @@ async function handleStop() {
   addLog('停止翻譯系統...');
 
   try {
-    await store.stopTranslation();
+    if (!(await store.stopTranslation())) {
+      addLog(`❌ ${store.errorMessage}`);
+      return;
+    }
     addLog('✅ 翻譯系統已停止');
     await store.syncRunningState();
   } catch (error: any) {
@@ -1211,7 +1227,8 @@ provideHomeContext({
   allowedFasterWhisperModels, allowedQwen3AsrModels, allowedParakeetModels, modelDownloadStore, selectedDownloadEngine,
   selectedModelComputeBackend, selectedAsrDownloadTask, selectedAsrModelDownloaded, isConfigReady, handleStart,
   handleStop, openSubtitleWindow, llamaStore, externalFamilyEndpoint, logs,
-  logContainer, publicPort, activeCopyPath, subtitleSharingEnabled, subtitleSharingStatusKnown,
+  logContainer, publicPort, lanAddresses, selectedLanHost, isLoopbackHost,
+  activeCopyPath, subtitleSharingEnabled, subtitleSharingStatusKnown,
   isUpdatingSubtitleSharing, getPublicBase, copyLink, toggleSubtitleSharing,
 });
 </script>

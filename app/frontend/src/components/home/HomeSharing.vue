@@ -2,7 +2,9 @@
 import AppIcon from '../AppIcon.vue';
 import { useHomeContext } from '../../composables/home/homeContext';
 const {
-  publicPort, activeCopyPath, subtitleSharingEnabled, subtitleSharingStatusKnown, isUpdatingSubtitleSharing, getPublicBase, copyLink, toggleSubtitleSharing
+  publicPort, lanAddresses, selectedLanHost, isLoopbackHost, activeCopyPath,
+  subtitleSharingEnabled, subtitleSharingStatusKnown, isUpdatingSubtitleSharing,
+  getPublicBase, copyLink, toggleSubtitleSharing
 } = useHomeContext();
 </script>
 
@@ -29,6 +31,16 @@ const {
 
             <div v-else-if="subtitleSharingEnabled" class="space-y-2.5">
               <p class="text-white/60 text-xs leading-tight">廣播服務已運行於連接埠 {{ publicPort }}。此連結僅顯示字幕，無設定權限。</p>
+
+              <label v-if="isLoopbackHost && lanAddresses.length > 1" class="flex flex-wrap items-center gap-2 text-xs text-white/70">
+                區域網路 IP
+                <select v-model="selectedLanHost" class="rounded-lg border border-white/15 bg-slate-950 px-2 py-1 text-white">
+                  <option v-for="host in lanAddresses" :key="host" :value="host">{{ host }}</option>
+                </select>
+              </label>
+              <p v-else-if="isLoopbackHost && !lanAddresses.length" class="text-xs leading-relaxed text-amber-200/80">
+                未偵測到區域網路 IP，此連結只能在這台電腦上開啟。
+              </p>
 
               <div class="space-y-2">
                 <!-- 電腦版 -->

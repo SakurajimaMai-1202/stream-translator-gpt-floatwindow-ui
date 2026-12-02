@@ -269,27 +269,27 @@ export const useTranslationStore = defineStore('translation', () => {
     }
   }
 
-  async function stopTranslation() {
+  async function stopTranslation(): Promise<boolean> {
     try {
       if (currentTaskId.value) {
         await translationApi.stop(currentTaskId.value);
       }
     } catch (error: any) {
-      // 即使 API 調用失敗(例如任務已經停止),也要重置本地狀態
-      console.warn('停止翻譯 API 調用失敗:', error.message);
-      // 只有在非 404 錯誤時才顯示錯誤訊息
-      if (!error.message.includes('404')) {
-        errorMessage.value = `停止失敗: ${error.message}`;
+      if (error?.response?.status !== 404) {
+        const message = error?.response?.data?.detail || error?.message || '請再試一次';
+        errorMessage.value = `停止失敗：${message}`;
+        return false;
       }
-    } finally {
-      // 無論 API 調用成功與否,都要重置本地狀態
-      disconnectEventSource();
-      isRunning.value = false;
-      asrReady.value = false;
-      currentUrl.value = '';
-      currentTaskId.value = '';
-      statusMessage.value = '';
     }
+
+    disconnectEventSource();
+    isRunning.value = false;
+    asrReady.value = false;
+    currentUrl.value = '';
+    currentTaskId.value = '';
+    statusMessage.value = '';
+    if (errorMessage.value.startsWith('停止失敗：')) errorMessage.value = '';
+    return true;
   }
 
   async function saveConfigSection(section: string, sectionConfig: any) {

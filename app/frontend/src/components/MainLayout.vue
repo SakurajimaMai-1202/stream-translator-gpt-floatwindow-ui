@@ -222,14 +222,17 @@ watch(() => route.fullPath, () => {
       <template v-else-if="interfaceMode.onboardingStep === 'translation'">
         <div>
           <p class="text-sm font-bold uppercase tracking-widest text-indigo-300">步驟 2／3 · 翻譯方式</p>
-          <h1 id="interface-mode-title" class="mt-2 text-2xl font-bold">你想用哪種方式翻譯？</h1>
-          <p class="mt-2 text-base text-slate-300">可選本機、雲端，或稍後在首頁關閉翻譯只做語音辨識。</p>
+          <h1 id="interface-mode-title" class="mt-2 text-2xl font-bold">你想如何顯示字幕？</h1>
+          <p class="mt-2 text-base text-slate-300">可選本機翻譯、Gemini 雲端翻譯，或只顯示語音辨識的原文。</p>
         </div>
         <div v-if="interfaceMode.hardware?.selected_gpu" class="rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
           偵測到 {{ interfaceMode.hardware.selected_gpu.name }} · {{ interfaceMode.hardware.vram_gb }} GB VRAM
           <span class="ml-2 rounded-full bg-indigo-400/15 px-2 py-1 text-xs text-indigo-200">{{ interfaceMode.hardware.vram_tier_label }}</span>
         </div>
-        <div class="grid gap-4 sm:grid-cols-2">
+        <p v-if="!interfaceMode.hardware" class="rounded-xl border border-amber-400/20 bg-amber-500/10 p-4 text-sm text-amber-200">
+          無法偵測本機翻譯所需的硬體資訊，仍可選擇 Gemini 雲端翻譯或只顯示原文。
+        </p>
+        <div class="grid gap-4 md:grid-cols-3">
           <fieldset :disabled="interfaceMode.busy || !interfaceMode.hardware?.simple_setup.supported" class="min-w-0 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-5 text-left disabled:opacity-45" aria-labelledby="local-translation-title">
             <h2 id="local-translation-title" class="text-lg font-bold">使用這台電腦翻譯</h2>
             <label v-for="option in interfaceMode.hardware?.simple_setup.options ?? []" :key="option.key" class="mt-3 flex items-start gap-2 text-sm">
@@ -250,6 +253,11 @@ watch(() => route.fullPath, () => {
             <input v-model="interfaceMode.googleApiKey" type="password" autocomplete="off" placeholder="貼上 API Key" class="mt-3 w-full rounded-lg border border-white/20 bg-slate-950 px-3 py-2 text-sm text-white" />
             <button :disabled="interfaceMode.busy || !interfaceMode.googleApiKey.trim()" class="mt-3 w-full rounded-lg bg-indigo-500 px-4 py-2 text-sm font-bold disabled:opacity-45" @click="interfaceMode.configureCloud()">測試並繼續</button>
             <p class="mt-2 text-xs text-white/45">預設模型：gemini-2.5-flash-lite</p>
+          </div>
+          <div class="rounded-2xl border border-cyan-400/40 bg-cyan-500/10 p-5">
+            <h2 class="text-lg font-bold">只顯示原文（不翻譯，免 API Key）</h2>
+            <p class="mt-2 text-sm text-slate-300">使用這台電腦辨識語音並產生原文字幕。</p>
+            <button :disabled="interfaceMode.busy" class="mt-3 w-full rounded-lg bg-cyan-700 px-4 py-2 text-sm font-bold disabled:opacity-45" @click="interfaceMode.configureTranscriptOnly()">繼續設定</button>
           </div>
         </div>
         <button class="text-sm text-slate-300 underline" @click="interfaceMode.backToModeChoice()">返回選擇介面</button>
@@ -330,7 +338,7 @@ watch(() => route.fullPath, () => {
         <button type="button" class="rounded-lg border border-amber-400/40 px-4 py-2 text-sm font-bold text-amber-100 focus-visible:outline-none" @click="interfaceMode.cancelPreparation()">取消模型下載</button>
       </div>
       <div v-if="interfaceMode.pendingMode && !interfaceMode.busy && interfaceMode.error && interfaceMode.onboardingStep === 'translation'" class="flex flex-wrap gap-2">
-        <button class="rounded-lg border px-4 py-2" @click="interfaceMode.translationChoice === 'local' ? interfaceMode.configureLocal() : interfaceMode.translationChoice === 'cloud' ? interfaceMode.configureCloud() : undefined">重試準備環境</button>
+        <button class="rounded-lg border px-4 py-2" @click="interfaceMode.translationChoice === 'local' ? interfaceMode.configureLocal() : interfaceMode.translationChoice === 'cloud' ? interfaceMode.configureCloud() : interfaceMode.translationChoice === 'none' ? interfaceMode.configureTranscriptOnly() : undefined">重試準備環境</button>
         <button class="rounded-lg border px-4 py-2" @click="interfaceMode.openExistingResources()">使用本機已有檔案</button>
         <button class="rounded-lg border px-4 py-2" @click="interfaceMode.skipSetup()">稍後設定</button>
       </div>

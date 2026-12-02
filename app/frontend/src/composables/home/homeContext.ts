@@ -98,6 +98,9 @@ export interface HomeContext {
   logs: Ref<string[]>;
   logContainer: Ref<HTMLElement | null>;
   publicPort: Ref<number>;
+  lanAddresses: Ref<string[]>;
+  selectedLanHost: Ref<string>;
+  isLoopbackHost: boolean;
   activeCopyPath: Ref<string | null>;
   subtitleSharingEnabled: Ref<boolean>;
   subtitleSharingStatusKnown: Ref<boolean>;

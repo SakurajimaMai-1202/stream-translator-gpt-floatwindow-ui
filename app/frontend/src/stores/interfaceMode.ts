@@ -30,7 +30,7 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
   const onboardingStep = ref<'mode' | 'purpose' | 'translation' | 'local' | 'preparing'>('mode');
   const selectedSource = ref<'url' | 'file' | 'system_audio' | 'microphone' | 'process_audio'>('system_audio');
   const selectedLanguage = ref('ja');
-  const translationChoice = ref<'local' | 'cloud' | null>(null);
+  const translationChoice = ref<'local' | 'cloud' | 'none' | null>(null);
   const googleApiKey = ref('');
   const hardware = ref<TranslationModelRecommendationInfo | null>(null);
   const selectedLocalOptionKey = ref('');
@@ -182,7 +182,7 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
         pendingMode.value = value;
         await prepareCpuAsr();
         await prepareModels();
-        if (sidecarStatus.value?.restart_required) throw new Error('CPU 環境與三個 ASR 模型已準備完成，請重新啟動程式。');
+        if (sidecarStatus.value?.restart_required) throw new Error('CPU 語音辨識環境與模型已準備完成，請重新啟動程式。');
         if (value === 'simple') await setSimpleModeDefaults();
       }
       setupMessage.value = '正在儲存選擇…';
@@ -205,10 +205,12 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
     try {
       setupMessage.value = '正在偵測這台電腦可用的翻譯方式…';
       hardware.value = await llamaApi.getModelRecommendations(true);
+    } catch {
+      hardware.value = null;
+    } finally {
       onboardingStep.value = 'translation';
-    } catch (cause: any) {
-      error.value = cause?.response?.data?.detail || cause?.message || '無法取得翻譯方式資訊。';
-    } finally { busy.value = false; }
+      busy.value = false;
+    }
   }
 
   async function skipSetup() {
@@ -255,8 +257,8 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
         const config = await configApi.getConfig(true);
         await configApi.updateSection('llama', {
           ...(config.llama || {}),
-          server_exe: validatedRuntime?.path || '',
-          model_path: validatedModel?.path || '',
+          server_exe: validatedRuntime?.path || config.llama?.server_exe || '',
+          model_path: validatedModel?.path || config.llama?.model_path || '',
           model_dir: validatedModel ? validatedModel.path.replace(/[\\/][^\\/]+$/, '') : (config.llama?.model_dir || ''),
           local_llm_enabled: false,
         });
@@ -305,6 +307,22 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
     } finally { busy.value = false; }
   }
 
+  async function configureTranscriptOnly() {
+    if (busy.value) return;
+    busy.value = true;
+    error.value = '';
+    onboardingStep.value = 'preparing';
+    translationChoice.value = 'none';
+    try {
+      setupMessage.value = '正在儲存原文字幕設定…';
+      await configApi.updateSection('translation', { backend: 'none' });
+      await finishSimpleMode();
+    } catch (cause: any) {
+      error.value = cause?.response?.data?.detail || cause?.message || '原文字幕設定失敗，請重試。';
+      onboardingStep.value = 'translation';
+    } finally { busy.value = false; }
+  }
+
   async function configureLocal() {
     const setup = hardware.value?.simple_setup;
     if (!setup?.supported) {
@@ -336,6 +354,6 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
     modelProgress, onboardingStep, selectedSource, selectedLanguage, selectedStarterModel,
     translationChoice, googleApiKey, hardware, selectedLocalOptionKey, selectedLocalOption, runtimeInstallStatus,
     localModelInstallStatus, existingAsrStoragePath, existingLlamaServerExe, existingLlamaModelPath,
-    offlineCpuAsrArchive, load, select, continueFromPurpose, configureCloud, configureLocal, cancelPreparation, backToModeChoice,
+    offlineCpuAsrArchive, load, select, continueFromPurpose, configureCloud, configureLocal, configureTranscriptOnly, cancelPreparation, backToModeChoice,
     skipSetup, openExistingResources, configureExistingResources };
 });

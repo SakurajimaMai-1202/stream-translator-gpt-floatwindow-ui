@@ -60,7 +60,6 @@ def _apply_hf_proxy(proxy: str):
         import huggingface_hub
         session = huggingface_hub.utils.get_session()
         session.proxies = {'http': proxy, 'https': proxy}
-        session.verify = False
     except Exception:
         pass
 

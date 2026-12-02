@@ -799,6 +799,27 @@ class LocalFileAudioGetter(LoopWorkerBase):
         output_queue.put(None)
 
 
+class _LoopbackDecimator:
+    """Continuous 48 kHz to 16 kHz FIR decimation for one capture stream."""
+
+    def __init__(self):
+        position = np.arange(63) - 31
+        self.taps = np.sinc(2 * 7200 / 48000 * position) * np.hamming(63)
+        self.taps /= self.taps.sum()
+        self.history = np.zeros(len(self.taps) - 1)
+        self.offset = 0
+
+    def process(self, mono):
+        if not len(mono):
+            return np.empty(0, dtype=np.float32)
+        padded = np.concatenate((self.history, mono))
+        filtered = np.convolve(padded, self.taps, mode='valid')
+        self.history = padded[1 - len(self.taps):].copy()
+        output = filtered[self.offset::3].astype(np.float32)
+        self.offset = (self.offset - len(mono)) % 3
+        return output
+
+
 class DeviceAudioGetter(LoopWorkerBase):
 
     MAX_DEVICE_FAILURES = 5
@@ -1025,7 +1046,10 @@ class DeviceAudioGetter(LoopWorkerBase):
         # ── 預先建立重採樣函式（只計算一次）────────────────────────
         needs_resampling = (device_sample_rate != SAMPLE_RATE)
         _do_resample = None
-        if needs_resampling:
+        decimator = None
+        if device_sample_rate == 48000 and SAMPLE_RATE == 16000:
+            decimator = _LoopbackDecimator()
+        elif needs_resampling:
             g = gcd(device_sample_rate, SAMPLE_RATE)
             up   = SAMPLE_RATE      // g
             down = device_sample_rate // g
@@ -1043,7 +1067,7 @@ class DeviceAudioGetter(LoopWorkerBase):
 
         frames_per_buffer = max(1, round(device_sample_rate * self.recording_interval))
         native_audio = np.array([], dtype=np.float32)
-        if needs_resampling:
+        if needs_resampling and decimator is None:
             # Fixed ratio-aligned blocks decouple filtering from device read sizes.
             resample_block = max(1, round(device_sample_rate * FRAME_DURATION / down)) * down
 
@@ -1083,7 +1107,9 @@ class DeviceAudioGetter(LoopWorkerBase):
 
                     # 重採樣（scipy polyphase 對整數倍率遠比 np.interp 快）
                     self._capture_seconds += len(audio) / device_sample_rate
-                    if needs_resampling:
+                    if decimator is not None:
+                        audio = decimator.process(audio)
+                    elif needs_resampling:
                         native_audio = np.concatenate([native_audio, audio])
                         whole_samples = len(native_audio) // resample_block * resample_block
                         if not whole_samples:

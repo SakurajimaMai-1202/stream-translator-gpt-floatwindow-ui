@@ -369,7 +369,7 @@ class ClientPool:
                 import httpx
                 for key in openai_api_key.split(','):
                     key = key.strip()
-                    client = OpenAI(api_key=key, http_client=httpx.Client(proxy=proxy, verify=False))
+                    client = OpenAI(api_key=key, http_client=httpx.Client(proxy=proxy))
                     cls._openai_clients.append(client)
             except Exception as e:
                 import sys
@@ -380,9 +380,9 @@ class ClientPool:
         if google_api_key:
             try:
                 from google import genai
-                http_options = {'client_args': {'verify': False}}
+                http_options = {}
                 if proxy:
-                    http_options['client_args']['proxy'] = proxy
+                    http_options['client_args'] = {'proxy': proxy}
                 if google_base_url:
                     http_options['base_url'] = google_base_url
                 for key in google_api_key.split(','):

@@ -192,15 +192,20 @@ class SubtitleSegmenter(LoopWorkerBase):
         )
 
     def _emit(self, task: TranslationTask, output_queue: queue.SimpleQueue[TranslationTask], reason: str = 'complete') -> None:
+        punct_log = ""
         if self.punctuator is not None:
+            punct_started_at = time.perf_counter()
             task.transcript = self.punctuator.restore(task.transcript)
+            punct_ms = (time.perf_counter() - punct_started_at) * 1000
+            punct_log = f" punct_ms={punct_ms:.1f}"
         task.latency_trace.assembler_emitted_at = time.perf_counter()
         waited = (task.latency_trace.assembler_emitted_at - task.latency_trace.assembler_received_at) * 1000
         print(f'[Assembler] trace={task.latency_trace.trace_id} '
               f'at={task.latency_trace.assembler_emitted_at:.6f} '
               f'range={task.time_range[0]:.3f}:{task.time_range[1]:.3f} '
               f'boundary={getattr(task, "audio_boundary", None)} reason={reason} '
-              f'merged={len(task.latency_trace.merged_trace_ids)} wait_ms={waited:.1f}', file=sys.stderr, flush=True)
+              f'merged={len(task.latency_trace.merged_trace_ids)} wait_ms={waited:.1f}{punct_log}',
+              file=sys.stderr, flush=True)
         if task.translation_queued_at is None:
             task.translation_queued_at = task.latency_trace.assembler_emitted_at
         task.latency_trace.translation_queued_at = task.translation_queued_at

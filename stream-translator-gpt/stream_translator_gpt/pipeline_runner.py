@@ -10,7 +10,7 @@ from .audio_slicer import AudioSlicer
 from .audio_preprocessor import build_audio_preprocessor
 from .common import AudioSourceQueue, ClientPool, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors
 from .result_exporter import ResultExporter
-from .ja_punctuator import JA_PUNCT_ENV_VAR, JapanesePunctuator, resolve_ja_punct_model_dir
+from .ja_punctuator import JA_PUNCT_ENV_VAR, JapanesePunctuator, resolve_ja_punct_model_dir, should_preload_ja_punct
 from .subtitle_segmenter import SubtitleSegmenter, model_emits_punctuation
 
 
@@ -258,6 +258,8 @@ def create_subtitle_segmenter(options: dict, *, segmenter_cls=SubtitleSegmenter)
         directory = resolve_ja_punct_model_dir(requested_dir)
         if directory is not None:
             punctuator = JapanesePunctuator(model_dir=directory)
+            if should_preload_ja_punct():
+                punctuator.start_preload()
         elif requested_dir:
             print(f"[WARNING] Japanese punctuation model directory {requested_dir!s} is missing required files.",
                   file=sys.stderr)

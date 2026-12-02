@@ -1,5 +1,7 @@
 import queue
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,7 +10,8 @@ import pytest
 
 from stream_translator_gpt.common import TranslationTask
 from stream_translator_gpt.ja_punctuator import (
-    JA_PUNCT_ENV_VAR, REQUIRED_FILES, JapanesePunctuator, needs_japanese_punctuation,
+    JA_PUNCT_ENV_VAR, REQUIRED_FILES, JapanesePunctuator, default_ja_punct_threads,
+    needs_japanese_punctuation, should_preload_ja_punct,
 )
 from stream_translator_gpt.subtitle_segmenter import (
     SubtitleSegmenter, is_japanese_filler_hallucination, model_emits_punctuation,
@@ -65,16 +68,18 @@ def test_incomplete_fragments_wait_then_merge(text, boundary):
     assert first.raw_transcript == text + "次です"
 
 
-def test_punctuator_restores_merged_fragments():
+def test_punctuator_restores_merged_fragments(capsys):
     restorer = Mock()
     restorer.restore.return_value = "今日は晴れなので、散歩しましょう。"
     segmenter = SubtitleSegmenter(emits_punctuation=False, punctuator=restorer)
     results, _ = run_loop(segmenter, task("今日は晴れなので"), task("散歩しましょう", start=1))
     restorer.restore.assert_called_once_with("今日は晴れなので散歩しましょう")
     assert [item.transcript for item in results] == [restorer.restore.return_value]
+    emitted, = (line for line in capsys.readouterr().err.splitlines() if line.startswith("[Assembler] trace="))
+    assert float(emitted.split(" punct_ms=")[1]) >= 0
 
 
-def test_default_segmenter_still_waits_for_punctuation():
+def test_default_segmenter_still_waits_for_punctuation(capsys):
     first = task("聞いて")
     second = task("ください。", start=1)
     assert not SubtitleSegmenter._is_complete(first)
@@ -82,6 +87,7 @@ def test_default_segmenter_still_waits_for_punctuation():
     results, waits = run_loop(SubtitleSegmenter(), first, second)
     assert results == [first] and len(waits) == 1
     assert first.transcript == "聞いてください。"
+    assert "punct_ms=" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("text", ["アハハハ", "ククク", "ふふふ", "ははは。", "はぁ", "8", "8。", "8 x", "８!", "。、",
@@ -126,9 +132,101 @@ def model_dir(tmp_path):
     return tmp_path
 
 
-def test_factory_resolves_environment_and_overrides(model_dir, monkeypatch):
-    from stream_translator_gpt.pipeline_runner import create_subtitle_segmenter
+@pytest.mark.parametrize(("cpu_count", "expected"), [
+    (1, 1), (2, 1), (4, 1), (6, 2), (8, 2), (12, 2), (32, 2),
+])
+def test_default_ja_punct_threads(cpu_count, expected):
+    assert default_ja_punct_threads(cpu_count) == expected
 
+
+@pytest.mark.parametrize(("cpu_count", "expected"), [
+    (2, False), (4, False), (5, False), (6, True), (8, True), (16, True),
+])
+def test_should_preload_ja_punct(cpu_count, expected):
+    assert should_preload_ja_punct(cpu_count) is expected
+
+
+@pytest.fixture
+def mock_runtime(monkeypatch):
+    runtime = Mock()
+    monkeypatch.setitem(sys.modules, "onnxruntime", runtime)
+    monkeypatch.setitem(sys.modules, "tokenizers", SimpleNamespace(Tokenizer=Mock()))
+    return runtime
+
+
+def test_load_configures_session_and_logs_once(model_dir, mock_runtime, capsys):
+    punctuator = JapanesePunctuator(model_dir, intra_op_num_threads=3)
+    assert punctuator.load() is True
+    assert punctuator.load() is True
+    mock_runtime.InferenceSession.assert_called_once()
+    options = mock_runtime.InferenceSession.call_args.kwargs["sess_options"]
+    assert options.intra_op_num_threads == 3
+    assert options.inter_op_num_threads == 1
+    options.add_session_config_entry.assert_called_once_with("session.intra_op.allow_spinning", "0")
+    line, = capsys.readouterr().err.splitlines()
+    prefix = "[INFO] [Punctuator] loaded hayamimi-punct-ja-4class (threads=3) in "
+    assert line.startswith(prefix) and line.endswith("ms")
+    assert float(line[len(prefix):-2]) >= 0
+
+
+def test_concurrent_load_creates_one_session(model_dir, mock_runtime):
+    punctuator = JapanesePunctuator(model_dir)
+    ready = threading.Barrier(2)
+    creating_session = threading.Event()
+    finish_session = threading.Event()
+
+    def create_session(*args, **kwargs):
+        creating_session.set()
+        assert finish_session.wait(timeout=5)
+        return Mock()
+
+    def load():
+        ready.wait(timeout=5)
+        return punctuator.load()
+
+    mock_runtime.InferenceSession.side_effect = create_session
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(load)
+        second = pool.submit(load)
+        try:
+            assert creating_session.wait(timeout=5)
+            assert not first.done() and not second.done()
+        finally:
+            finish_session.set()
+        assert first.result(timeout=5) is True
+        assert second.result(timeout=5) is True
+    mock_runtime.InferenceSession.assert_called_once()
+
+
+def test_start_preload_loads_in_background_once(model_dir, mock_runtime, monkeypatch):
+    punctuator = JapanesePunctuator(model_dir)
+    began = threading.Event()
+    workers = []
+    load = punctuator.load
+
+    def background_load():
+        workers.append(threading.current_thread())
+        began.set()
+        return load()
+
+    monkeypatch.setattr(punctuator, "load", background_load)
+    assert punctuator.start_preload() is True
+    assert punctuator.start_preload() is False
+    assert began.wait(timeout=5)
+    worker, = workers
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert worker is not threading.current_thread()
+    assert worker.name == "ja-punct-preload" and worker.daemon
+    mock_runtime.InferenceSession.assert_called_once()
+    assert punctuator.start_preload() is False
+
+
+def test_factory_resolves_environment_and_overrides(model_dir, monkeypatch):
+    from stream_translator_gpt import pipeline_runner
+
+    create_subtitle_segmenter = pipeline_runner.create_subtitle_segmenter
+    monkeypatch.setattr(pipeline_runner, "should_preload_ja_punct", lambda: False)
     monkeypatch.setenv(JA_PUNCT_ENV_VAR, str(model_dir))
     options = dict(use_nemo_asr=True, nemo_asr_model=HAAS, model="whisper")
     assert create_subtitle_segmenter(options).punctuator is None
@@ -143,6 +241,23 @@ def test_factory_resolves_environment_and_overrides(model_dir, monkeypatch):
     disabled = create_subtitle_segmenter(dict(model="whisper", asr_no_punctuation=True,
                                               ja_punct_enabled=False, disable_ja_filler_guard=True))
     assert not disabled.emits_punctuation and not disabled.filler_guard_enabled and disabled.punctuator is None
+
+
+@pytest.mark.parametrize("preload", [False, True])
+def test_factory_preloads_only_when_cpu_policy_allows(model_dir, monkeypatch, preload):
+    from stream_translator_gpt import pipeline_runner
+
+    start_preload = Mock()
+    monkeypatch.setattr(pipeline_runner, "should_preload_ja_punct", lambda: preload)
+    monkeypatch.setattr(JapanesePunctuator, "start_preload", start_preload)
+    segmenter = pipeline_runner.create_subtitle_segmenter(dict(
+        model=HAAS, ja_punct_enabled=True, ja_punct_model_dir=str(model_dir),
+    ))
+    assert isinstance(segmenter.punctuator, JapanesePunctuator)
+    if preload:
+        start_preload.assert_called_once_with()
+    else:
+        start_preload.assert_not_called()
 
 
 @pytest.mark.parametrize(("threshold", "expected"), [

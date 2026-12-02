@@ -13,6 +13,7 @@ from backend.core.runtime_status import build_runtime_status
 from backend.core.hardware_detector import detect_gpus
 from backend.core.cpu_asr_sidecar_manager import cpu_asr_sidecar_manager
 from backend.core.app_update_manager import app_update_manager
+from backend.core.ja_punct_addon_installer import JaPunctAddonBusyError, ja_punct_addon_installer
 from backend.core.ytdlp_addon import ytdlp_addon_manager
 
 from backend.core.admin_auth import get_admin_token
@@ -172,6 +173,26 @@ async def get_runtime_status(refresh: bool = False):
         return {"success": True, "data": data}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/ja-punct-addon")
+async def get_ja_punct_addon_status():
+    return {"success": True, "data": await asyncio.to_thread(ja_punct_addon_installer.status)}
+
+
+@router.post("/ja-punct-addon/install")
+async def install_ja_punct_addon():
+    return {"success": True, "data": await asyncio.to_thread(ja_punct_addon_installer.begin)}
+
+
+@router.delete("/ja-punct-addon")
+async def delete_ja_punct_addon():
+    try:
+        return {"success": True, "data": await asyncio.to_thread(ja_punct_addon_installer.remove)}
+    except JaPunctAddonBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/cpu-asr-sidecar")

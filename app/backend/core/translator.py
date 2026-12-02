@@ -705,6 +705,7 @@ class TranslationContext:
             'disable_asr_overlap_deduplication', 'disable_subtitle_assembler',
             'subtitle_assembler_wait_ms', 'subtitle_assembler_max_duration',
             'subtitle_assembler_gap_threshold',
+            'ja_punct_enabled', 'ja_punct_model_dir', 'disable_ja_filler_guard', 'asr_no_punctuation',
             'use_json_result', 'retry_if_translation_fails', 'output_timestamps',
             'show_latency_log', 'emit_json_events',
             'hide_transcribe_result', 'output_proxy', 'output_file_path', 'cqhttp_url',
@@ -769,6 +770,23 @@ class TranslationContext:
         # 複製配置以避免修改原始字典
         config_copy = self.config.copy()
         url = config_copy.pop('url', '')
+        from backend.core.ja_punct_addon_installer import is_installed as is_ja_punct_addon_installed
+
+        ja_punct_args = {'ja_punct_enabled', 'ja_punct_model_dir', 'disable_ja_filler_guard', 'asr_no_punctuation'}
+        # Skip the optional flags if this runtime's CLI could not be probed.
+        allowed_args -= ja_punct_args - (runtime_supported_args or set())
+        # The child resolves the model directory from the verified add-on environment.
+        config_copy.pop('ja_punct_model_dir', None)
+        use_ja_punct_addon = (
+            config_copy.get('ja_punct_enabled') is True
+            and config_copy.get('asr_no_punctuation') is True
+            and is_ja_punct_addon_installed()
+        )
+        runtime_supports_ja_punct = 'ja_punct_enabled' in allowed_args
+        if use_ja_punct_addon and not runtime_supports_ja_punct:
+            logger.info("Active runtime does not support --ja_punct_enabled. Skipping external Japanese punctuation.")
+        if not (use_ja_punct_addon and runtime_supports_ja_punct):
+            config_copy.pop('ja_punct_enabled', None)
         
         # 添加所有配置參數
         for key, value in sorted(config_copy.items()):
@@ -856,6 +874,13 @@ class TranslationContext:
             env['STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR'] = os.environ.get('STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR', '').strip() or str(resolve_log_dir())
             from backend.core.reading_addon_installer import apply_reading_addon_environment
             apply_reading_addon_environment(env)
+            from backend.core.ja_punct_addon_installer import apply_ja_punct_addon_environment
+            await asyncio.to_thread(apply_ja_punct_addon_environment, env)
+            if '--ja_punct_enabled' not in cmd:
+                env.pop('STREAM_TRANSLATOR_JA_PUNCT_DIR', None)
+            elif 'STREAM_TRANSLATOR_JA_PUNCT_DIR' not in env:
+                # The add-on may have been removed since the command was built.
+                cmd.remove('--ja_punct_enabled')
             from backend.core.ytdlp_addon import apply_ytdlp_addon_environment
             await asyncio.to_thread(apply_ytdlp_addon_environment, env)
             env['STREAM_TRANSLATOR_LOG_DIR'] = str(resolve_log_dir())

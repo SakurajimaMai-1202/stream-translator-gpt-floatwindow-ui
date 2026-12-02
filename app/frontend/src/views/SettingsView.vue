@@ -236,6 +236,8 @@ const localConfig = ref<any>({
     subtitle_assembler_wait_ms: 400,
     subtitle_assembler_max_duration: 6.0,
     subtitle_assembler_gap_threshold: 0.8,
+    ja_punct_enabled: true,
+    disable_ja_filler_guard: false,
     use_smart_prompt: true,
     smart_prompt_enabled: true,
     translation_prompt: '',

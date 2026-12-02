@@ -289,7 +289,30 @@ export const systemApi = {
   }
 };
 
+export interface JaPunctAddonStatus {
+  installed: boolean;
+  repo_id: string;
+  revision: string;
+  size_bytes: number;
+  state: 'idle' | 'downloading' | 'installing' | 'error';
+  progress: number;
+  error: string | null;
+  path: string | null;
+}
+
 export const runtimeApi = {
+  async getJaPunctAddonStatus(): Promise<JaPunctAddonStatus> {
+    const response = await axios.get(`${API_BASE}/runtime/ja-punct-addon`);
+    return response.data.data;
+  },
+  async installJaPunctAddon(): Promise<JaPunctAddonStatus> {
+    const response = await axios.post(`${API_BASE}/runtime/ja-punct-addon/install`);
+    return response.data.data;
+  },
+  async deleteJaPunctAddon(): Promise<JaPunctAddonStatus> {
+    const response = await axios.delete(`${API_BASE}/runtime/ja-punct-addon`);
+    return response.data.data;
+  },
   async getStatus(refresh = false): Promise<RuntimeStatus> {
     const response = await axios.get(`${API_BASE}/runtime/status${refresh ? '?refresh=true' : ''}`);
     return response.data.data || response.data;

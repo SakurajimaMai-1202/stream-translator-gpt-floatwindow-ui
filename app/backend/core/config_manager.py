@@ -28,7 +28,7 @@ from backend.core.runtime_profiles import (
     get_runtime_capabilities,
     normalize_asr_compute_backend,
 )
-from backend.core.asr_model_capabilities import coerce_model_language
+from backend.core.asr_model_capabilities import ASR_MODEL_CAPABILITIES, coerce_model_language
 from backend.core.portable_paths import get_packaged_runtime_profile
 
 
@@ -291,6 +291,8 @@ class ConfigManager:
             'subtitle_assembler_wait_ms': 400,
             'subtitle_assembler_max_duration': 6.0,
             'subtitle_assembler_gap_threshold': 0.8,
+            'ja_punct_enabled': True,
+            'disable_ja_filler_guard': False,
             'use_smart_prompt': True,
             'smart_prompt_enabled': True,
             'custom_models': [
@@ -516,7 +518,14 @@ class ConfigManager:
                 merged['terminology'].pop(key, None)
         if 'use_terminology_glossary' not in terminology:
             merged['terminology']['use_terminology_glossary'] = False
+        self._normalize_ja_punct_settings(merged)
         return merged
+
+    def _normalize_ja_punct_settings(self, config: Dict[str, Any]) -> None:
+        translation = config.setdefault('translation', {})
+        for key in ('ja_punct_enabled', 'disable_ja_filler_guard'):
+            if not isinstance(translation.get(key), bool):
+                translation[key] = self.DEFAULT_CONFIG['translation'][key]
 
     def _deep_merge(self, base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]:
         """Recursively merge dictionaries while preserving unknown/new settings."""
@@ -665,6 +674,7 @@ class ConfigManager:
     def save(self):
         """儲存當前配置到檔案"""
         with self._config_lock():
+            self._normalize_ja_punct_settings(self.config)
             self._save(self.config)
     
     def _save(self, config: Dict, *, dacl_source=None):
@@ -970,6 +980,9 @@ class ConfigManager:
         vocabulary = self._apply_asr_context(config, args, transcription_backend)
         translation_config, resolved_api_keys = self._apply_translation_prompt(config, args, vocabulary)
         self._apply_translation_parameters(config, args, translation_config)
+        args['asr_no_punctuation'] = not ASR_MODEL_CAPABILITIES.get(
+            transcription_model, {},
+        ).get('emits_punctuation', True)
         backend = self._apply_backend_model(config, args, resolved_api_keys)
         self._apply_model_family(config, args, translation_config, backend, vocabulary)
         args['google_api_key'] = resolved_api_keys.get('google_api_key', '')
@@ -1371,6 +1384,8 @@ class ConfigManager:
             'subtitle_assembler_wait_ms': translation_config.get('subtitle_assembler_wait_ms', 400),
             'subtitle_assembler_max_duration': translation_config.get('subtitle_assembler_max_duration', 6.0),
             'subtitle_assembler_gap_threshold': translation_config.get('subtitle_assembler_gap_threshold', 0.8),
+            'ja_punct_enabled': translation_config.get('ja_punct_enabled', True),
+            'disable_ja_filler_guard': translation_config.get('disable_ja_filler_guard', False),
             'gpt_model': translation_config.get('gpt_model', 'gpt-4o-mini'),
             'gemini_model': translation_config.get('gemini_model', 'gemini-2.5-flash-lite'),
             'gpt_base_url': translation_config.get('gpt_base_url', ''),
@@ -1695,6 +1710,7 @@ class ConfigManager:
 
     def _persist_locked(self, config):
         updated = self._enforce_packaged_runtime(config)
+        self._normalize_ja_punct_settings(updated)
         from backend.core.hy_mt2_glossary_presets import _term_aliases
         for row in updated.get('terminology', {}).get('glossary_list', []):
             if isinstance(row, dict):

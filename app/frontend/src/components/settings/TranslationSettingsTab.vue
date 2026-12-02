@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, toRaw } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, toRaw } from 'vue';
 import axios from 'axios';
 import UiSelect from '../UiSelect.vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
+import { runtimeApi, type JaPunctAddonStatus } from '../../services/api';
 const {
   activeCategoryLabels, activeTab, activeTranslationFamily, familyDetecting, servedModels, scheduleFamilyDetection, checkHyMt2Backend, contextForcedOff, deleteCustomModel, effectiveGlossaryCount, familyLabel, familySettings, hyMt2EffectiveBackend, hyMt2HealthChecking, hyMt2HealthResult, localConfig, openCustomModelDialog, previewBusy, previewContext, previewError, previewLatencyLabel, previewResult, previewText, previewValidationStatus, runTranslationPreview, targetLanguageOptions, testConnection, testingGemini, testingGpt, translationBackendOptions, translationModelFamilyOptions, translationOutputFormatOptions
 } = useSettingsTabBindings();
@@ -33,6 +34,56 @@ function glossaryHitLabels(hits: unknown): string[] {
 }
 // Re-check whenever the tab opens; the server may have switched models meanwhile.
 onMounted(scheduleFamilyDetection);
+
+const jaPunctStatus = ref<JaPunctAddonStatus | null>(null);
+const jaPunctRequestPending = ref(false);
+const jaPunctRequestError = ref('');
+const jaPunctBusy = computed(() =>
+  jaPunctStatus.value?.state === 'downloading' || jaPunctStatus.value?.state === 'installing');
+const jaPunctStatusLabel = computed(() => {
+  const status = jaPunctStatus.value;
+  if (status?.state === 'downloading') return `下載中 ${Math.round(status.progress * 100)}%`;
+  if (status?.state === 'installing') return '安裝中…';
+  if (status?.state === 'error') return status.error || '標點模型操作失敗';
+  if (!status) return jaPunctRequestError.value ? '狀態不明' : '正在確認狀態…';
+  return status.installed ? '已安裝' : '未安裝';
+});
+let jaPunctPoll: ReturnType<typeof setTimeout> | undefined;
+let jaPunctUnmounted = false;
+
+async function updateJaPunctAddon(action: () => Promise<JaPunctAddonStatus>) {
+  if (jaPunctRequestPending.value || jaPunctUnmounted) return;
+  clearTimeout(jaPunctPoll);
+  jaPunctRequestPending.value = true;
+  jaPunctRequestError.value = '';
+  try {
+    const status = await action();
+    if (!jaPunctUnmounted) jaPunctStatus.value = status;
+  } catch {
+    if (!jaPunctUnmounted) jaPunctRequestError.value = '無法完成標點模型操作，請再試一次。';
+  } finally {
+    jaPunctRequestPending.value = false;
+    if (!jaPunctUnmounted && jaPunctBusy.value) {
+      jaPunctPoll = setTimeout(refreshJaPunctAddon, 1000);
+    }
+  }
+}
+
+function refreshJaPunctAddon() {
+  return updateJaPunctAddon(runtimeApi.getJaPunctAddonStatus);
+}
+
+function changeJaPunctAddon() {
+  if (!jaPunctStatus.value) return refreshJaPunctAddon();
+  return updateJaPunctAddon(jaPunctStatus.value.installed
+    ? runtimeApi.deleteJaPunctAddon : runtimeApi.installJaPunctAddon);
+}
+
+onMounted(refreshJaPunctAddon);
+onUnmounted(() => {
+  jaPunctUnmounted = true;
+  clearTimeout(jaPunctPoll);
+});
 </script>
 
 <template>
@@ -334,6 +385,32 @@ onMounted(scheduleFamilyDetection);
               </div>
             </div></details>
 
+
+            <section class="bg-white/5 rounded-xl p-5 border border-white/10 space-y-3">
+              <h3 class="commercial-section-title">日文無標點模型補強（Haas-ja / Parakeet-ja）</h3>
+              <label class="flex cursor-pointer items-center gap-3 text-sm text-white/80">
+                <input v-model="localConfig.translation.disable_ja_filler_guard" type="checkbox"
+                  :true-value="false" :false-value="true" class="h-5 w-5 shrink-0 accent-blue-500" />
+                過濾日文笑聲與孤立數字幻覺
+              </label>
+              <label class="flex cursor-pointer items-center gap-3 text-sm text-white/80">
+                <input v-model="localConfig.translation.ja_punct_enabled" type="checkbox"
+                  class="h-5 w-5 shrink-0 accent-blue-500" />
+                啟用日文外掛標點補強（條件式，僅約 +1 ms）
+              </label>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+                <div class="text-sm">
+                  <p class="text-white/80">hayamimi-punct-ja-4class（約 42 MB）</p>
+                  <p role="status" class="text-white/60">{{ jaPunctStatusLabel }}</p>
+                </div>
+                <button type="button" :disabled="jaPunctRequestPending || jaPunctBusy"
+                  class="rounded-md border border-white/20 px-3 py-1.5 text-sm text-white hover:bg-white/10 disabled:opacity-50"
+                  @click="changeJaPunctAddon">
+                  {{ !jaPunctStatus ? '重新確認' : jaPunctStatus.installed ? '移除' : '下載標點模型' }}
+                </button>
+              </div>
+              <p v-if="jaPunctRequestError" role="alert" class="text-sm text-red-300">{{ jaPunctRequestError }}</p>
+            </section>
 
             <details v-if="localConfig.translation.backend !== 'none'" class="apple-disclosure">
               <summary>進階設定</summary><div class="apple-disclosure-body">

@@ -155,6 +155,8 @@ translation:
   subtitle_assembler_wait_ms: 400
   subtitle_assembler_max_duration: 6.0
   subtitle_assembler_gap_threshold: 0.8
+  ja_punct_enabled: true  # 安裝外掛後，僅用於本身不輸出標點的日文辨識模型
+  disable_ja_filler_guard: false
   custom_models:
   - name: localllm
     base_url: http://127.0.0.1:8081

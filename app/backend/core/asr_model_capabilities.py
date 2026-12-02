@@ -41,6 +41,7 @@ def _entry(
     default_language: str = "auto",
     note: str = "",
     supports_context: bool = False,
+    emits_punctuation: bool = True,
 ) -> dict[str, Any]:
     return {
         "model_id": model_id,
@@ -52,6 +53,7 @@ def _entry(
         "supports_auto_language": language_mode == "multilingual",
         "supports_language_hint": True,
         "supports_context": supports_context,
+        "emits_punctuation": emits_punctuation,
         "supported_sources": ["url", "file", "system_audio", "microphone", "process_audio"],
         "streaming_behavior": "vad_sliced",
     }
@@ -109,10 +111,12 @@ ASR_MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
         "fixed",
         ("ja",),
         default_language="ja",
+        emits_punctuation=False,
     ),
     "oboroge0/Haas-ja-v1.0-onnx-quantized": _entry(
         "oboroge0/Haas-ja-v1.0-onnx-quantized", "parakeet-ctc-ja", "fixed", ("ja",),
         default_language="ja", note="Japanese-only quantized Haas transducer; CPU sherpa-onnx only.",
+        emits_punctuation=False,
     ),
     "nvidia/parakeet-tdt-0.6b-v3": _entry(
         "nvidia/parakeet-tdt-0.6b-v3",
@@ -134,6 +138,7 @@ ASR_MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
         "fixed",
         ("ja",),
         default_language="ja",
+        emits_punctuation=False,
     ),
 }
 

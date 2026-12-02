@@ -665,6 +665,7 @@ class TranslationContext:
         argument_aliases = {
             'gpt_base_url': 'openai_base_url',
             'gemini_base_url': 'google_base_url',
+            'whisper_filters': 'transcription_filters',
         }
         allowed_args = {
             'proxy', 'openai_api_key', 'google_api_key', 'format', 'list_format', 'cookies',
@@ -778,7 +779,7 @@ class TranslationContext:
                 logger.warning(f"Skipping unsupported CLI arg: {key}")
                 continue
             # 跳過空值
-            if value is None or value == '' or value == [] or value == {}:
+            if value is None or value == '' or value == {}:
                 continue
 
             # Convert arg name
@@ -797,6 +798,8 @@ class TranslationContext:
             elif isinstance(value, list):
                 if value:  # 非空列表
                     cmd.extend([arg_name, ','.join(str(v) for v in value)])
+                elif key == 'whisper_filters':
+                    cmd.extend([arg_name, 'none'])
             # Normal value
             else:
                 str_value = str(value).strip()  # 移除前後空格

@@ -57,9 +57,9 @@ def test_duplicate_window_uses_last_emitted_end():
         def transcribe(self, audio, initial_prompt=None):
             return "repeat me", None
 
-    tasks = [TranslationTask(None, times) for times in [(0, 1), (5, 6), (7, 8), (8, 9)]]
-    tasks[-1].reset_context = True
-    assert run_loop(Repeat(), tasks) == [tasks[0], tasks[2], tasks[3]]
+    tasks = [TranslationTask(None, times) for times in [(0, 1), (5, 6), (7, 8), (8, 9), (14, 15)]]
+    tasks[3].reset_context = True
+    assert run_loop(Repeat(), tasks) == [tasks[0], tasks[3], tasks[4]]
 
 
 @pytest.mark.parametrize("setting", ["", "none", " NoNe "])

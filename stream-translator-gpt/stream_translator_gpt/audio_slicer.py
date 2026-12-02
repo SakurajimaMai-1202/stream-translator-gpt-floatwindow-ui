@@ -218,6 +218,7 @@ class AudioSlicer(LoopWorkerBase):
             effective_vad_threshold = omnivad_threshold if self.slicing_mode == 'omnivad_native' else vad_threshold
             self.vad = create_vad_adapter(vad_backend, effective_vad_threshold,
                                           firered_vad_model_path, native_options)
+            self.initial_vad_threshold = effective_vad_threshold
             self.vad_threshold = effective_vad_threshold
             self.vad_neg_threshold = _get_neg_threshold(effective_vad_threshold)
             self.vad_every_n_frames = max(1, int(vad_every_n_frames))
@@ -279,7 +280,7 @@ class AudioSlicer(LoopWorkerBase):
 
         if self.dynamic_vad_threshold:
             self.vad_prob_buffer.append(speech_prob)
-            if self.counter >= self.vad_lookback_length and self.counter % self.vad_recalc_interval == 0:
+            if len(self.vad_prob_buffer) >= self.vad_lookback_length and self.counter % self.vad_recalc_interval == 0:
                 data = np.array(self.vad_prob_buffer)
                 new_vad_threshold = np.quantile(data, self.vad_recalc_quantile, method='linear')
                 self.vad_threshold = self.vad_threshold * 0.25 + new_vad_threshold * 0.75
@@ -392,16 +393,26 @@ class AudioSlicer(LoopWorkerBase):
     def loop(self, input_queue: queue.SimpleQueue[np.array], output_queue: queue.SimpleQueue[TranslationTask]):
         vad_reset_interval = round(60 * 5 / FRAME_DURATION)  # 5 minutes
 
-        def flush_buffer() -> None:
+        reset_context_pending = False
+
+        def emit_slice() -> None:
+            nonlocal reset_context_pending
+            sliced_audio, time_range = self.slice()
+            task = TranslationTask(sliced_audio, time_range, latency_trace=self.last_latency_trace)
+            task.audio_boundary = self.last_slice_boundary
+            task.reset_context = reset_context_pending
+            output_queue.put(task)
+            reset_context_pending = False
+
+        def flush_buffer(*, eof: bool) -> None:
             if self.slicing_mode == 'omnivad_native':
                 pending = self.vad.take_pending_audio()
                 if len(pending):
                     self.audio_buffer.append(pending)
                     self._native_total_samples += len(pending)
-            audio_length = self._buffer_duration()
-            if self.speech_count > 0 and audio_length >= self.min_audio_length:
-                sliced_audio, time_range = self.slice()
-                output_queue.put(TranslationTask(sliced_audio, time_range, latency_trace=self.last_latency_trace))
+            if (self.speech_count > 0 and any(len(frame) for frame in self.audio_buffer)
+                    and (eof or self._buffer_duration() >= self.min_audio_length)):
+                emit_slice()
             elif self.audio_buffer:
                 # Do not merge a short/noise-only tail across a transport gap.
                 self.slice()
@@ -414,15 +425,24 @@ class AudioSlicer(LoopWorkerBase):
             else:
                 audio = input_queue.get()
             if audio is None:
-                flush_buffer()
+                flush_buffer(eof=True)
                 output_queue.put(None)
                 break
             if audio is AUDIO_STREAM_GAP:
-                flush_buffer()
+                flush_buffer(eof=False)
+                self.prefix_audio_buffer.clear()
+                self.capture_started_at = None
+                self.first_speech_at = None
+                self.last_speech_at = None
+                reset_context_pending = True
                 if self.preprocessor is not None:
                     self.preprocessor.reset()
                 if not self.disable_vad:
                     self.vad.reset_states()
+                    if self.dynamic_vad_threshold:
+                        self.vad_prob_buffer.clear()
+                        self.vad_threshold = self.initial_vad_threshold
+                        self.vad_neg_threshold = _get_neg_threshold(self.vad_threshold)
                     self._last_speech_prob = 0.0
                     self._native_active = False
                     self._native_end_pending = False
@@ -432,10 +452,7 @@ class AudioSlicer(LoopWorkerBase):
                 audio = self.preprocessor.process(audio)
             self.put(audio)
             if self.should_slice():
-                sliced_audio, time_range = self.slice()
-                task = TranslationTask(sliced_audio, time_range, latency_trace=self.last_latency_trace)
-                task.audio_boundary = self.last_slice_boundary
-                output_queue.put(task)
+                emit_slice()
             if (not self.disable_vad and self.slicing_mode == 'legacy'
                     and self.counter % vad_reset_interval == 0):
                 self.vad.reset_states()

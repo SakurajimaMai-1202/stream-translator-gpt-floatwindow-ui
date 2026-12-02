@@ -181,6 +181,7 @@ class TranslationTask:
         with self._segment_counter_lock:
             self.segment_id = next(self._segment_counter)
         self.audio = audio
+        self.reset_context = False
         self.latency_trace = latency_trace or LatencyTrace()
         self.raw_transcript = None
         self.transcript = None

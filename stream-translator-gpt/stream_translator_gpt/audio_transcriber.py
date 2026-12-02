@@ -179,6 +179,11 @@ class AudioTranscriber(LoopWorkerBase):
                     float(queue_snapshot["oldest_wait_ms"]), current_wait_ms
                 )
 
+            if task.reset_context:
+                previous_text = ""
+                previous_transcript = ""
+                self.reset_context()
+
             dynamic_context = previous_text if not self.disable_transcription_context else ""
             if FILTER_CONTEXT_SYMBOLS:
                 dynamic_context = filters.symbol_filter(dynamic_context)
@@ -202,6 +207,7 @@ class AudioTranscriber(LoopWorkerBase):
                     asr_started_at - task.latency_trace.asr_queued_at
                 ) * 1000
             text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt)
+            task.audio = None
             try:
                 text = normalize_chinese_script(text, self.asr_output_language)
             except Exception as exc:
@@ -334,7 +340,8 @@ class FasterWhisper(AudioTranscriber):
 
     def transcribe(self, audio: np.array, initial_prompt: str = None) -> tuple[str, list | None]:
         try:
-            segments, info = self.model.transcribe(audio, language=self.language, initial_prompt=initial_prompt)
+            segments, _ = self.model.transcribe(audio, language=self.language, initial_prompt=initial_prompt)
+            segments = list(segments)
         except RuntimeError as e:
             err = str(e).lower()
             if ('cublas64_12.dll' in err or 'cublas' in err) and not self._cpu_fallback_applied:

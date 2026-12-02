@@ -177,10 +177,12 @@ class TranslationTask:
     _segment_counter = itertools.count(1)
     _segment_counter_lock = threading.Lock()
 
-    def __init__(self, audio: 'np.ndarray', time_range: tuple[float, float], latency_trace: LatencyTrace | None = None):
+    def __init__(self, audio: 'np.ndarray', time_range: tuple[float, float], latency_trace: LatencyTrace | None = None,
+                 speech_rms: float | None = None):
         with self._segment_counter_lock:
             self.segment_id = next(self._segment_counter)
         self.audio = audio
+        self.speech_rms = speech_rms
         self.reset_context = False
         self.latency_trace = latency_trace or LatencyTrace()
         self.raw_transcript = None

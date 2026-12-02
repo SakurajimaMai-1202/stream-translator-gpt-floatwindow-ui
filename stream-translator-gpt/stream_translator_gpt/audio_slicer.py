@@ -177,6 +177,8 @@ class AudioSlicer(LoopWorkerBase):
         else:
             self.static_no_speech_threshold = continuous_no_speech_threshold
         self.audio_buffer = []
+        self._speech_sq_sum = 0.0
+        self._speech_sample_count = 0
         self.prefix_audio_buffer = []
         self.speech_count = 0
         self.no_speech_count = 0
@@ -232,6 +234,10 @@ class AudioSlicer(LoopWorkerBase):
                 self.min_vad_threshold = 0.0001
                 self.max_vad_threshold = 0.6
 
+    def _record_speech_energy(self, frame):
+        self._speech_sq_sum += np.square(frame, dtype=np.float64).sum()
+        self._speech_sample_count += frame.size
+
     def put(self, audio: np.array):
         frame_received_at = time.perf_counter()
         if self.capture_started_at is None:
@@ -262,6 +268,7 @@ class AudioSlicer(LoopWorkerBase):
             self._last_speech_prob = speech_prob
         is_speech = speech_prob > (self.vad_neg_threshold if self.speech_count else self.vad_threshold)
         if is_speech:
+            self._record_speech_energy(audio)
             self.audio_buffer.append(audio)
             self.speech_count += 1
             self.continuous_no_speech_count = 0
@@ -302,6 +309,7 @@ class AudioSlicer(LoopWorkerBase):
                 if self.capture_started_at is None:
                     self.capture_started_at = frame_received_at
             if event is not None and event.is_speech:
+                self._record_speech_energy(chunk)
                 self.speech_count = max(1, self.speech_count)
                 self.last_speech_at = frame_received_at
             if event is not None and event.is_speech_end:
@@ -352,6 +360,10 @@ class AudioSlicer(LoopWorkerBase):
             'max_length' if self.slicing_mode == 'omnivad_native'
             and self._native_active and self._buffer_duration() > self.max_audio_length else 'speech_end'
         )
+        self.last_speech_rms = (float(np.sqrt(self._speech_sq_sum / self._speech_sample_count))
+                                if self._speech_sample_count else None)
+        self._speech_sq_sum = 0.0
+        self._speech_sample_count = 0
         concatenate_buffer = self.prefix_audio_buffer + self.audio_buffer
         concatenate_audio = np.concatenate(concatenate_buffer)
         self.audio_buffer = []
@@ -398,7 +410,8 @@ class AudioSlicer(LoopWorkerBase):
         def emit_slice() -> None:
             nonlocal reset_context_pending
             sliced_audio, time_range = self.slice()
-            task = TranslationTask(sliced_audio, time_range, latency_trace=self.last_latency_trace)
+            task = TranslationTask(sliced_audio, time_range, latency_trace=self.last_latency_trace,
+                                   speech_rms=self.last_speech_rms)
             task.audio_boundary = self.last_slice_boundary
             task.reset_context = reset_context_pending
             output_queue.put(task)

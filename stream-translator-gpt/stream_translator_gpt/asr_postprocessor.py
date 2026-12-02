@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import sys
+import queue
 import threading
 import unicodedata
 from datetime import datetime, timezone
@@ -439,6 +440,38 @@ def observe_asr_correction_candidate(
             "Unable to record ASR correction candidate",
             exc_info=True,
         )
+
+
+class CandidateLearningWorker:
+    def __init__(self, corrector):
+        self._corrector = corrector
+        self._queue = queue.Queue(maxsize=256)
+        self._thread = threading.Thread(target=self._run, name="asr-candidate-learning", daemon=True)
+        self._thread.start()
+
+    def submit(self, text, **metadata):
+        try:
+            self._queue.put_nowait((text, metadata))
+        except queue.Full:
+            pass
+
+    def _run(self):
+        while True:
+            item = self._queue.get()
+            try:
+                if item is None:
+                    return
+                text, metadata = item
+                observe_asr_correction_candidate(self._corrector, text, **metadata)
+            finally:
+                self._queue.task_done()
+
+    def flush(self):
+        self._queue.join()
+
+    def close(self):
+        self._queue.put(None)
+        self._thread.join()
 
 
 class ASRTermCorrector:

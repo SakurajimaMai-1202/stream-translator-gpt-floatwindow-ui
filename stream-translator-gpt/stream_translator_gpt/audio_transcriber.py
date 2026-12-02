@@ -4,6 +4,7 @@ import sys
 import queue
 import re
 import time
+import math
 import logging
 import contextlib
 import tempfile
@@ -25,9 +26,11 @@ from .asr_postprocessor import (
     configure_asr_correction_learning,
     configure_asr_correction_logging,
     log_asr_correction,
-    observe_asr_correction_candidate,
+    CandidateLearningWorker,
 )
 from .qwen3_asr_postprocess import normalize_chinese_script, strip_qwen3_asr_markers
+
+ADJACENT_DUPLICATE_MAX_GAP_SECONDS = 4.0
 
 # Upstream fe27308. Set to "0" (or false/off/no) to compare against the unfiltered context.
 FILTER_CONTEXT_SYMBOLS = os.environ.get("STREAM_TRANSLATOR_CONTEXT_SYMBOL_FILTER", "1").strip().lower() not in {
@@ -45,8 +48,10 @@ except ImportError:
     pass
 
 
-def _filter_text(text: str, whisper_filters: str):
-    filter_name_list = [name.strip() for name in (whisper_filters or '').split(',') if name.strip()]
+def _filter_text(text: str, whisper_filters: str | None):
+    if whisper_filters is None or whisper_filters.strip().lower() in ('', 'none'):
+        return text
+    filter_name_list = [name.strip() for name in whisper_filters.split(',') if name.strip()]
     for filter_name in filter_name_list:
         filter = getattr(filters, filter_name)
         if not filter:
@@ -121,7 +126,8 @@ class AudioTranscriber(LoopWorkerBase):
                  asr_correction_log_enabled: bool = False, asr_engine: str | None = None,
                  asr_model: str | None = None, asr_correction_learning_enabled: bool = False,
                  asr_output_language: str | None = None):
-        self.whisper_filters = whisper_filters or transcription_filters or ""
+        self.whisper_filters = whisper_filters if whisper_filters is not None else transcription_filters
+        self._last_emitted_end_time: float | None = None
         self.print_result = print_result
         self.output_timestamps = output_timestamps
         self.disable_transcription_context = disable_transcription_context
@@ -152,6 +158,10 @@ class AudioTranscriber(LoopWorkerBase):
         pass
 
     def reset_context(self):
+        self._last_emitted_end_time = None
+        self._reset_model_context()
+
+    def _reset_model_context(self):
         """Override in subclass to reset model context when repetition is detected."""
         pass
 
@@ -160,6 +170,14 @@ class AudioTranscriber(LoopWorkerBase):
         self.reset_context()
 
     def loop(self, input_queue: queue.SimpleQueue[TranslationTask], output_queue: queue.SimpleQueue[TranslationTask]):
+        learner = CandidateLearningWorker(self.term_corrector) if self.asr_correction_learning_enabled else None
+        try:
+            self._transcribe_loop(input_queue, output_queue, learner)
+        finally:
+            if learner is not None:
+                learner.close()
+
+    def _transcribe_loop(self, input_queue, output_queue, learner):
         previous_text = ""
         previous_transcript = ""
 
@@ -205,7 +223,10 @@ class AudioTranscriber(LoopWorkerBase):
                 task.latency_trace.asr_queue_accumulated_ms = (
                     asr_started_at - task.latency_trace.asr_queued_at
                 ) * 1000
-            text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt)
+            if isinstance(self, Qwen3ASRTranscriber) and task.speech_rms is not None:
+                text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt, speech_rms=task.speech_rms)
+            else:
+                text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt)
             task.audio = None
             try:
                 text = normalize_chinese_script(text, self.asr_output_language)
@@ -236,13 +257,22 @@ class AudioTranscriber(LoopWorkerBase):
                     unique_ratio = len(set(clean_text)) / len(clean_text) if clean_text else 1.0
 
                 if zlib_ratio > 2.0 or unique_ratio < 0.4:
-                    self.reset_context()
+                    self._reset_model_context()
                     is_repetitive = True
 
             task.raw_transcript = _filter_text(text, self.whisper_filters).strip()
-            if (self.suppress_consecutive_duplicates and
+            if self.suppress_consecutive_duplicates:
+                times = task.time_range
+                if (times and len(times) == 2 and all(isinstance(t, (int, float)) and math.isfinite(t) for t in times)
+                        and times[0] <= times[1]):
+                    start, end = times
+                else:
+                    start = end = time.monotonic()
+            if (self.suppress_consecutive_duplicates and self._last_emitted_end_time is not None and
+                    0 <= start - self._last_emitted_end_time <= ADJACENT_DUPLICATE_MAX_GAP_SECONDS and
                     _is_consecutive_duplicate(previous_transcript, task.raw_transcript)):
-                self.reset_context()
+                self._reset_model_context()
+                self._last_emitted_end_time = end
                 previous_text = ""
                 continue
             task.transcript, correction_matches = self.term_corrector.apply_with_details(
@@ -262,9 +292,8 @@ class AudioTranscriber(LoopWorkerBase):
                     "corrected_transcript": task.transcript,
                     "matches": correction_matches,
                 })
-            if self.asr_correction_learning_enabled:
-                observe_asr_correction_candidate(
-                    self.term_corrector,
+            if learner is not None:
+                learner.submit(
                     task.raw_transcript,
                     segment_id=task.segment_id,
                     time_range=task.time_range,
@@ -274,6 +303,8 @@ class AudioTranscriber(LoopWorkerBase):
                 )
             if not task.transcript:
                 continue
+            if self.suppress_consecutive_duplicates:
+                self._last_emitted_end_time = end
             previous_transcript = task.raw_transcript
             previous_text = "" if is_repetitive else task.transcript
             if self.print_result:
@@ -406,7 +437,7 @@ class SimulStreaming(AudioTranscriber):
         result = self.asr_online.process_iter(is_last=True)
         return result.get('text', ''), result.get('tokens', None)
 
-    def reset_context(self):
+    def _reset_model_context(self):
         self.asr_online.model.refresh_segment(complete=True)
         self.asr_online.unicode_buffer = []
 
@@ -1231,11 +1262,13 @@ class Qwen3ASRTranscriber(AudioTranscriber):
         hf_model.generate = generate_with_pad_token_id
         hf_model._stream_translator_pad_token_wrapped = True
 
-    def transcribe(self, audio: np.array, initial_prompt: str = None) -> tuple[str, list | None]:
+    def transcribe(self, audio: np.array, initial_prompt: str = None,
+                   speech_rms: float | None = None) -> tuple[str, list | None]:
         self.context_echo_retries = getattr(self, 'context_echo_retries', 0)
-        rms = float(np.sqrt(np.mean(audio.astype(np.float32) ** 2)))
-        if rms < self.rms_threshold:
-            return "", None
+        if self.rms_threshold > 0:
+            rms = speech_rms if speech_rms is not None else float(np.sqrt(np.mean(np.square(audio, dtype=np.float32))))
+            if rms < self.rms_threshold:
+                return "", None
 
         def extract_text(results):
             result = results[0] if results else None

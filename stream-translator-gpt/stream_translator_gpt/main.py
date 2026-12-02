@@ -85,7 +85,7 @@ def main(url, **kwargs):
 
     whisper_filters = kwargs.get('whisper_filters', 'emoji_filter,repetition_filter')
     transcription_filters = kwargs.get('transcription_filters')
-    if transcription_filters:
+    if transcription_filters is not None:
         whisper_filters = transcription_filters
     hide_transcribe_result = kwargs.get('hide_transcribe_result', False)
     output_timestamps = kwargs.get('output_timestamps', False)

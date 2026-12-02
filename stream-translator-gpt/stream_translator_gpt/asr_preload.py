@@ -144,7 +144,8 @@ def build_asr_config(options: dict[str, Any]) -> ASRConfig:
         model=model,
         language=normalize_language(options.get("language")),
         processing_proxy=options.get("processing_proxy"),
-        transcription_filters=options.get("transcription_filters") or "emoji_filter,repetition_filter",
+        transcription_filters=(options["transcription_filters"] if options.get("transcription_filters") is not None
+                               else "emoji_filter,repetition_filter"),
         print_result=not bool(options.get("hide_transcribe_result")),
         output_timestamps=bool(options.get("output_timestamps")),
         disable_transcription_context=bool(options.get("disable_transcription_context")),

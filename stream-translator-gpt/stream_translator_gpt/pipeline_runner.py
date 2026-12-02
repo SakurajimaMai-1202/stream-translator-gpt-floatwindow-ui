@@ -60,6 +60,10 @@ def create_audio_getter(url: str, options: dict):
     return LocalFileAudioGetter(file_path=url)
 
 
+def native_short_segment_target(use_qwen3_asr: bool, language: str | None) -> float:
+    return 1.5 if use_qwen3_asr and (language or '').strip().lower() in {'ja', 'japanese'} else 0.0
+
+
 def create_slicer(options: dict):
     return AudioSlicer(
         min_audio_length=options.get("min_audio_length"),
@@ -81,7 +85,7 @@ def create_slicer(options: dict):
         omnivad_max_speech_frame=options.get("omnivad_max_speech_frame", 2000),
         omnivad_min_silence_frame=options.get("omnivad_min_silence_frame", 20),
         omnivad_threshold=options.get("omnivad_threshold", 0.35),
-        native_short_segment_target=1.5 if options.get('use_qwen3_asr') and options.get('language') == 'ja' else 0.0,
+        native_short_segment_target=native_short_segment_target(options.get('use_qwen3_asr'), options.get('language')),
         preprocessor=build_audio_preprocessor(
             enabled=bool(options.get("audio_preprocess")),
             agc_enabled=not bool(options.get("disable_audio_agc")),

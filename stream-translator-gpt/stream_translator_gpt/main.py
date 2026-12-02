@@ -32,7 +32,7 @@ from .subtitle_segmenter import SubtitleSegmenter
 from .result_exporter import ResultExporter
 from .subtitle_sharing import DEFAULT_PUBLIC_HOST, DEFAULT_PUBLIC_PORT, SubtitleShareServer, create_task_id
 from .asr_preload import PreloadedTranscriberManager, build_asr_config
-from .pipeline_runner import PipelineController, run_inprocess_pipeline
+from .pipeline_runner import PipelineController, native_short_segment_target, run_inprocess_pipeline
 from .process_audio_capture import ProcessAudioGetter, capture_capabilities
 from .process_audio_targets import validate_process_target
 from .runtime_accelerator import resolve_qwen3_device_map
@@ -110,14 +110,16 @@ def main(url, **kwargs):
     qwen3_asr_dtype = kwargs.get('qwen3_asr_dtype', 'bfloat16')
     qwen3_asr_device_map = kwargs.get('qwen3_asr_device_map', 'auto')
     qwen3_asr_max_new_tokens = kwargs.get('qwen3_asr_max_new_tokens', 128)
-    qwen3_asr_quantization = kwargs.get('qwen3_asr_quantization', 'none')
+    qwen3_asr_quantization = kwargs.get('qwen3_asr_quantization')
     qwen3_asr_bnb_4bit_quant_type = kwargs.get('qwen3_asr_bnb_4bit_quant_type', 'nf4')
     qwen3_asr_bnb_4bit_use_double_quant = kwargs.get('qwen3_asr_bnb_4bit_use_double_quant', False)
 
     qwen3_context = kwargs.get('qwen3_context')
     qwen3_dtype = kwargs.get('qwen3_dtype', 'bfloat16')
     qwen3_load_in_4bit = kwargs.get('qwen3_load_in_4bit', False)
-    qwen3_rms_threshold = kwargs.get('qwen3_rms_threshold', 0.005)
+    qwen3_rms_threshold = kwargs.get('qwen3_rms_threshold')
+    if qwen3_rms_threshold is None:
+        qwen3_rms_threshold = 0.005
 
     use_hf_asr = kwargs.get('use_hf_asr', False)
     use_nemo_asr = kwargs.get('use_nemo_asr', False)
@@ -320,7 +322,7 @@ def main(url, **kwargs):
             omnivad_max_speech_frame=omnivad_max_speech_frame,
             omnivad_min_silence_frame=omnivad_min_silence_frame,
             omnivad_threshold=omnivad_threshold,
-            native_short_segment_target=1.5 if use_qwen3_asr and language == 'ja' else 0.0,
+            native_short_segment_target=native_short_segment_target(use_qwen3_asr, language),
             preprocessor=build_audio_preprocessor(
                 enabled=bool(audio_preprocess),
                 agc_enabled=not bool(disable_audio_agc),
@@ -359,7 +361,7 @@ def main(url, **kwargs):
                 import torch
                 qwen_model = qwen3_asr_model or model
                 qwen_dtype = qwen3_asr_dtype or qwen3_dtype
-                qwen_quant = qwen3_asr_quantization or ('bnb_4bit' if qwen3_load_in_4bit else 'none')
+                qwen_quant = qwen3_asr_quantization or ('4bit' if qwen3_load_in_4bit else 'none')
                 qwen_device_map = resolve_qwen3_device_map(
                     torch_module=torch,
                     requested_device_map=qwen3_asr_device_map,

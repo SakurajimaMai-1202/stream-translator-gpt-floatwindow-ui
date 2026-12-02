@@ -410,13 +410,37 @@ class SimulStreaming(AudioTranscriber):
 
 class RemoteOpenaiTranscriber(AudioTranscriber):
 
-    def __init__(self, model: str, language: str, proxy: str = None, **kwargs) -> None:
+    DEFAULT_BASE_URL = 'https://api.openai.com/v1'
+
+    def __init__(self, model: str, language: str, proxy: str = None, api_key: str = None, base_url: str = None, **kwargs) -> None:
         super().__init__(**kwargs)
         print(f'{INFO}Using {model} API as transcription engine.')
         self.model = model
         self.language = language
         self.proxy = proxy
-        self.api_key = api_key
+        raw_keys = [k.strip() for k in str(api_key).split(',') if k.strip()] if api_key else []
+        self._api_keys = raw_keys
+        self._api_key_index = 0
+        self.api_key = raw_keys[0] if len(raw_keys) == 1 else (api_key or None)
+        # Explicitly pin transcription endpoint so translation's OPENAI_BASE_URL
+        # (e.g. local llama.cpp or third-party proxy) never leaks the transcription key.
+        self.base_url = (base_url or self.DEFAULT_BASE_URL).strip()
+        self._openai_client = None
+        self._client_key = None
+
+    def _next_api_key(self) -> str | None:
+        if self._api_keys:
+            key = self._api_keys[self._api_key_index % len(self._api_keys)]
+            self._api_key_index += 1
+            return key
+        ApiKeyPool.use_openai_api()
+        return os.environ.get('OPENAI_API_KEY')
+
+    def close(self) -> None:
+        if self._openai_client is not None:
+            self._openai_client.close()
+            self._openai_client = None
+            self._client_key = None
 
     def transcribe(self, audio: np.array, initial_prompt: str = None) -> tuple[str, list | None]:
         from openai import OpenAI
@@ -436,10 +460,17 @@ class RemoteOpenaiTranscriber(AudioTranscriber):
         if initial_prompt:
             call_args['prompt'] = initial_prompt
 
-        if not self.api_key:
-            ApiKeyPool.use_openai_api()
-        client = OpenAI(api_key=self.api_key, http_client=httpx.Client(proxy=self.proxy))
-        result = client.audio.transcriptions.create(**call_args).text
+        key = self._next_api_key()
+        if self._openai_client is None or self._client_key != key:
+            self.close()
+            http_client = httpx.Client(proxy=self.proxy)
+            try:
+                self._openai_client = OpenAI(api_key=key, base_url=self.base_url, http_client=http_client)
+            except Exception:
+                http_client.close()
+                raise
+            self._client_key = key
+        result = self._openai_client.audio.transcriptions.create(**call_args).text
         return result, None
 
 

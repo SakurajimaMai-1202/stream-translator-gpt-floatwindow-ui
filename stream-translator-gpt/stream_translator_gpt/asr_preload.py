@@ -49,6 +49,7 @@ class ASRConfig:
     sensevoice_device: str | None = None
     fun_asr_model: str | None = None
     fun_asr_device: str | None = None
+    qwen3_rms_threshold: float | None = None
 
     def fingerprint(self) -> tuple[tuple[str, str], ...]:
         return tuple(sorted((key, str(value)) for key, value in self.__dict__.items()))
@@ -119,6 +120,13 @@ def build_asr_config(options: dict[str, Any]) -> ASRConfig:
     qwen3_asr_device_map = options.get("qwen3_asr_device_map") if backend == "qwen3" else None
     qwen3_asr_max_new_tokens = options.get("qwen3_asr_max_new_tokens") if backend == "qwen3" else None
     qwen3_asr_quantization = options.get("qwen3_asr_quantization") if backend == "qwen3" else None
+    qwen3_rms_threshold = None
+    if backend == "qwen3":
+        if not qwen3_asr_quantization and options.get("qwen3_load_in_4bit"):
+            qwen3_asr_quantization = "4bit"
+        qwen3_rms_threshold = options.get("qwen3_rms_threshold")
+        if qwen3_rms_threshold is None:
+            qwen3_rms_threshold = 0.005
     qwen3_asr_bnb_4bit_quant_type = options.get("qwen3_asr_bnb_4bit_quant_type") if backend == "qwen3" else None
     qwen3_asr_bnb_4bit_use_double_quant = (
         bool(options.get("qwen3_asr_bnb_4bit_use_double_quant")) if backend == "qwen3" else False)
@@ -153,6 +161,7 @@ def build_asr_config(options: dict[str, Any]) -> ASRConfig:
         qwen3_asr_device_map=qwen3_asr_device_map,
         qwen3_asr_max_new_tokens=qwen3_asr_max_new_tokens,
         qwen3_asr_quantization=qwen3_asr_quantization,
+        qwen3_rms_threshold=qwen3_rms_threshold,
         qwen3_asr_bnb_4bit_quant_type=qwen3_asr_bnb_4bit_quant_type,
         qwen3_asr_bnb_4bit_use_double_quant=qwen3_asr_bnb_4bit_use_double_quant,
         runtime_profile=options.get("runtime_profile", "cuda"),
@@ -237,6 +246,7 @@ def create_transcriber(config: ASRConfig):
                                    dtype=qwen3_dtype,
                                    device_map=qwen3_device_map,
                                    max_new_tokens=config.qwen3_asr_max_new_tokens,
+                                   rms_threshold=0.005 if config.qwen3_rms_threshold is None else config.qwen3_rms_threshold,
                                    quantization=config.qwen3_asr_quantization,
                                    bnb_4bit_quant_type=config.qwen3_asr_bnb_4bit_quant_type,
                                    bnb_4bit_use_double_quant=config.qwen3_asr_bnb_4bit_use_double_quant,

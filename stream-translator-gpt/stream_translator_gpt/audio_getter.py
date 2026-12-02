@@ -809,7 +809,7 @@ class DeviceAudioGetter(LoopWorkerBase):
 
     def __init__(self, device_index: int, recording_interval: float, use_loopback: bool = False) -> None:
         import sys
-        from .common import INFO, WARNING
+        from .common import INFO, ERROR
         
         self.use_loopback = use_loopback
         self.recording_interval = recording_interval
@@ -822,20 +822,21 @@ class DeviceAudioGetter(LoopWorkerBase):
         # 嘗試使用 PyAudioWPatch loopback (僅 Windows)
         if use_loopback:
             if sys.platform != 'win32':
-                print(f'{INFO}WASAPI loopback 僅支援 Windows，目前平台使用標準設備輸入。')
-                self._init_sounddevice(device_index)
-            else:
-                try:
-                    import pyaudiowpatch as pyaudio
-                    self.backend = 'pyaudiowpatch'
-                    self._init_pyaudiowpatch(device_index)
-                    print(f'{INFO}✅ 使用 WASAPI Loopback 捕獲系統音頻：{self.device_name}')
-                except ImportError:
-                    print(f'{WARNING}⚠️ pyaudiowpatch 未安裝，請執行 "pip install pyaudiowpatch" 啟用 WASAPI loopback。回退到標準設備輸入。')
-                    self._init_sounddevice(device_index)
-                except Exception as e:
-                    print(f'{WARNING}⚠️ PyAudioWPatch 初始化失敗：{e}。回退到標準設備輸入。')
-                    self._init_sounddevice(device_index)
+                msg = 'WASAPI loopback system audio capture requires Windows.'
+                print(f'{ERROR}{msg}')
+                raise RuntimeError(msg)
+            try:
+                self._init_pyaudiowpatch(device_index)
+            except ImportError as exc:
+                msg = 'WASAPI loopback system audio capture requires pyaudiowpatch.'
+                print(f'{ERROR}{msg}')
+                raise RuntimeError(msg) from exc
+            except Exception as exc:
+                msg = f'WASAPI loopback system audio capture failed to initialize: {exc}'
+                print(f'{ERROR}{msg}')
+                raise RuntimeError(msg) from exc
+            self.backend = 'pyaudiowpatch'
+            print(f'{INFO}✅ 使用 WASAPI Loopback 捕獲系統音頻：{self.device_name}')
         else:
             self._init_sounddevice(device_index)
 
@@ -847,7 +848,7 @@ class DeviceAudioGetter(LoopWorkerBase):
         """初始化 SoundDevice 後端"""
         import sounddevice as sd
         
-        if not device_index:
+        if device_index is None:
             device_index = sd.default.device[0]
         else:
             sd.default.device[0] = device_index
@@ -862,7 +863,7 @@ class DeviceAudioGetter(LoopWorkerBase):
         self.p = pyaudio.PyAudio()
         
         # 如果指定了 device_index，優先使用
-        if device_index:
+        if device_index is not None:
             device_info = self.p.get_device_info_by_index(device_index)
             self.device_index = device_index
             self.device_name = device_info['name']

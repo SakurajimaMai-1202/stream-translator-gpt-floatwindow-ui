@@ -63,8 +63,11 @@ class SherpaOnnxTranscriber(AudioTranscriber):
                 joiner=self._path("joiner.int8.onnx"), tokens=self._path("tokens.txt"),
                 model_type="nemo_transducer", **common)
         if self.spec.family == "haas_transducer":
+            encoder = "encoder.int8.onnx"
+            if not (self.model_dir / encoder).is_file():
+                encoder = "encoder.quantized.onnx"
             return sherpa.OfflineRecognizer.from_transducer(
-                encoder=self._path("encoder.quantized.onnx"), decoder=self._path("decoder.onnx"),
+                encoder=self._path(encoder), decoder=self._path("decoder.onnx"),
                 joiner=self._path("joiner.onnx"), tokens=self._path("tokens.txt"),
                 model_type="nemo_transducer", feature_dim=128, decoding_method="greedy_search", **common)
         if self.spec.family == "nemo_ctc":

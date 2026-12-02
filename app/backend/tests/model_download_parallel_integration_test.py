@@ -98,7 +98,10 @@ def test_haas_atomic_verified_install_and_progress(monkeypatch, tmp_path):
         assert not target.exists()
         assert not any(m.model_id == module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
         assert self._cancel is event
-        assert f"/resolve/{module.HAAS_REVISION}/" in url
+        assert url == (
+            f"https://huggingface.co/{module.HAAS_DOWNLOAD_REPO}/resolve/"
+            f"{module.HAAS_REVISION}/{destination.name}"
+        )
         destination.write_bytes(payloads[destination.name])
         self._progress(len(payloads[destination.name]), len(payloads[destination.name]))
     monkeypatch.setattr(module.HttpDownloader, "download", download)
@@ -113,6 +116,21 @@ def test_haas_atomic_verified_install_and_progress(monkeypatch, tmp_path):
     assert not target.exists()
 
 
+def test_haas_legacy_install_requires_external_encoder_data(monkeypatch, tmp_path):
+    manager, _, target = _haas_fixture(monkeypatch, tmp_path)
+    target.mkdir(parents=True)
+    for name in ("encoder.quantized.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"):
+        (target / name).touch()
+    assert not any(m.model_id == module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
+
+    (target / "encoder.data").touch()
+    assert any(m.model_id == module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
+    download = Mock(side_effect=AssertionError("Legacy Haas installation should be reused"))
+    monkeypatch.setattr(module.HttpDownloader, "download", download)
+    asyncio.run(manager._download_sherpa_archive("task", module.HAAS_MODEL_ID, Event()))
+    download.assert_not_called()
+
+
 def test_haas_verification_failures_are_not_installed(monkeypatch, tmp_path):
     import pytest
     for failure in ("size", "SHA-256"):
@@ -121,10 +139,10 @@ def test_haas_verification_failures_are_not_installed(monkeypatch, tmp_path):
             data = payloads[destination.name]
             destination.write_bytes(data + b"x" if failure == "size" else b"x" * len(data))
         monkeypatch.setattr(module.HttpDownloader, "download", download)
-        with pytest.raises(RuntimeError, match=failure):
+        with pytest.raises(RuntimeError, match="檔案大小不符" if failure == "size" else "SHA-256"):
             asyncio.run(manager._download_sherpa_archive("task", module.HAAS_MODEL_ID, Event()))
         assert not target.exists()
-        assert not list(target.parent.glob(".*.partial/encoder.quantized.onnx"))
+        assert not list(target.parent.glob(".*.partial/encoder.int8.onnx"))
         assert not any(m.model_id == module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
 
 
@@ -160,13 +178,15 @@ def test_haas_cpu_only_and_pinned_registry_consistency():
     from stream_translator_gpt.sherpa_onnx_models import SHERPA_CPU_MODELS
     manager = module.ModelDownloadManager()
     assert manager._validate_model_id("parakeet-ctc-ja", module.HAAS_MODEL_ID, "cpu") == module.HAAS_MODEL_ID
-    with pytest.raises(ValueError, match="only on CPU"):
+    with pytest.raises(ValueError, match="僅支援 CPU"):
         manager._validate_model_id("parakeet-ctc-ja", module.HAAS_MODEL_ID, "gpu")
     bundle, required = module.SHERPA_CPU_BUNDLES[module.HAAS_MODEL_ID]
     spec = SHERPA_CPU_MODELS[module.HAAS_MODEL_ID]
     assert (spec.bundle, spec.required_paths) == (bundle, required)
-    assert set(required) <= {name for name, _, _ in module.HAAS_PINNED_FILES}
-    assert {"LICENSE", "NOTICE"} <= {name for name, _, _ in module.HAAS_PINNED_FILES}
+    assert module.HAAS_DOWNLOAD_REPO == "sakurasui/Haas-ja-v1.0-sherpa-onnx-int8"
+    assert module.HAAS_REVISION == "38552ae7e095aa71eb39fff82b4d36720baf0123"
+    assert required == ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
+    assert tuple(name for name, _, _ in module.HAAS_PINNED_FILES) == (*required, "LICENSE", "NOTICE")
 
 
 def test_haas_task_cancel_mid_download_never_publishes(monkeypatch, tmp_path):
@@ -187,7 +207,7 @@ def test_haas_task_cancel_mid_download_never_publishes(monkeypatch, tmp_path):
         assert staging.exists()
         with pytest.raises(ValueError, match="active"):
             manager.delete_model("parakeet-ctc-ja", module.HAAS_MODEL_ID, "cpu")
-        assert (staging / "encoder.quantized.onnx").read_bytes() == payloads["encoder.quantized.onnx"][:2]
+        assert (staging / "encoder.int8.onnx").read_bytes() == payloads["encoder.int8.onnx"][:2]
         manager.cancel(task_id)
         await asyncio.wait_for(worker, 3)
         assert manager.get_task(task_id).status == "cancelled"
@@ -244,7 +264,7 @@ def test_haas_delete_removes_staging_with_or_without_final(monkeypatch, tmp_path
         manager, payloads, target = _haas_fixture(monkeypatch, tmp_path / str(with_final))
         staging = target.with_name(f".{target.name}.{module.HAAS_REVISION}.partial")
         staging.mkdir(parents=True)
-        (staging / "encoder.data").write_bytes(b"partial")
+        (staging / "encoder.int8.onnx").write_bytes(b"partial")
         if with_final:
             target.mkdir()
             for name, data in payloads.items():

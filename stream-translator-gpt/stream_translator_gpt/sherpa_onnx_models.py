@@ -49,7 +49,7 @@ SHERPA_CPU_MODELS: dict[str, SherpaModelSpec] = {
         model_id="oboroge0/Haas-ja-v1.0-onnx-quantized",
         family="haas_transducer",
         bundle="Haas-ja-v1.0-onnx-quantized",
-        required_paths=("encoder.quantized.onnx", "encoder.data", "decoder.onnx", "joiner.onnx", "tokens.txt"),
+        required_paths=("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"),
     ),
     "FunAudioLLM/Fun-ASR-Nano-2512": SherpaModelSpec(
         model_id="FunAudioLLM/Fun-ASR-Nano-2512",
@@ -96,7 +96,13 @@ def get_sherpa_model_root() -> Path:
 def resolve_sherpa_model_dir(model_id: str, root: Path | None = None) -> Path:
     spec = get_sherpa_model_spec(model_id)
     model_dir = (root or get_sherpa_model_root()) / spec.bundle
-    missing = [name for name in spec.required_paths if not (model_dir / name).exists()]
+    required_paths = spec.required_paths
+    if spec.family == "haas_transducer":
+        if not (model_dir / "encoder.int8.onnx").is_file():
+            required_paths = ("encoder.quantized.onnx", "encoder.data", *required_paths[1:])
+        missing = [name for name in required_paths if not (model_dir / name).is_file()]
+    else:
+        missing = [name for name in required_paths if not (model_dir / name).exists()]
     if missing:
         raise FileNotFoundError(
             f"CPU sherpa-onnx model is not installed: {model_id}. "

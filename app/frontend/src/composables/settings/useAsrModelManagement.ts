@@ -23,7 +23,7 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
     'FunAudioLLM/Fun-ASR-Nano-2512': 'Sherpa-ONNX INT8 CPU bundle，支援中文、英文、日文及中文方言；目前不提供時間戳。',
   };
   const cpuParakeetDescriptions = {
-    'oboroge0/Haas-ja-v1.0-onnx-quantized': 'Sherpa-ONNX 量化 ONNX 模型；社群轉換版，語言固定為日文，下載約 480 MB，執行時約需 1 GB 記憶體。',
+    'oboroge0/Haas-ja-v1.0-onnx-quantized': 'Sherpa-ONNX 量化 ONNX 模型；社群轉換版，語言固定為日文，下載約 865 MB（MatMul INT8 高速版），執行時約需 1 GB 記憶體。',
     'nvidia/parakeet-tdt-0.6b-v3': 'Sherpa-ONNX INT8 TDT bundle；支援 25 種語言及自動語言辨識，不需要 NVIDIA GPU 或 NeMo。',
     'nvidia/parakeet-tdt_ctc-0.6b-ja': 'Sherpa-ONNX INT8 CTC 日文專用 bundle；語言固定為日文，不需要 NVIDIA GPU 或 NeMo。',
   };

@@ -115,7 +115,7 @@ def test_cpu_preload_routes_each_supported_engine_to_sherpa_without_torch(
 
 @pytest.mark.parametrize("model_id,filenames,extra", [
     ("oboroge0/Haas-ja-v1.0-onnx-quantized",
-     ("encoder.quantized.onnx", "decoder.onnx", "joiner.onnx"),
+     ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx"),
      {"feature_dim": 128, "decoding_method": "greedy_search"}),
     ("nvidia/parakeet-tdt-0.6b-v3",
      ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx"), {}),
@@ -130,6 +130,27 @@ def test_transducer_exact_factory_arguments(tmp_path, model_id, filenames, extra
     expected.update(tokens=str(transcriber.model_dir / "tokens.txt"),
                     model_type="nemo_transducer", num_threads=2, provider="cpu", debug=False, **extra)
     assert _FakeRecognizer.calls[0] == ("transducer", expected)
+
+
+def test_haas_legacy_resolution_and_encoder_preference(tmp_path):
+    model_id = "oboroge0/Haas-ja-v1.0-onnx-quantized"
+    _materialize(tmp_path, model_id)
+    model_dir = tmp_path / SHERPA_CPU_MODELS[model_id].bundle
+    fast_encoder = model_dir / "encoder.int8.onnx"
+    fast_encoder.unlink()
+    legacy_encoder = model_dir / "encoder.quantized.onnx"
+    legacy_encoder.touch()
+    with pytest.raises(FileNotFoundError, match=r"encoder\.data"):
+        resolve_sherpa_model_dir(model_id, tmp_path)
+    (model_dir / "encoder.data").touch()
+    assert resolve_sherpa_model_dir(model_id, tmp_path) == model_dir.resolve()
+
+    for encoder in (legacy_encoder, fast_encoder):
+        encoder.touch()
+        _FakeRecognizer.calls.clear()
+        SherpaOnnxTranscriber(model=model_id, model_root=tmp_path, num_threads=2,
+                             sherpa_module=FAKE_SHERPA, transcription_filters="")
+        assert _FakeRecognizer.calls[0][1]["encoder"] == str(encoder.resolve())
 
 
 def test_haas_cannot_reach_nemo():

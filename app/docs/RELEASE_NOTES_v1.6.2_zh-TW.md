@@ -13,6 +13,7 @@
 - **選配輕量日文標點模型。** `oboroge0/hayamimi-punct-ja-4class` 是約 42 MB 的 INT8 ONNX 模型，下載時會執行 SHA-256 驗證。模型會視需要補齊缺少標點的字幕或標點稀疏的長句，並保留英文詞間空白。
 - **依 CPU 核心數調整資源。** 4 核以下（含 4 核）使用 1 個執行緒，其餘使用 2 個。ONNX Runtime 停用閒置空轉，CPU 核心數達 6 核時會在背景預載。
 - **下載與管理。** 下載 Haas-ja 或日文 Parakeet 時會一併下載標點模型。先前已安裝辨識模型的使用者可從首頁提醒橫幅一鍵下載，或在「設定 → 翻譯選項」的「日文無標點模型補強」卡片管理模型與開關。
+- **Haas-ja 升級為 MatMul INT8 高速版。** 新下載來源改為 [sakurasui/Haas-ja-v1.0-sherpa-onnx-int8](https://huggingface.co/sakurasui/Haas-ja-v1.0-sherpa-onnx-int8)（基於 `third-intelligence/Haas-ja-v1.0`，約 865 MB，CPU 推論速度提升約 4 倍且準確率相當）。已安裝舊版模型仍完全相容，若要升級高速版請於模型管理刪除舊版後重新下載。
 
 ### 純轉錄與操作體驗
 

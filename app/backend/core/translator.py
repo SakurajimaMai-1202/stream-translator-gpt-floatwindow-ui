@@ -810,6 +810,9 @@ class TranslationContext:
             
         return cmd
 
+    def _build_command_args(self) -> List[str]:
+        return self._build_command()
+
     async def _process_loop(self):
         """主處理循環：啟動進程並讀取輸出（使用 threading 避免 Windows asyncio 問題）"""
         # A stop may arrive before the task scheduled by start() gets a turn.
@@ -817,7 +820,9 @@ class TranslationContext:
         if self.stop_requested:
             return
         try:
-            cmd = self._build_command()
+            cmd = await asyncio.to_thread(self._build_command_args)
+            if not self.running or self._stop_requested:
+                return
             command_secrets = _collect_command_secrets(cmd)
             
             # 安全的命令日誌輸出 - 避免編碼錯誤

@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from pathlib import Path
@@ -30,9 +32,9 @@ async def start_model_download(request: StartModelDownloadRequest):
     """啟動模型下載任務"""
     try:
         manager = get_model_download_manager()
-        config = get_config_manager().get_config()
+        config = await asyncio.to_thread(lambda: get_config_manager().get_config())
         runtime_profile = config.get('runtime', {}).get('profile')
-        capabilities = get_asr_capabilities(runtime_profile, request.compute_backend)
+        capabilities = await asyncio.to_thread(get_asr_capabilities, runtime_profile, request.compute_backend)
         if request.engine not in capabilities.local_asr_engines:
             raise HTTPException(
                 status_code=400,
@@ -81,19 +83,24 @@ async def cancel_model_download_task(task_id: str):
 async def list_downloaded_models():
     """列出已下載模型"""
     manager = get_model_download_manager()
-    models = manager.list_downloaded_models()
+    models = await asyncio.to_thread(manager.list_downloaded_models)
     return DownloadedModelListResponse(success=True, models=models)
 
 
 @router.get("/storage", response_model=ModelStorageInfoResponse)
 async def get_model_storage():
     manager = get_model_download_manager()
-    return ModelStorageInfoResponse(storage=ModelStorageInfo(**manager.get_storage_info()))
+    storage = await asyncio.to_thread(manager.get_storage_info)
+    return ModelStorageInfoResponse(storage=ModelStorageInfo(**storage))
 
 
 @router.post("/storage/validate")
 async def validate_model_storage(request: ModelStorageValidateRequest):
-    raw = str(request.storage_path or "").strip()
+    return await asyncio.to_thread(_validate_model_storage, request.storage_path)
+
+
+def _validate_model_storage(storage_path: str):
+    raw = str(storage_path or "").strip()
     path = Path(os.path.expandvars(os.path.expanduser(raw)))
     if not path.is_absolute():
         path = get_app_root() / path
@@ -112,7 +119,7 @@ async def validate_model_storage(request: ModelStorageValidateRequest):
 @router.post("/storage/open", response_model=ModelActionResponse)
 async def open_model_storage():
     try:
-        path = get_model_download_manager().open_storage_folder()
+        path = await asyncio.to_thread(get_model_download_manager().open_storage_folder)
         return ModelActionResponse(message=f"已開啟模型資料夾: {path}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -123,7 +130,7 @@ async def delete_model(engine: str, model_id: str, compute_backend: str = "gpu")
     try:
         if compute_backend not in {"gpu", "cpu"}:
             raise ValueError(f"不支援的 compute backend: {compute_backend}")
-        get_model_download_manager().delete_model(engine, model_id, compute_backend)  # type: ignore[arg-type]
+        await asyncio.to_thread(get_model_download_manager().delete_model, engine, model_id, compute_backend)  # type: ignore[arg-type]
         return ModelActionResponse(message=f"已刪除模型: {model_id}")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

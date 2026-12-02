@@ -146,19 +146,6 @@ class ModelDownloadManager:
         return f"{size:.1f} TB"
 
     @staticmethod
-    def _directory_size(path: Path) -> int:
-        if not path.exists():
-            return 0
-        total = 0
-        for item in path.rglob("*"):
-            try:
-                if item.is_file():
-                    total += item.stat().st_size
-            except OSError:
-                continue
-        return total
-
-    @staticmethod
     def _has_required_paths(path: Path, required_paths: tuple[str, ...]) -> bool:
         """Return False for incomplete or temporarily inaccessible model folders."""
         try:

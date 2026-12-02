@@ -161,10 +161,11 @@ class LogLevelControlsTest(unittest.TestCase):
             self.assertEqual(context._broadcast.call_args.args[0]["data"]["original"], "字幕")
 
     def test_summary_failure_does_not_stop_broadcast(self):
+        import threading
         log = Mock()
         ns = extract("app/backend/core/translator.py", {"_broadcast"},
                      dict(logger=log), "TranslationContext")
-        context = SimpleNamespace(_summary=Mock(), _subscribers=set())
+        context = SimpleNamespace(_summary=Mock(), _subscribers={}, _subscriber_lock=threading.Lock())
         context._summary.add.side_effect = ValueError("summary failed")
         ns["_broadcast"](context, {"type": "subtitle", "data": {}})
         log.debug.assert_called_once_with("Subtitle summary update failed", exc_info=True)

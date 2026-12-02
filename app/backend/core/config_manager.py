@@ -1174,7 +1174,7 @@ class ConfigManager:
             'audio_agc_max_gain_db': safe_agc_gain if audio_preprocess else None,
             'audio_highpass': audio_highpass and audio_preprocess,
             'preload_asr_model': transcription_backend in ['qwen3-asr', 'faster-whisper', 'whisper', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja'],
-            'keep_asr_loaded': transcription_backend in ['qwen3-asr', 'faster-whisper', 'whisper', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja'],
+            'keep_asr_loaded': audio_source != 'file' and transcription_backend in ['qwen3-asr', 'faster-whisper', 'whisper', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja'],
             
             # 語音轉文字
             'model': transcription_model,

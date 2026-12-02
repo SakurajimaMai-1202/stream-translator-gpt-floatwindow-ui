@@ -137,16 +137,28 @@ def _start_public_server():
         logger.warning(f"讀取公開端口設定失敗: {e}")
         public_port = 8765
         
+    def set_status(running, error=""):
+        app.state.public_server_status = {"running": running, "error": error, "port": public_port}
+
+    class PublicServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            set_status(self.started)
+
     def run_public():
-        logger.info(f"🌐 公開字幕端口啟動中: http://0.0.0.0:{public_port}")
-        uvicorn.run(
-            public_app,
-            host="0.0.0.0",
-            port=public_port,
-            log_level="warning",
-            access_log=False
-        )
-    
+        try:
+            server = PublicServer(uvicorn.Config(
+                public_app, host="0.0.0.0", port=public_port,
+                log_level="warning", access_log=False,
+            ))
+            server.run()
+            set_status(False, "" if server.started else "Public subtitle server failed to start")
+        except (Exception, SystemExit) as exc:
+            error = f"Public subtitle server failed to start or bind to port {public_port}: {exc}"
+            set_status(False, error)
+            logger.error(error)
+
+    set_status(False)
     threading.Thread(target=run_public, daemon=True, name="PublicSubtitleServer").start()
 
 # 靜態檔案 (前端構建輸出)

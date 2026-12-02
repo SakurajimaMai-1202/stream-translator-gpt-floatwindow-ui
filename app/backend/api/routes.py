@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 def register_routes(app: FastAPI):
     """註冊所有路由"""
+    app.state.public_server_status = {"running": False, "error": "", "port": 8765}
     app.include_router(config.router, prefix="/api")
     app.include_router(translation.router, prefix="/api")
     app.include_router(llama.router, prefix="/api")
@@ -37,7 +38,7 @@ def register_routes(app: FastAPI):
             cfg = get_config_manager().get_config()
             server_cfg = cfg.get("server", {}) if isinstance(cfg, dict) else {}
             public_port = server_cfg.get("public_port", 8765)
-            sharing_enabled = server_cfg.get("enable_subtitle_sharing", True)
+            sharing_enabled = server_cfg.get("enable_subtitle_sharing", True) is True
             allow_lan_admin = server_cfg.get("allow_lan_admin") is True
             lan_admin_password_set = bool(server_cfg.get("lan_admin_password"))
         except Exception:
@@ -57,7 +58,10 @@ def register_routes(app: FastAPI):
         lan_admin_urls = []
         if lan_admin_active and request.url.port:
             lan_admin_urls = [f"http://{ip}:{request.url.port}/" for ip in sorted(lan_addresses)]
+        status = request.app.state.public_server_status
         return {
+            "public_server_running": status["running"],
+            "public_server_error": status["error"],
             "public_port": public_port,
             "enable_subtitle_sharing": sharing_enabled,
             "lan_addresses": sorted(lan_addresses),

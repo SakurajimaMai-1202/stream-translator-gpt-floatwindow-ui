@@ -453,7 +453,7 @@ class ModelDownloadManager:
                         raise RuntimeError(f"Unsafe path in sherpa model archive: {member.name}") from exc
                     if member.issym() or member.islnk():
                         raise RuntimeError(f"Links are not allowed in sherpa model archive: {member.name}")
-                model_archive.extractall(model_root)
+                model_archive.extractall(model_root, filter="data")
             archive.unlink(missing_ok=True)
             missing = [name for name in required_paths if not (target / name).exists()]
             if missing:

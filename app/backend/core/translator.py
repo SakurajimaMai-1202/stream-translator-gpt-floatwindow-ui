@@ -505,6 +505,29 @@ def _write_engine_stderr(log_path, line, safe_line):
         handle.write(safe_line + "\n")
 
 
+class _SubscriberQueue(asyncio.Queue):
+    def enqueue_bounded(self, event):
+        if self.full():
+            # Keep control events in FIFO order while shedding stale subtitles.
+            for index, pending in enumerate(self._queue):
+                if pending["type"] not in ("status", "error"):
+                    break
+            else:
+                if event["type"] not in ("status", "error"):
+                    return
+                # Only control events remain. Supersede the oldest nonterminal
+                # update so a final completion or error can still be delivered.
+                for index, pending in enumerate(self._queue):
+                    if (pending["type"] == "status"
+                            and pending["data"].get("status") not in ("completed", "error")):
+                        break
+                else:
+                    return
+            del self._queue[index]
+            self.task_done()
+        self.put_nowait(event)
+
+
 class TranslationContext:
     """翻譯執行上下文"""
     
@@ -518,7 +541,8 @@ class TranslationContext:
         self.asr_ready = False
         self._stop_requested = False
         self._startup_task = None
-        self._subscribers: set = set()  # 每個 SSE 連線各有自己的 Queue
+        self._subscribers = {}
+        self._subscriber_lock = threading.Lock()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._last_timestamp = None
         
@@ -542,15 +566,15 @@ class TranslationContext:
 
     def _subscribe(self) -> asyncio.Queue:
         """建立並返回此連線專屬的 Queue"""
-        q: asyncio.Queue = asyncio.Queue()
-        self._subscribers.add(q)
-        logger.info(f"[Task {self.task_id}] 新訂閱者加入，目前共 {len(self._subscribers)} 個")
+        q = _SubscriberQueue(maxsize=256)
+        with self._subscriber_lock:
+            self._subscribers[q] = asyncio.get_running_loop()
         return q
 
     def _unsubscribe(self, q: asyncio.Queue):
         """移除此連線的 Queue"""
-        self._subscribers.discard(q)
-        logger.info(f"[Task {self.task_id}] 訂閱者離開，目前共 {len(self._subscribers)} 個")
+        with self._subscriber_lock:
+            self._subscribers.pop(q, None)
 
     def _broadcast(self, event: dict):
         """將事件廣播給所有訂閱者（從任意執行緒呼叫）"""
@@ -559,17 +583,16 @@ class TranslationContext:
                 self._summary.add(event["data"])
             except Exception:
                 logger.debug("Subtitle summary update failed", exc_info=True)
-        if not self._subscribers:
-            return
-        loop = self._loop
-        if loop is None:
-            return
-        for q in list(self._subscribers):
+        with self._subscriber_lock:
+            subscribers = tuple(self._subscribers.items())
+        for q, sub_loop in subscribers:
             try:
-                asyncio.run_coroutine_threadsafe(q.put(event), loop)
-            except Exception as e:
-                logger.warning(f"廣播給訂閱者失敗: {e}")
-    
+                sub_loop.call_soon_threadsafe(q.enqueue_bounded, event)
+            except RuntimeError:
+                if not sub_loop.is_closed():
+                    raise
+                self._unsubscribe(q)
+
     def _build_command(self) -> List[str]:
         """構建 subprocess 命令行參數"""
         # 檢查是否在打包環境中

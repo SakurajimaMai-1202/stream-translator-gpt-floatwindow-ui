@@ -27,7 +27,7 @@ def _is_subtitle_sharing_enabled() -> bool:
         cfg = get_config_manager().get_config()
         if not isinstance(cfg, dict):
             return False
-        return bool(cfg.get("server", {}).get("enable_subtitle_sharing", True))
+        return cfg.get("server", {}).get("enable_subtitle_sharing", True) is True
     except Exception:
         logger.debug("讀取字幕分享設定失敗", exc_info=True)
         return False
@@ -126,8 +126,12 @@ async def public_stream_subtitles(task_id: str):
                 if event["type"] == "ping":
                     yield ": ping\n\n"
                 else:
+                    data = event["data"]
+                    if event["type"] == "status":
+                        fields = ("status", "stage", "message", "asr_ready", "level", "code")
+                        data = {key: data[key] for key in fields if key in data}
                     yield f"event: {event['type']}\n"
-                    yield f"data: {json.dumps(event['data'], ensure_ascii=False)}\n\n"
+                    yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
         except Exception as e:
             logger.error(f"Public SSE error for task {task_id}: {e}")
             yield f"event: error\n"

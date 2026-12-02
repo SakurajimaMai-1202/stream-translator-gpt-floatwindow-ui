@@ -516,11 +516,16 @@ class TranslationContext:
         self.process_job = None
         self.running = False
         self.asr_ready = False
-        self.stop_requested = False
+        self._stop_requested = False
+        self._startup_task = None
         self._subscribers: set = set()  # 每個 SSE 連線各有自己的 Queue
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._last_timestamp = None
         
+    @property
+    def stop_requested(self):
+        return self._stop_requested
+
     async def start(self):
         """啟動翻譯任務"""
         if self.running:
@@ -529,11 +534,11 @@ class TranslationContext:
         self._summary = _SubtitleSummary(self.task_id)
         self.running = True
         self.asr_ready = False
-        self.stop_requested = False
+        self._stop_requested = False
         self._loop = asyncio.get_running_loop()
         
         # 啟動後台處理任務
-        asyncio.create_task(self._process_loop())
+        self._startup_task = asyncio.create_task(self._process_loop())
 
     def _subscribe(self) -> asyncio.Queue:
         """建立並返回此連線專屬的 Queue"""
@@ -742,7 +747,6 @@ class TranslationContext:
         url = config_copy.pop('url', '')
         
         # 添加所有配置參數
-        zero_allowed_args = {'hy_mt2_context_window', 'hy_mt2_max_context_chars', 'hy_mt2_max_terms', 'index_translate_context_window', 'index_translate_max_context_chars', 'index_translate_max_terms'}
         for key, value in sorted(config_copy.items()):
             if key in app_only_args:
                 logger.debug(f"Ignoring app-only config key: {key}")
@@ -751,13 +755,9 @@ class TranslationContext:
                 logger.warning(f"Skipping unsupported CLI arg: {key}")
                 continue
             # 跳過空值
-            if value is None or value == '' or value == [] or (value == 0 and key not in zero_allowed_args):
+            if value is None or value == '' or value == [] or value == {}:
                 continue
-            
-            # 特殊處理：如果是數字 0 但不是布爾值，則跳過（例如 chat_id=0）
-            if isinstance(value, (int, float)) and value == 0 and not isinstance(value, bool) and key not in zero_allowed_args:
-                continue
-            
+
             # Convert arg name
             arg_key = key
             if key in argument_aliases and runtime_supported_args:
@@ -861,6 +861,10 @@ class TranslationContext:
             global persistent_process, persistent_config_args
             reused = False
             
+            # No await between this check and assigning the subprocess.
+            if not self.running or self._stop_requested:
+                return
+
             if persistent_process is not None:
                 if (url != 'process_audio' and persistent_process.poll() is None
                         and persistent_config_args == process_signature):
@@ -1293,10 +1297,15 @@ class TranslationContext:
     
     async def stop(self):
         """停止任務 - 直接終止子進程確保完全停止"""
-        self.stop_requested = True
+        self._stop_requested = True
         self.running = False
         self.asr_ready = False
         
+        startup = self._startup_task
+        if startup is not None and not startup.done():
+            startup.cancel()
+            await asyncio.gather(startup, return_exceptions=True)
+
         # Only blocking termination work needs a worker thread.
         if self.process is not None or persistent_process is not None:
             await asyncio.to_thread(self._stop_processes)

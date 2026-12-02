@@ -20,12 +20,14 @@ from threading import Lock
 from threading import Event
 from typing import Dict, List, Literal, Optional
 
+from backend.core.asr_model_capabilities import ASR_MODEL_CAPABILITIES
 from backend.core.cpu_asr_runtime import (
     HAAS_MODEL_ID, runtime_contains_model, haas_runtime_update_message, resolve_profile_python,
 )
 from backend.core.http_downloader import HttpDownloader
 from backend.core.logging_setup import configure_dedicated_file_logger
 from backend.core.hf_parallel_download import prefetch_large_files
+from backend.core.ja_punct_addon_installer import is_installed, ja_punct_addon_installer
 from backend.models.model_download import ModelDownloadTask, DownloadedModelInfo, ModelComputeBackend
 from backend.core.portable_paths import (
     ensure_model_storage,
@@ -322,6 +324,31 @@ class ModelDownloadManager:
         self._publish_status(task_id, True)
         return task_id
 
+    def _maybe_trigger_ja_punct_addon(self, model_name: str) -> bool:
+        if ASR_MODEL_CAPABILITIES.get(model_name, {}).get("emits_punctuation") is not False:
+            return False
+
+        try:
+            from backend.api.config import get_config_manager
+
+            if get_config_manager().get_config().get("translation", {}).get("ja_punct_enabled") is False:
+                return False
+        except Exception:
+            logger.debug("Could not read Japanese punctuation settings; using the default", exc_info=True)
+
+        try:
+            if is_installed():
+                return False
+            status = ja_punct_addon_installer.begin()
+            if status["state"] == "error":
+                logger.warning("Japanese punctuation addon could not start for %s: %s", model_name, status["error"])
+                return False
+            logger.info("Requested Japanese punctuation addon installation for %s", model_name)
+            return True
+        except Exception:
+            logger.warning("Could not start Japanese punctuation addon for %s", model_name, exc_info=True)
+            return False
+
     async def _run_download_task(self, task_id: str, engine: str, model_id: str, compute_backend: ModelComputeBackend, cancel_event: Event) -> None:
         """執行單一下載任務"""
         download_logger = configure_dedicated_file_logger("model.download", "model_download")
@@ -356,6 +383,8 @@ class ModelDownloadManager:
                 self._update_task(task_id, status="cancelled", message="下載已取消")
             else:
                 self._update_task(task_id, status="failed", message="下載失敗", error=str(e))
+        else:
+            await asyncio.to_thread(self._maybe_trigger_ja_punct_addon, model_id)
         finally:
             with self._lock:
                 self._workers.pop(task_id, None)

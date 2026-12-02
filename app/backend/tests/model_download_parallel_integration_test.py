@@ -4,6 +4,7 @@ import tarfile
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from backend.core import model_download_manager as module
 
@@ -76,6 +77,7 @@ def test_modelscope_subprocess_enables_range_downloads(monkeypatch, tmp_path):
 def _haas_fixture(monkeypatch, tmp_path):
     import hashlib
     manager = module.ModelDownloadManager()
+    monkeypatch.setattr(manager, "_maybe_trigger_ja_punct_addon", Mock())
     monkeypatch.setattr(module, "ensure_model_storage", lambda: tmp_path)
     monkeypatch.setattr(module, "get_model_storage_root", lambda: tmp_path)
     monkeypatch.setattr(manager, "_get_hf_cache_dir", lambda: tmp_path / "hub")
@@ -271,6 +273,7 @@ def test_haas_cleanup_failure_completes_and_retries_outside_lock(monkeypatch, tm
         await manager._workers[task]
         assert manager._tasks[task].status == "completed"
     asyncio.run(run())
+    manager._maybe_trigger_ja_punct_addon.assert_called_once_with("oboroge0/Haas-ja-v1.0-onnx-quantized")
     assert all((target / name).read_bytes() == data for name, data in payloads.items())
     assert "busy tombstone" in caplog.text
     assert list(target.parent.glob(f".deleted-{target.name}-*"))

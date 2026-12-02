@@ -19,7 +19,7 @@ import HomeMobileActions from '../components/home/HomeMobileActions.vue';
 import type { UiSelectOption } from '../components/UiSelect.vue';
 import { writeTextToClipboard } from '../composables/home/homeClipboard';
 import { provideHomeContext, type WindowWithPyQt } from '../composables/home/homeContext';
-import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import { useTranslationStore } from '../stores/translation';
 import { useLlamaStore } from '../stores/llama';
@@ -31,6 +31,7 @@ import { usesExternalFamilyEndpoint } from '../utils/translationFamily';
 import { useModelDownloadStore } from '../stores/modelDownload';
 import { translationApi, configApi, readinessApi, runtimeApi, serverApi, systemApi, type AppUpdateStatus, type AudioSource, type AudioDevice, type ProcessAudioTarget, type Config, type FfmpegCheckResult, type ModelComputeBackend, type ModelEngine, type SourceCheckResult } from '../services/api';
 import { useAppSyncEvents } from '../composables/useAppSyncEvents';
+import type { JaPunctAddonStatus } from '../services/api';
 import {
   coerceLanguageForModel,
 } from '../utils/asrCapabilities';
@@ -270,6 +271,101 @@ const selectedQwen3AsrModel = ref('Qwen/Qwen3-ASR-1.7B');  // 🆕 新增: Qwen3
 const selectedSenseVoiceModel = ref('iic/SenseVoiceSmall');
 const selectedFunAsrModel = ref('FunAudioLLM/Fun-ASR-Nano-2512');
 const selectedParakeetModel = ref('nvidia/parakeet-tdt_ctc-0.6b-ja');
+const NO_PUNCTUATION_JA_MODELS = new Set([
+  'oboroge0/Haas-ja-v1.0-onnx-quantized',
+  'nvidia/parakeet-tdt_ctc-0.6b-ja',
+  'grider-transwithai/parakeet-ctc-1.1b-ja',
+]);
+const jaPunctStatus = ref<JaPunctAddonStatus | null>(null);
+const jaPunctDismissedKey = 'fw_ja_punct_reminder_dismissed';
+const jaPunctDismissed = ref(false);
+try {
+  jaPunctDismissed.value = sessionStorage.getItem(jaPunctDismissedKey) === 'true';
+} catch {
+  // Session storage may be unavailable.
+}
+const jaPunctRequestPending = ref(false);
+const jaPunctError = ref('');
+const jaPunctErrorFallback = '無法安裝日文標點模型，請再試一次。';
+let jaPunctPoll: ReturnType<typeof setInterval> | undefined;
+let jaPunctUnmounted = false;
+let jaPunctStatusLoading = false;
+let jaPunctInstallAttempt = 0;
+
+const jaPunctBusy = computed(() => !jaPunctStatus.value?.installed &&
+  (jaPunctStatus.value?.state === 'downloading' || jaPunctStatus.value?.state === 'installing'));
+const selectedModelNeedsJaPunctuation = computed(() =>
+  selectedTranscriptionEngine.value === 'parakeet-ctc-ja' &&
+  NO_PUNCTUATION_JA_MODELS.has(selectedParakeetModel.value)
+);
+const showJaPunctReminder = computed(() =>
+  selectedModelNeedsJaPunctuation.value &&
+  store.config.translation?.ja_punct_enabled !== false &&
+  jaPunctStatus.value !== null && !jaPunctStatus.value.installed &&
+  (!jaPunctDismissed.value || jaPunctBusy.value)
+);
+const jaPunctMessage = computed(() => {
+  if (jaPunctRequestPending.value) return '正在啟動下載…';
+  if (jaPunctStatus.value?.state === 'installing') return '安裝中…';
+  if (jaPunctStatus.value?.state === 'downloading') {
+    return `下載標點模型中 ${Math.round(jaPunctStatus.value.progress * 100)}%…`;
+  }
+  return jaPunctError.value || (jaPunctStatus.value?.state === 'error'
+    ? jaPunctStatus.value.error || jaPunctErrorFallback : '');
+});
+
+function dismissJaPunctReminder() {
+  jaPunctDismissed.value = true;
+  try {
+    sessionStorage.setItem(jaPunctDismissedKey, 'true');
+  } catch {
+    // Keep the dismissal for this Home view if session storage is unavailable.
+  }
+}
+
+async function refreshJaPunctStatus() {
+  if (jaPunctUnmounted || jaPunctStatusLoading || jaPunctRequestPending.value) return;
+  const installAttempt = jaPunctInstallAttempt;
+  jaPunctStatusLoading = true;
+  try {
+    const status = await runtimeApi.getJaPunctAddonStatus();
+    if (!jaPunctUnmounted && installAttempt === jaPunctInstallAttempt) {
+      jaPunctStatus.value = status;
+      if (jaPunctBusy.value || status.installed) jaPunctError.value = '';
+    }
+  } catch {
+    // Keep the last status during transient connection failures.
+  } finally {
+    jaPunctStatusLoading = false;
+  }
+}
+
+async function installJaPunctAddon() {
+  if (jaPunctRequestPending.value || jaPunctBusy.value) return;
+  jaPunctInstallAttempt++;
+  jaPunctRequestPending.value = true;
+  jaPunctError.value = '';
+  try {
+    const status = await runtimeApi.installJaPunctAddon();
+    if (!jaPunctUnmounted) jaPunctStatus.value = status;
+  } catch (error: any) {
+    const detail = error?.response?.data?.detail;
+    jaPunctError.value = typeof detail === 'string' && detail
+      ? detail : jaPunctStatus.value?.error || jaPunctErrorFallback;
+  } finally {
+    jaPunctRequestPending.value = false;
+  }
+}
+
+watch(jaPunctBusy, (busy) => {
+  clearInterval(jaPunctPoll);
+  jaPunctPoll = busy ? setInterval(refreshJaPunctStatus, 1000) : undefined;
+});
+onUnmounted(() => {
+  jaPunctUnmounted = true;
+  clearInterval(jaPunctPoll);
+});
+
 const selectedOpenAiTranscriptionModel = ref('whisper-1');
 const selectedInputLanguage = ref('auto');
 const selectedOutputLanguage = ref('Traditional Chinese');
@@ -759,17 +855,19 @@ async function syncHomeStateFromBackend(force = false, syncLlama = false) {
   }
   const incomingSnapshot = buildHomeConfigSnapshotFromConfig(store.config);
 
-  if (!force && incomingSnapshot === lastAppliedHomeConfigSnapshot.value) {
-    return;
+  const shouldApplyConfig = force || (
+    incomingSnapshot !== lastAppliedHomeConfigSnapshot.value &&
+    buildHomeConfigSnapshotFromRefs() === lastAppliedHomeConfigSnapshot.value
+  );
+  if (shouldApplyConfig) {
+    await applyConfigToRefs(store.config);
   }
 
-  if (!force && buildHomeConfigSnapshotFromRefs() !== lastAppliedHomeConfigSnapshot.value) {
-    return;
+  if (selectedModelNeedsJaPunctuation.value && !jaPunctStatus.value?.installed) {
+    void refreshJaPunctStatus();
   }
 
-  await applyConfigToRefs(store.config);
-
-  if (syncLlama) {
+  if (shouldApplyConfig && syncLlama) {
     try {
       await llamaStore.loadConfig();
       await llamaStore.refreshServerStatus();
@@ -1309,6 +1407,24 @@ provideHomeContext({
             <HomeLanguageSettings />
 
             <HomeModelDownload v-if="selectedDownloadEngine && (!selectedAsrModelDownloaded || (selectedAsrDownloadTask && ['pending', 'downloading', 'failed'].includes(selectedAsrDownloadTask.status)))" />
+
+            <aside v-if="showJaPunctReminder" class="my-3 min-w-0 rounded-xl border border-sky-400/20 bg-sky-400/5 p-3 text-sm text-slate-200">
+              <p>目前選用的日文模型本身不輸出標點，建議下載約 42 MB 的日文標點補強模型以提升斷句與翻譯品質。</p>
+              <p v-if="jaPunctMessage" role="status" class="mt-2 break-words [overflow-wrap:anywhere]"
+                :class="jaPunctBusy || jaPunctRequestPending ? 'text-sky-200' : 'text-rose-200'">
+                {{ jaPunctMessage }}
+              </p>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <button type="button" class="rounded-lg bg-sky-400/15 px-3 py-1.5 font-medium text-sky-100 hover:bg-sky-400/25 disabled:opacity-50"
+                  :disabled="jaPunctBusy || jaPunctRequestPending" @click="installJaPunctAddon">
+                  立即下載（42 MB）
+                </button>
+                <button v-if="!jaPunctBusy && !jaPunctRequestPending" type="button"
+                  class="rounded-lg px-3 py-1.5 text-slate-300 hover:bg-white/10" @click="dismissJaPunctReminder">
+                  暫不提醒
+                </button>
+              </div>
+            </aside>
 
             <HomeDesktopActions />
 

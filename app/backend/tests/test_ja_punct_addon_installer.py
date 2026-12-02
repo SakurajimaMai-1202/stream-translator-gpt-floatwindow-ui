@@ -3,14 +3,16 @@ import hashlib
 import json
 import logging
 import threading
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.api import runtime
+from backend.api import config, runtime
 from backend.core import ja_punct_addon_installer as addon
+from backend.core import model_download_manager as model_download
 from backend.core import translator
 from backend.core.asr_model_capabilities import ASR_MODEL_CAPABILITIES, WHISPER_MODEL_IDS
 from backend.core.config_manager import ConfigManager
@@ -21,6 +23,86 @@ NO_PUNCTUATION_MODELS = (
     "grider-transwithai/parakeet-ctc-1.1b-ja",
 )
 ENV_KEY = "STREAM_TRANSLATOR_JA_PUNCT_DIR"
+
+
+@pytest.fixture
+def auto_addon_dependencies(monkeypatch):
+    get_config = Mock(return_value={"translation": {"ja_punct_enabled": True}})
+    is_installed = Mock(return_value=False)
+    begin = Mock(return_value={"state": "downloading"})
+    monkeypatch.setattr(config, "get_config_manager", lambda: Mock(get_config=get_config))
+    monkeypatch.setattr(model_download, "is_installed", is_installed)
+    monkeypatch.setattr(model_download.ja_punct_addon_installer, "begin", begin)
+    return get_config, is_installed, begin
+
+
+@pytest.mark.parametrize("model", NO_PUNCTUATION_MODELS)
+def test_model_download_triggers_ja_punct_addon(auto_addon_dependencies, model):
+    _, _, begin = auto_addon_dependencies
+
+    assert model_download.ModelDownloadManager()._maybe_trigger_ja_punct_addon(model) is True
+    begin.assert_called_once_with()
+
+
+def test_download_completion_triggers_ja_punct_addon_after_status_update(monkeypatch):
+    manager = model_download.ModelDownloadManager()
+    model = NO_PUNCTUATION_MODELS[1]
+    download = AsyncMock()
+    monkeypatch.setattr(manager, "_download_from_hf", download)
+    monkeypatch.setattr(model_download, "configure_dedicated_file_logger", lambda *_: Mock())
+
+    async def run():
+        event_loop_thread = threading.get_ident()
+        task_id = await manager.start_download("parakeet-ctc-ja", model)
+
+        def trigger(_model):
+            assert manager.get_task(task_id).status == "completed"
+            assert threading.get_ident() != event_loop_thread
+
+        hook = Mock(side_effect=trigger)
+        monkeypatch.setattr(manager, "_maybe_trigger_ja_punct_addon", hook)
+        await manager._workers[task_id]
+
+        download.assert_awaited_once()
+        hook.assert_called_once_with(model)
+        assert manager.get_task(task_id).status == "completed"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("model", "enabled", "installed"), [
+    (NO_PUNCTUATION_MODELS[0], True, True),
+    (NO_PUNCTUATION_MODELS[0], False, False),
+    ("iic/SenseVoiceSmall", True, False),
+    ("nvidia/parakeet-tdt-0.6b-v3", True, False),
+])
+def test_model_download_skips_ja_punct_addon(auto_addon_dependencies, model, enabled, installed):
+    get_config, is_installed, begin = auto_addon_dependencies
+    get_config.return_value = {"translation": {"ja_punct_enabled": enabled}}
+    is_installed.return_value = installed
+
+    assert model_download.ModelDownloadManager()._maybe_trigger_ja_punct_addon(model) is False
+    begin.assert_not_called()
+
+
+@pytest.mark.parametrize("config_unreadable", [False, True])
+def test_model_download_defaults_to_enabling_ja_punct_addon(auto_addon_dependencies, config_unreadable):
+    get_config, _, begin = auto_addon_dependencies
+    get_config.return_value = {}
+    if config_unreadable:
+        get_config.side_effect = OSError("config unavailable")
+
+    assert model_download.ModelDownloadManager()._maybe_trigger_ja_punct_addon(NO_PUNCTUATION_MODELS[0]) is True
+    begin.assert_called_once_with()
+
+
+def test_model_download_swallows_ja_punct_addon_start_error(auto_addon_dependencies, caplog):
+    _, _, begin = auto_addon_dependencies
+    begin.side_effect = RuntimeError("installer unavailable")
+
+    assert model_download.ModelDownloadManager()._maybe_trigger_ja_punct_addon(NO_PUNCTUATION_MODELS[0]) is False
+    begin.assert_called_once_with()
+    assert "Could not start Japanese punctuation addon" in caplog.text
 
 
 def test_asr_punctuation_capabilities():

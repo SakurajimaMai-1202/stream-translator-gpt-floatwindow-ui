@@ -18,13 +18,13 @@ function goToHome() {
       <div>
 
         <h1 class="text-2xl font-semibold tracking-tight text-white sm:text-3xl">使用教學</h1>
-        <p class="mt-2 max-w-2xl text-sm leading-relaxed text-white/55">第一次使用只要準備 ASR 語音模型，再選擇翻譯模型。一般情況下，主畫面會在啟動時自動檢查並提示你。</p>
+        <p class="mt-2 max-w-2xl text-sm leading-relaxed text-white/55">第一次使用請先準備語音辨識模型。需要翻譯時，再選擇翻譯服務。主畫面會檢查設定並提示缺少的項目。</p>
       </div>
       <button type="button" class="rounded-xl guide-action mt-0 px-4 py-2.5" @click="goToHome">回到即時轉譯</button>
     </div>
 
     <div class="mb-7 grid gap-3 md:grid-cols-4">
-      <a href="#quick-start" class="guide-summary-card"><span>01</span><strong>快速開始</strong><small>貼網址並啟動翻譯</small></a>
+      <a href="#quick-start" class="guide-summary-card"><span>01</span><strong>快速開始</strong><small>選擇純轉錄或翻譯</small></a>
       <a href="#asr" class="guide-summary-card"><span>02</span><strong>ASR 模型</strong><small>選擇、下載與用途</small></a>
       <a href="#gemini" class="guide-summary-card"><span>03</span><strong>Gemini API</strong><small>API Key 與雲端翻譯</small></a>
       <a href="#llama" class="guide-summary-card"><span>04</span><strong>本地 LLM</strong><small>llama.cpp 與 GGUF 設定</small></a>
@@ -34,10 +34,10 @@ function goToHome() {
       <div class="guide-section-heading"><span class="guide-number">01</span><div><h2>快速開始</h2><p>最簡單的使用流程</p></div></div>
       <div class="grid gap-4 md:grid-cols-3">
         <div class="guide-step"><b>1. 選擇音訊來源</b><p>在即時轉譯頁選「URL 串流」，貼上 YouTube Live、Twitch、X、TikTok 或其他支援平台的直播網址。</p></div>
-        <div class="guide-step"><b>2. 選擇語言與翻譯模型</b><p>選擇輸入語言、目標語言，勾選「翻譯」，再選 OpenAI、Gemini 或本地 LLM。</p></div>
+        <div class="guide-step"><b>2. 選擇語言與翻譯後端</b><p>選擇輸入語言。需要翻譯時，再選目標語言與翻譯後端。只需原文時，將「翻譯後端」設為「不翻譯」。</p></div>
         <div class="guide-step"><b>3. 按下啟動</b><p>第一次使用若缺 ASR 模型，程式會先提醒、顯示進度並協助下載，完成後自動開始。</p></div>
       </div>
-      <div class="guide-note">提示：ASR 是「語音轉文字」，翻譯模型是「文字轉成目標語言」。兩者是不同模型，缺一不可。</div>
+      <div class="guide-note"><strong>純轉錄模式</strong>會直接顯示即時原文，適合練習聽力或單純記錄字幕。使用 Haas-ja 或日文 Parakeet 時，也可補上日文標點與過濾幻覺。</div>
     </section>
 
     <section id="asr" class="fw-panel guide-section">
@@ -58,7 +58,16 @@ function goToHome() {
         <div class="guide-card"><h3>如何下載 ASR 模型</h3><ol><li>到左側「ASR 模型管理」。</li><li>依目前 Runtime Profile 選擇模型。</li><li>按「下載」，等待進度到 100%。</li><li>回到即時轉譯，選擇同一個引擎與模型。</li></ol><p class="guide-muted">也可以直接在即時轉譯按「啟動」；若模型不存在，程式會提醒並自動下載。</p></div>
         <div class="guide-card"><h3>下載時注意</h3><ul><li>模型檔通常較大，第一次下載需要等待。</li><li>不要在下載中關閉程式或刪除模型資料夾。</li><li>CPU / sherpa-onnx 與 GPU / Python 模型是不同套件，請依畫面建議下載。</li><li>下載完成後會顯示「已下載」，之後不需要重複下載。</li></ul></div>
       </div>
+      <div class="guide-card mt-4">
+        <h3>日文無標點模型補強（Haas-ja／Parakeet-ja）</h3>
+        <ul>
+          <li>下載 Haas-ja 或日文 Parakeet 時，程式會一併下載約 42 MB 的輕量標點補強模型。</li>
+          <li>先前已安裝辨識模型時，點選首頁提醒橫幅即可下載標點模型。</li>
+          <li>在「設定 → 翻譯選項」的「日文無標點模型補強」卡片可隨時下載或移除模型，並分別開關條件式外掛標點及日文笑聲與孤立數字幻覺過濾。純轉錄模式也適用。</li>
+        </ul>
+      </div>
       <button type="button" class="guide-action" @click="goToSettings('model_management')">前往 ASR 模型管理</button>
+      <button type="button" class="guide-action secondary" @click="goToSettings('translation')">前往翻譯選項</button>
     </section>
 
     <section id="gemini" class="fw-panel guide-section">

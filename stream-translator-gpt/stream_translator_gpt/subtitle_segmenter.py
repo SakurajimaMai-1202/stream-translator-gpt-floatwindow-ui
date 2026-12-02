@@ -16,6 +16,35 @@ _DEPENDENT_JAPANESE_TAIL_RE = re.compile(r'(なんて|だって|って|[がを�
 
 
 OVERLAP_DEDUP_WINDOW_SECONDS = 1.5
+NO_PUNCTUATION_MODEL_IDS = frozenset({
+    "nvidia/parakeet-tdt_ctc-0.6b-ja",
+    "grider-transwithai/parakeet-ctc-1.1b-ja",
+    "oboroge0/Haas-ja-v1.0-onnx-quantized",
+})
+_CONTINUATION_RE = re.compile(r"(なんて|だって|って|けど|から|ので|のに|たり|ながら|[てでしがをにへ])$")
+_FILLER_RE = re.compile(
+    r"(?:アハハ+|ハハハ+|フフフ+|ククク+|クハハ+|エヘヘ+|ウフフ+|ヘヘヘ+|"
+    r"あはは+|ははは+|ふふふ+|くくく+|くはは+|えへへ+|うふふ+|へへへ+|あっはっは+|ふっふっふ+|"
+    r"アッハッハ+|ははっ|ふふっ|ハハッ|フフッ|はぁ+|ふぅ+|ふー+|はー+|あー+|えー+|うー+|んー+)[っッー〜~]*"
+)
+
+
+def model_emits_punctuation(model_id: str | None) -> bool:
+    return str(model_id or "").strip() not in NO_PUNCTUATION_MODEL_IDS
+
+
+def is_japanese_filler_hallucination(text: str, duration_s: float) -> bool:
+    if duration_s > 2.2:
+        return False
+    normalized = unicodedata.normalize("NFKC", text)
+    number = re.sub(r"^[。！？!?…．.,、\s]+|[。！？!?…．.,、\s]+$", "", normalized)
+    if re.fullmatch(r"\d{1,2}(?:\s+[a-zA-Z])?", number):
+        return True
+    laughter = re.sub(r"[、。！？!?…．.,，・「」『』（）()\s]", "", normalized)
+    position = 0
+    while match := _FILLER_RE.match(laughter, position):
+        position = match.end()
+    return position == len(laughter)
 
 
 def is_punctuation_only(text: str) -> bool:
@@ -62,7 +91,14 @@ class SubtitleSegmenter(LoopWorkerBase):
         assembler_gap_threshold: float = 0.8,
         print_result: bool = False,
         output_timestamps: bool = False,
+        *,
+        emits_punctuation: bool = True,
+        filler_guard_enabled: bool = False,
+        punctuator: object | None = None,
     ):
+        self.emits_punctuation = emits_punctuation
+        self.filler_guard_enabled = filler_guard_enabled
+        self.punctuator = punctuator
         self.deduplicate_overlap = bool(deduplicate_overlap)
         self.assembler_enabled = bool(assembler_enabled)
         self.assembler_wait_seconds = max(0.0, int(assembler_wait_ms)) / 1000
@@ -86,6 +122,12 @@ class SubtitleSegmenter(LoopWorkerBase):
             return False
         return bool(_SENTENCE_END_RE.search(text))
 
+    def _is_task_complete(self, task: TranslationTask) -> bool:
+        if self.emits_punctuation:
+            return self._is_complete(task)
+        tail = re.sub(r'[。！？!?…．.」』”’）)\]]+$', '', str(task.transcript or '').strip())
+        return getattr(task, 'audio_boundary', None) != 'max_length' and not _CONTINUATION_RE.search(tail)
+
     def _prepare(self, task: TranslationTask) -> TranslationTask | None:
         if task.latency_trace.assembler_received_at is None:
             task.latency_trace.assembler_received_at = time.perf_counter()
@@ -105,20 +147,29 @@ class SubtitleSegmenter(LoopWorkerBase):
         self.previous_time_range = tuple(task.time_range)
         if not transcript or is_punctuation_only(transcript):
             return None
+        if self.filler_guard_enabled:
+            duration_s = max(0.0, float(task.time_range[1]) - float(task.time_range[0]))
+            if is_japanese_filler_hallucination(transcript, duration_s):
+                print(f'[Assembler] dropped filler {transcript!r} duration_s={duration_s:.3f}', file=sys.stderr)
+                return None
         task.transcript = transcript
         print(f'[Assembler] received trace={task.latency_trace.trace_id} '
               f'at={task.latency_trace.assembler_received_at:.6f} '
               f'range={task.time_range[0]:.3f}:{task.time_range[1]:.3f} '
               f'boundary={getattr(task, "audio_boundary", None)} '
-              f'complete={self._is_complete(task)}', file=sys.stderr, flush=True)
+              f'complete={self._is_task_complete(task)}', file=sys.stderr, flush=True)
         return task
 
-    @staticmethod
-    def _merge(first: TranslationTask, second: TranslationTask) -> TranslationTask:
+    def _merge(self, first: TranslationTask, second: TranslationTask) -> TranslationTask:
         left = first.transcript
         tail = re.sub(r'[。！？!?…．.」』”’）)\]]+$', '', str(left or '').strip())
-        if _JAPANESE_RE.search(tail) and _DEPENDENT_JAPANESE_TAIL_RE.search(tail):
+        if self.emits_punctuation and _JAPANESE_RE.search(tail) and _DEPENDENT_JAPANESE_TAIL_RE.search(tail):
             left = tail
+        if not self.emits_punctuation and self.punctuator is None and first.audio_boundary != "max_length":
+            left = left.rstrip()
+            seam = left[-1:] + second.transcript.lstrip()[:1]
+            if re.fullmatch(r"[\u3040-\u30ff\u3400-\u9fff]{2}", seam) and seam.isalpha():
+                left += "、"
         first.transcript = _join_text(left, second.transcript)
         first.raw_transcript = _join_text(first.raw_transcript, second.raw_transcript)
         first.time_range = (first.time_range[0], second.time_range[1])
@@ -135,12 +186,14 @@ class SubtitleSegmenter(LoopWorkerBase):
         duration = second.time_range[1] - first.time_range[0]
         gap = max(0.0, second.time_range[0] - first.time_range[1])
         return (
-            not self._is_complete(first)
+            not self._is_task_complete(first)
             and duration <= self.assembler_max_duration
             and gap <= self.assembler_gap_threshold
         )
 
     def _emit(self, task: TranslationTask, output_queue: queue.SimpleQueue[TranslationTask], reason: str = 'complete') -> None:
+        if self.punctuator is not None:
+            task.transcript = self.punctuator.restore(task.transcript)
         task.latency_trace.assembler_emitted_at = time.perf_counter()
         waited = (task.latency_trace.assembler_emitted_at - task.latency_trace.assembler_received_at) * 1000
         print(f'[Assembler] trace={task.latency_trace.trace_id} '
@@ -176,7 +229,7 @@ class SubtitleSegmenter(LoopWorkerBase):
                 if pending is None:
                     continue
 
-            if not self.assembler_enabled or self._is_complete(pending):
+            if not self.assembler_enabled or self._is_task_complete(pending):
                 self._emit(pending, output_queue, 'complete' if self.assembler_enabled else 'disabled')
                 pending = None
                 continue

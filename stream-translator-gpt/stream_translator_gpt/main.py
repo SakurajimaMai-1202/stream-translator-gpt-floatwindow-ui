@@ -28,11 +28,11 @@ from .audio_preprocessor import build_audio_preprocessor
 from .audio_transcriber import OpenaiWhisper, FasterWhisper, SimulStreaming, RemoteOpenaiTranscriber, Qwen3ASRTranscriber, HFTranscriber, NemoASRTranscriber, SenseVoiceTranscriber, FunASRNanoTranscriber
 from .llm_translator import LLMClient, ParallelTranslator
 from .translation_policy import get_capabilities, resolve_model_family
-from .subtitle_segmenter import SubtitleSegmenter
 from .result_exporter import ResultExporter
+from .subtitle_segmenter import SubtitleSegmenter
 from .subtitle_sharing import DEFAULT_PUBLIC_HOST, DEFAULT_PUBLIC_PORT, SubtitleShareServer, create_task_id
 from .asr_preload import PreloadedTranscriberManager, build_asr_config
-from .pipeline_runner import PipelineController, native_short_segment_target, run_inprocess_pipeline
+from .pipeline_runner import PipelineController, create_subtitle_segmenter, native_short_segment_target, run_inprocess_pipeline
 from .process_audio_capture import ProcessAudioGetter, capture_capabilities
 from .process_audio_targets import validate_process_target
 from .runtime_accelerator import resolve_qwen3_device_map
@@ -217,11 +217,6 @@ def main(url, **kwargs):
     index_translate_glossary_folder = kwargs.get('index_translate_glossary_folder')
     paired_subtitle_mode = not kwargs.get('disable_paired_subtitle_mode', False)
     translation_provider = kwargs.get('translation_provider', 'auto')
-    deduplicate_asr_overlap = not kwargs.get('disable_asr_overlap_deduplication', False)
-    subtitle_assembler_enabled = not kwargs.get('disable_subtitle_assembler', False)
-    subtitle_assembler_wait_ms = kwargs.get('subtitle_assembler_wait_ms', 400)
-    subtitle_assembler_max_duration = kwargs.get('subtitle_assembler_max_duration', 6.0)
-    subtitle_assembler_gap_threshold = kwargs.get('subtitle_assembler_gap_threshold', 0.8)
 
     output_file_path = kwargs.get('output_file_path')
     output_proxy = kwargs.get('output_proxy')
@@ -586,15 +581,7 @@ def main(url, **kwargs):
             if isinstance(audio_getter, ProcessAudioGetter):
                 audio_getter.close()
             raise
-        segmenter = SubtitleSegmenter(
-            deduplicate_overlap=deduplicate_asr_overlap,
-            assembler_enabled=subtitle_assembler_enabled,
-            assembler_wait_ms=subtitle_assembler_wait_ms,
-            assembler_max_duration=subtitle_assembler_max_duration,
-            assembler_gap_threshold=subtitle_assembler_gap_threshold,
-            print_result=not hide_transcribe_result,
-            output_timestamps=output_timestamps,
-        )
+        segmenter = create_subtitle_segmenter(kwargs, segmenter_cls=SubtitleSegmenter)
 
     if hasattr(audio_getter, '_exit_handler'):
         signal.signal(signal.SIGINT, audio_getter._exit_handler)
@@ -952,6 +939,17 @@ def cli():
 
     parser.add_argument('--use_hf_asr', action='store_true', help='Set this flag to use a HuggingFace ASR model specified by --model.')
     parser.add_argument('--use_nemo_asr', action='store_true', help='Set this flag to use NVIDIA NeMo ASR.')
+    punctuation = parser.add_mutually_exclusive_group()
+    punctuation.add_argument('--asr_emits_punctuation', action='store_true', default=None,
+                             help='Treat the ASR output as punctuated.')
+    punctuation.add_argument('--asr_no_punctuation', action='store_true',
+                             help='Treat the ASR output as unpunctuated.')
+    parser.add_argument('--disable_ja_filler_guard', action='store_true',
+                        help='Keep short Japanese filler hallucinations.')
+    parser.add_argument('--ja_punct_enabled', action='store_true', default=False,
+                        help='Enable Japanese punctuation restoration when model files are available.')
+    parser.add_argument('--ja_punct_model_dir', type=str, default=None,
+                        help='Local directory containing the Japanese punctuation model.')
     parser.add_argument('--nemo_asr_model', type=str, default='nvidia/parakeet-tdt_ctc-0.6b-ja', help='NVIDIA Parakeet model name.')
     parser.add_argument('--nemo_asr_device', type=str, default='auto', help='Device used when running NeMo ASR.')
     parser.add_argument('--nemo_asr_decoding', type=str, choices=['tdt', 'ctc'], default='tdt', help='Decoder head for hybrid NVIDIA Parakeet models.')

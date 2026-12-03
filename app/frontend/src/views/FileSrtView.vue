@@ -14,6 +14,7 @@ const conversion = reactive({
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import UiSelect from '../components/UiSelect.vue';
 import { useNativePicker } from '../composables/useNativePicker';
 import { readinessApi, translationApi, type Config } from '../services/api';
 import { asrModelLabel } from '../utils/asrModelLabels';
@@ -34,12 +35,10 @@ const picking = ref(false);
 const inputError = ref('');
 const sourceCheck = ref<{ status: 'ready' | 'error' | 'unknown'; message: string; recovery?: string } | null>(null);
 
-const fieldClass = 'w-full min-w-0 rounded-xl border border-white/15 bg-slate-950/40 px-3 py-2.5 text-sm text-white placeholder:text-white/40 focus:border-blue-400 focus:outline-none disabled:opacity-60';
-const buttonClass = 'inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50';
-const panelClass = 'fw-panel min-w-0 space-y-4 rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6';
 const otherTaskRunning = computed(() => store.isRunning && store.currentTaskId !== conversion.taskId);
 const fileTaskRunning = computed(() => store.isRunning && !!conversion.taskId && store.currentTaskId === conversion.taskId);
 const fieldsLocked = computed(() => conversion.phase === 'starting' || fileTaskRunning.value || conversion.isStopping);
+const settingsDisabled = computed(() => fieldsLocked.value || !config.value);
 const preview = computed(() => conversion.phase === 'running' ? store.subtitles.slice(-12) : conversion.preview);
 
 const asrEngines = {
@@ -104,7 +103,8 @@ const fixedLanguage = computed(() => {
   return '';
 });
 const inputLanguageOptions = computed(() => languageOptionsForModel(modelCapabilities.value, asrModel.value)
-  .filter(option => !fixedLanguage.value || option.value === fixedLanguage.value));
+  .filter(option => !fixedLanguage.value || option.value === fixedLanguage.value)
+  .map(option => ({ ...option, value: String(option.value) })));
 
 watch([config, fieldsLocked, engineOptions, modelOptions, inputLanguageOptions], () => {
   if (!config.value || fieldsLocked.value) return;
@@ -139,6 +139,30 @@ const customModelName = computed(() => {
   const name = translationBackend.value.slice('custom:'.length);
   return customModels.value.find(item => item.name === name)?.model_name || name;
 });
+
+const computeChoices = computed(() => canUseGpu.value
+  ? [{ value: 'cpu', label: 'CPU' }, { value: 'gpu', label: 'GPU' }]
+  : [{ value: 'cpu', label: 'CPU' }]);
+const engineChoices = computed(() => engineOptions.value.map(value => ({ value, label: asrEngines[value].label })));
+const modelChoices = computed(() => modelOptions.value.map(value => ({ value, label: asrModelLabel(value) })));
+const translationChoices = computed(() => {
+  const services = translationServices.value;
+  const value = translationBackend.value;
+  return isCustomTranslation.value && !services.some(service => service.value === value)
+    ? [{ value, label: '自訂：' + customModelName.value }, ...services]
+    : services;
+});
+const targetLanguageChoices = computed(() => {
+  const options = targetLanguages.map(([value, label]) => ({ value, label }));
+  const value = targetLanguage.value;
+  return options.some(option => option.value === value)
+    ? options
+    : [{ value, label: '沿用目前設定的語言' }, ...options];
+});
+const outputModes = [
+  { value: true, label: '雙語字幕', description: '每句字幕包含原文與翻譯。' },
+  { value: false, label: '僅原文轉錄', description: '每句字幕只保留辨識原文。' },
+];
 
 onMounted(async () => {
   if (conversion.phase !== 'starting' && !store.isRunning && !conversion.isStopping) void store.syncRunningState();
@@ -386,20 +410,22 @@ async function stopConversion() {
 </script>
 
 <template>
-  <div class="fw-page commercial-page mx-auto w-full min-w-0 max-w-4xl space-y-5 break-words p-4 pb-10 text-white sm:p-8">
+  <div class="fw-page commercial-page file-srt-page min-w-0 break-words">
     <header class="fw-page-header">
-      <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">影音轉 SRT</h1>
-      <p class="mt-2 text-sm leading-relaxed text-white/65">將本機影片或音訊檔案轉錄或翻譯為 .srt 字幕檔。</p>
+      <div class="min-w-0">
+        <h1>影音轉 SRT</h1>
+        <p>將本機影片或音訊檔案轉錄或翻譯為 .srt 字幕檔。</p>
+      </div>
     </header>
 
-    <section :class="panelClass" aria-labelledby="file-srt-source">
-      <h2 id="file-srt-source" class="text-lg font-semibold">選取影音檔案</h2>
+    <section class="fw-panel file-srt-card min-w-0" aria-labelledby="file-srt-source">
+      <h2 id="file-srt-source" class="commercial-section-title">選取影音檔案</h2>
       <label for="file-srt-input" class="commercial-field-label">影音檔案路徑</label>
       <div class="flex min-w-0 flex-wrap gap-2">
-        <input id="file-srt-input" ref="pathInput" v-model="filePath" type="text" :class="[fieldClass, 'sm:w-auto sm:flex-1']"
+        <input id="file-srt-input" ref="pathInput" v-model="filePath" type="text" class="file-srt-input file-srt-source-input"
           placeholder="輸入本機影片或音檔的完整路徑" :disabled="fieldsLocked || checking" spellcheck="false" />
-        <button type="button" :class="buttonClass" :disabled="fieldsLocked || checking || picking" @click="chooseFile">選擇檔案</button>
-        <button type="button" :class="buttonClass" :disabled="fieldsLocked || checking || picking || !filePath.trim()" @click="checkFile">
+        <button type="button" class="file-srt-action file-srt-secondary" :disabled="fieldsLocked || checking || picking" @click="chooseFile">選擇檔案</button>
+        <button type="button" class="file-srt-action file-srt-secondary" :disabled="fieldsLocked || checking || picking || !filePath.trim()" @click="checkFile">
           {{ checking ? '檢查中…' : '檢查檔案' }}
         </button>
       </div>
@@ -412,113 +438,109 @@ async function stopConversion() {
       </div>
     </section>
 
-    <section :class="panelClass" aria-labelledby="file-srt-asr">
-      <h2 id="file-srt-asr" class="text-lg font-semibold">語音辨識設定</h2>
-      <fieldset class="grid min-w-0 gap-4 sm:grid-cols-2" :disabled="fieldsLocked || !config" aria-labelledby="file-srt-asr">
-        <label class="block min-w-0">
+    <section class="fw-panel file-srt-card min-w-0" aria-labelledby="file-srt-asr">
+      <h2 id="file-srt-asr" class="commercial-section-title">語音辨識設定</h2>
+      <fieldset class="file-srt-fields min-w-0" :disabled="settingsDisabled" aria-labelledby="file-srt-asr">
+        <div class="block min-w-0">
           <span class="commercial-field-label">運算模式</span>
-          <select v-model="computeBackend" :class="fieldClass" :disabled="!canUseGpu">
-            <option value="cpu">CPU</option>
-            <option v-if="canUseGpu" value="gpu">GPU</option>
-          </select>
-        </label>
-        <label class="block min-w-0">
+          <UiSelect :key="String(settingsDisabled || !canUseGpu)" :model-value="computeBackend" :options="computeChoices"
+            :disabled="settingsDisabled || !canUseGpu" aria-label="運算模式" button-class="text-sm"
+            @update:model-value="value => { if (value === 'cpu' || value === 'gpu') computeBackend = value }" />
+        </div>
+        <div class="block min-w-0">
           <span class="commercial-field-label">辨識引擎</span>
-          <select v-model="engine" :class="fieldClass">
-            <option v-for="id in engineOptions" :key="id" :value="id">{{ asrEngines[id].label }}</option>
-          </select>
-        </label>
-        <label class="block min-w-0">
+          <UiSelect :key="String(settingsDisabled)" :model-value="engine" :options="engineChoices"
+            :disabled="settingsDisabled" aria-label="辨識引擎" button-class="text-sm"
+            @update:model-value="value => { const selected = engineOptions.find(id => id === value); if (selected) engine = selected }" />
+        </div>
+        <div class="block min-w-0">
           <span class="commercial-field-label">辨識模型</span>
-          <select v-model="asrModel" :class="fieldClass">
-            <option v-for="id in modelOptions" :key="id" :value="id">{{ asrModelLabel(id) }}</option>
-          </select>
-        </label>
-        <label class="block min-w-0">
+          <UiSelect :key="String(settingsDisabled)" v-model="asrModel" :options="modelChoices"
+            :disabled="settingsDisabled" aria-label="辨識模型" button-class="text-sm" />
+        </div>
+        <div class="block min-w-0">
           <span class="commercial-field-label">輸入語言</span>
-          <select v-model="inputLanguage" :class="fieldClass" :disabled="!!fixedLanguage">
-            <option v-for="option in inputLanguageOptions" :key="String(option.value)" :value="option.value">{{ option.label }}</option>
-          </select>
-          <span v-if="fixedLanguage" class="mt-1 block text-xs text-white/65">此模型僅支援此語言。</span>
-        </label>
+          <UiSelect :key="String(settingsDisabled || !!fixedLanguage)" v-model="inputLanguage" :options="inputLanguageOptions"
+            :disabled="settingsDisabled || !!fixedLanguage" aria-label="輸入語言" button-class="text-sm" />
+          <span v-if="fixedLanguage" class="mt-1 block text-xs file-srt-muted">此模型僅支援此語言。</span>
+        </div>
       </fieldset>
     </section>
 
-    <section :class="panelClass" aria-labelledby="file-srt-settings">
-      <h2 id="file-srt-settings" class="text-lg font-semibold">字幕與翻譯設定</h2>
-      <fieldset class="min-w-0 space-y-2" :disabled="fieldsLocked || !config">
+    <section class="fw-panel file-srt-card min-w-0" aria-labelledby="file-srt-settings">
+      <h2 id="file-srt-settings" class="commercial-section-title">字幕與翻譯設定</h2>
+      <fieldset class="min-w-0" :disabled="settingsDisabled">
         <legend class="commercial-field-label">字幕輸出模式</legend>
-        <label class="flex min-w-0 items-start gap-2 text-sm">
-          <input v-model="bilingual" name="file-srt-output-mode" class="mt-0.5 shrink-0 accent-blue-500" type="radio" :value="true" />
-          <span>雙語字幕（原文＋翻譯）</span>
-        </label>
-        <label class="flex min-w-0 items-start gap-2 text-sm">
-          <input v-model="bilingual" name="file-srt-output-mode" class="mt-0.5 shrink-0 accent-blue-500" type="radio" :value="false" />
-          <span>僅原文轉錄（純原文 SRT）</span>
-        </label>
+        <div class="file-srt-fields">
+          <label v-for="mode in outputModes" :key="String(mode.value)" class="file-srt-mode min-w-0">
+            <input v-model="bilingual" name="file-srt-output-mode" class="sr-only" type="radio" :value="mode.value" />
+            <span class="file-srt-mode-card">
+              <span class="block font-semibold">{{ mode.label }}</span>
+              <span class="file-srt-muted mt-1 block text-xs">{{ mode.description }}</span>
+            </span>
+          </label>
+        </div>
       </fieldset>
-      <fieldset v-if="bilingual" class="grid min-w-0 gap-4 sm:grid-cols-2" :disabled="fieldsLocked || !config" aria-label="翻譯設定">
-        <label class="block min-w-0">
+      <fieldset v-if="bilingual" class="file-srt-fields min-w-0" :disabled="settingsDisabled" aria-label="翻譯設定">
+        <div class="block min-w-0">
           <span class="commercial-field-label">翻譯服務</span>
-          <select v-model="translationBackend" :class="fieldClass">
-            <option v-if="isCustomTranslation && !translationServices.some(service => service.value === translationBackend)" :value="translationBackend">自訂：{{ customModelName }}</option>
-            <option v-for="service in translationServices" :key="service.value" :value="service.value">{{ service.label }}</option>
-          </select>
-        </label>
+          <UiSelect :key="String(settingsDisabled)" v-model="translationBackend" :options="translationChoices"
+            :disabled="settingsDisabled" aria-label="翻譯服務" button-class="text-sm" />
+        </div>
         <div v-if="translationBackend === 'llama'" class="min-w-0">
           <span class="commercial-field-label">翻譯模型</span>
-          <span v-if="fieldsLocked" class="text-sm text-white/65">使用本機模型</span>
+          <span v-if="fieldsLocked" class="text-sm file-srt-muted">使用本機模型</span>
           <RouterLink v-else to="/local-translation" class="text-sm text-sky-300 underline">前往本地翻譯引擎查看模型</RouterLink>
         </div>
         <label v-else-if="translationBackend === 'gemini'" class="block min-w-0">
           <span class="commercial-field-label">翻譯模型</span>
-          <input v-model="geminiModel" type="text" :class="fieldClass" spellcheck="false" />
+          <input v-model="geminiModel" type="text" class="file-srt-input" spellcheck="false" />
         </label>
         <label v-else class="block min-w-0">
           <span class="commercial-field-label">翻譯模型</span>
-          <input v-if="isCustomTranslation" :value="customModelName" type="text" :class="fieldClass" readonly />
-          <input v-else v-model="gptModel" type="text" :class="fieldClass" spellcheck="false" />
+          <input v-if="isCustomTranslation" :value="customModelName" type="text" class="file-srt-input" readonly />
+          <input v-else v-model="gptModel" type="text" class="file-srt-input" spellcheck="false" />
         </label>
-        <label class="block min-w-0">
+        <div class="block min-w-0">
           <span class="commercial-field-label">目標語言</span>
-          <select v-model="targetLanguage" :class="fieldClass">
-            <option v-if="!targetLanguages.some(([value]) => value === targetLanguage)" :value="targetLanguage">沿用目前設定的語言</option>
-            <option v-for="[value, label] in targetLanguages" :key="value" :value="value">{{ label }}</option>
-          </select>
-        </label>
+          <UiSelect :key="String(settingsDisabled)" v-model="targetLanguage" :options="targetLanguageChoices"
+            :disabled="settingsDisabled" aria-label="目標語言" button-class="text-sm" />
+        </div>
       </fieldset>
       <div>
         <label for="file-srt-output" class="commercial-field-label">SRT 輸出路徑（選填）</label>
-        <input id="file-srt-output" v-model="outputPath" type="text" :class="fieldClass"
+        <input id="file-srt-output" v-model="outputPath" type="text" class="file-srt-input"
           placeholder="留空將自動儲存至 app/output/YYYYMMDD_HHMMSS.srt" :disabled="fieldsLocked" spellcheck="false" />
       </div>
     </section>
 
-    <section :class="panelClass" aria-labelledby="file-srt-run">
-      <h2 id="file-srt-run" class="text-lg font-semibold">執行控制與即時預覽</h2>
+    <section class="fw-panel file-srt-card min-w-0" aria-labelledby="file-srt-run">
+      <h2 id="file-srt-run" class="commercial-section-title">執行控制與即時預覽</h2>
       <p v-if="otherTaskRunning" role="status" class="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-sm text-amber-200">
         目前有進行中的轉譯任務，請先停止後再進行檔案轉檔
       </p>
       <div class="flex flex-wrap items-center gap-3">
-        <button v-if="fileTaskRunning || conversion.isStopping" type="button" :class="buttonClass" :disabled="conversion.isStopping" @click="stopConversion">
+        <button v-if="fileTaskRunning || conversion.isStopping" type="button" class="file-srt-action file-srt-secondary" :disabled="conversion.isStopping" @click="stopConversion">
           {{ conversion.isStopping ? '停止中…' : '停止轉檔' }}
         </button>
-        <button v-else type="button" class="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+        <button v-else type="button" class="commercial-primary-action file-srt-action"
           :disabled="fieldsLocked || store.isRunning || !config || !filePath.trim() || checking || picking" @click="startConversion">
           {{ conversion.phase === 'starting' ? '啟動中…' : '開始轉成 SRT' }}
         </button>
-        <span v-if="conversion.phase === 'running'" class="rounded-full bg-blue-500/15 px-3 py-1 text-xs text-blue-200">轉檔中</span>
-        <span v-if="conversion.phase === 'running'" class="text-sm text-white/65">已產生 {{ conversion.count }} 句字幕</span>
+      </div>
+      <div v-if="conversion.phase === 'running'" class="file-srt-inset flex min-w-0 flex-wrap items-center gap-3 px-3 py-2 text-sm">
+        <span role="status" class="file-srt-badge">{{ conversion.isStopping ? '停止中…' : '轉檔中' }}</span>
+        <span class="file-srt-muted tabular-nums">已產生 {{ conversion.count }} 句字幕</span>
       </div>
       <p v-if="inputError" role="alert" class="text-sm text-red-200">{{ inputError }}</p>
       <p v-if="conversion.phase === 'error'" role="alert" class="text-sm text-red-200">{{ conversion.message }}</p>
-      <p v-if="conversion.phase === 'stopped'" role="status" class="text-sm text-white/65">轉檔已停止。已產生 {{ conversion.count }} 句字幕。</p>
+      <p v-if="conversion.phase === 'stopped'" role="status" class="text-sm file-srt-muted">轉檔已停止。已產生 {{ conversion.count }} 句字幕。</p>
       <div v-if="conversion.phase === 'completed'" role="status" class="rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-100">
-        <p class="font-semibold">✅ 轉檔完成！共產生 {{ conversion.count }} 句字幕</p>
+        <p class="font-semibold">轉檔完成，共產生 {{ conversion.count }} 句字幕</p>
         <p class="mt-1">輸出位置：<code class="break-all">{{ conversion.outputPath || 'app/output/' }}</code></p>
       </div>
-      <p v-if="conversion.phase === 'running' && !preview.length" class="text-sm text-white/60">等待辨識產生字幕…</p>
-      <ol v-if="preview.length" aria-label="最近字幕" tabindex="0" class="max-h-60 min-w-0 divide-y divide-white/10 overflow-y-auto rounded-xl border border-white/10 bg-slate-950/40 px-3 text-sm">
+      <p v-if="conversion.phase === 'running' && !preview.length" class="text-sm file-srt-muted">等待辨識產生字幕…</p>
+      <ol v-if="preview.length" aria-label="最近字幕" tabindex="0" class="file-srt-inset file-srt-preview max-h-60 min-w-0 overflow-y-auto px-3 text-sm">
         <li v-for="(line, index) in preview" :key="index" class="whitespace-pre-wrap break-words py-2">
           <p>{{ line.original }}</p>
           <p v-if="line.translated" class="mt-1 text-blue-200">{{ line.translated }}</p>
@@ -527,3 +549,105 @@ async function stopConversion() {
     </section>
   </div>
 </template>
+
+<style scoped>
+.file-srt-page {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  overflow-wrap: anywhere;
+  color: var(--fw-text);
+}
+
+.file-srt-page > header { margin-bottom: 0; }
+
+.file-srt-card {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+
+.file-srt-card .commercial-section-title {
+  margin-bottom: 0;
+  font-size: 1.125rem;
+}
+
+.file-srt-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .85rem;
+}
+
+@media (max-width: 639px) {
+  .file-srt-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+.file-srt-input, .file-srt-action {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  border-radius: var(--fw-radius-md);
+  padding: .5rem .8rem;
+  font-size: .875rem;
+}
+
+.file-srt-input {
+  width: 100%;
+  border: 1px solid var(--fw-border-strong);
+  background: var(--fw-surface-subtle, #0b1220);
+}
+
+.file-srt-source-input { flex: 1 1 18rem; }
+
+.file-srt-action { font-weight: 600; }
+
+.file-srt-secondary {
+  border: 1px solid var(--fw-border-strong);
+  background: var(--fw-surface-raised);
+}
+
+.file-srt-secondary:hover:not(:disabled) { border-color: var(--fw-focus); }
+
+.file-srt-action:disabled, .file-srt-input:disabled, .file-srt-mode input:disabled + span {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+.file-srt-mode { position: relative; }
+
+.file-srt-mode-card, .file-srt-inset {
+  border: 1px solid var(--fw-border);
+  border-radius: var(--fw-radius-md);
+  background: var(--fw-surface-subtle, #0b1220);
+}
+
+.file-srt-mode-card {
+  display: block;
+  height: 100%;
+  padding: .7rem .85rem;
+  cursor: pointer;
+}
+
+.file-srt-mode input:checked + span {
+  border-color: var(--fw-primary);
+  background: var(--fw-primary-soft);
+  box-shadow: 0 0 .75rem #3479d926;
+}
+
+.file-srt-mode input:focus-visible + span {
+  outline: 2px solid var(--fw-focus);
+  outline-offset: 2px;
+}
+
+.file-srt-muted { color: var(--fw-text-secondary); }
+
+.file-srt-badge {
+  padding: .15rem .6rem;
+  border-radius: 999px;
+  background: var(--fw-primary-soft);
+  color: #bfdbfe;
+  font-size: .8rem;
+}
+
+.file-srt-preview li + li { border-top: 1px solid var(--fw-border); }
+</style>

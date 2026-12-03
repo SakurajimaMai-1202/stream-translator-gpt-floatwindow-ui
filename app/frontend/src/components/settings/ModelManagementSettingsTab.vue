@@ -4,7 +4,7 @@ import { defineAsyncComponent } from 'vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
 const AsrModelGroup = defineAsyncComponent(() => import('../AsrModelGroup.vue'));
 const {
-  applyModelStoragePath, cpuAsrSidecarBusy, cpuAsrSidecarStatus, cpuFunAsrDescriptions, cpuFunAsrModels, cpuParakeetDescriptions, cpuParakeetModels, cpuQwenDescriptions, cpuQwenModels, cpuSenseVoiceDescriptions, cpuSenseVoiceModels, deleteDownloadedModel, gpuFasterWhisperModels, gpuFunAsrModels, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend
+  applyModelStoragePath, cpuFunAsrDescriptions, cpuFunAsrModels, cpuParakeetDescriptions, cpuParakeetModels, cpuQwenDescriptions, cpuQwenModels, cpuSenseVoiceDescriptions, cpuSenseVoiceModels, deleteDownloadedModel, gpuFasterWhisperModels, gpuFunAsrModels, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend
 } = useSettingsTabBindings();
 </script>
 
@@ -88,15 +88,6 @@ const {
               </p>
             </div></details>
 
-            <div class="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 p-4">
-              <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <h3 class="font-semibold">CPU 語音執行環境</h3>
-                <span class="rounded-full bg-cyan-500/10 px-2 py-1 text-xs text-cyan-200">
-                  {{ cpuAsrSidecarBusy ? '安裝中' : cpuAsrSidecarStatus?.healthy ? '已就緒' : cpuAsrSidecarStatus?.installed ? '需要修復' : cpuAsrSidecarStatus ? '尚未安裝' : '讀取中…' }}
-                </span>
-              </div>
-              <RouterLink to="/runtimes" class="rounded-lg bg-white/10 px-3 py-2 text-sm text-cyan-200 hover:bg-white/15">前往執行環境管理 →</RouterLink>
-            </div>
             <div class="bg-white/5 rounded-xl p-5 border border-white/10">
               <div class="flex items-center justify-between mb-3">
                 <h3 class="text-lg font-semibold text-blue-300">已下載模型</h3>

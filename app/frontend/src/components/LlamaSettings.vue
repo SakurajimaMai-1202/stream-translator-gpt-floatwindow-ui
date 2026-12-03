@@ -137,7 +137,7 @@
       <label class="hint"><input aria-label="允許選擇內顯" v-model="llamaStore.serverConfig.allow_integrated_gpu" type="checkbox" :disabled="llamaStore.isServerRunning || gpuDevicesLoading || runtimeInstallBusy" /> 允許選擇內顯（預設排除）</label>
       <p v-if="gpuDevicesError" class="alert alert-error" role="alert">{{ gpuDevicesError }}</p>
       <p v-if="gpuSelectionNotice" class="hint" role="status">{{ gpuSelectionNotice }}</p>
-      <p v-else-if="gpuDevicesLoaded && !eligibleGpuDevices.length" class="hint">目前 Runtime 未偵測到可選顯卡。GPU 層數為 0 可使用 CPU。</p>
+      <p v-else-if="gpuDevicesLoaded && !eligibleGpuDevices.length" class="hint">目前的執行環境未偵測到可選顯卡。GPU 層數為 0 可使用 CPU。</p>
       <p class="hint" role="status">實際使用：{{ actualGpuLabel }}</p>
     </section>
 
@@ -203,16 +203,6 @@
               </div>
               <p class="hint">只做單一路翻譯可維持 1，多工時再慢慢加。</p>
             </div></div>
-    <section class="panel flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div class="flex min-w-0 flex-wrap items-center gap-2">
-        <h3>本地翻譯執行環境</h3>
-        <span class="min-w-0 break-words rounded-full bg-white/10 px-2 py-1 text-xs text-blue-200">
-          {{ llamaStore.serverStatus.runtime?.version || (llamaStore.serverStatus.runtime?.installed ? '版本未知' : '尚未安裝') }}
-        </span>
-      </div>
-      <RouterLink to="/runtimes" class="btn-secondary compact">前往執行環境管理 →</RouterLink>
-    </section>
-
     <details class="panel preset-management">
       <summary>配置預設 <small>{{ selectedPresetLabel }}</small></summary>
       <p class="hint">{{ presetSyncText }} · 啟動預設：{{ defaultPresetLabel }}</p>
@@ -914,7 +904,7 @@ watch(() => [llamaStore.serverConfig.server_exe, llamaStore.serverStatus.runtime
   gpuDevicesLoading.value = false;
   gpuDevicesError.value = '';
   if (gpuSettingsInitialized && !llamaStore.isServerRunning) {
-    if (llamaStore.serverConfig.gpu_device !== 'auto') gpuSelectionNotice.value = 'Runtime 已變更，顯卡選擇已重設為自動。請重新偵測並確認顯卡。';
+    if (llamaStore.serverConfig.gpu_device !== 'auto') gpuSelectionNotice.value = '執行環境已變更，顯卡選擇已重設為自動。請重新偵測並確認顯卡。';
     llamaStore.serverConfig.gpu_device = 'auto';
   }
 });

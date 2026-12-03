@@ -9,6 +9,7 @@ QtTest = pytest.importorskip("PyQt6.QtTest", exc_type=ImportError)
 QtWidgets = pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QPalette
 
 from backend.core.config_manager import ConfigManager
 from native_subtitle_settings_dialog import NativeSubtitleSettingsDialog
@@ -137,3 +138,28 @@ def test_sync_mouse_passthrough_updates_checkbox_without_emitting(dialog, config
 
 def test_dialog_does_not_quit_application_on_close(dialog):
     assert not dialog.testAttribute(Qt.WidgetAttribute.WA_QuitOnClose)
+
+
+def test_preview_updates_with_visibility_and_text_color(dialog, monkeypatch):
+    dialog.show()
+    preview = dialog.findChild(QtWidgets.QFrame, "subtitlePreview")
+    original = preview.findChild(QtWidgets.QLabel, "showOriginalPreview")
+    translated = preview.findChild(QtWidgets.QLabel, "showTranslatedPreview")
+    show_original = dialog.findChild(QtWidgets.QCheckBox, "showOriginal")
+    show_translated = dialog.findChild(QtWidgets.QCheckBox, "showTranslated")
+    assert original.isVisible()
+    assert translated.isVisible()
+
+    show_original.setChecked(False)
+    assert not original.isVisible()
+    assert translated.isVisible()
+    show_translated.setChecked(False)
+    assert not translated.isVisible()
+    show_original.setChecked(True)
+    assert original.isVisible()
+    assert not translated.isVisible()
+
+    color = QColor("#12ab34")
+    monkeypatch.setattr(QtWidgets.QColorDialog, "getColor", lambda *_args: color)
+    dialog.findChild(QtWidgets.QPushButton, "textColor").click()
+    assert original.palette().color(QPalette.ColorRole.WindowText) == color

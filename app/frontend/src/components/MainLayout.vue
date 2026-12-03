@@ -71,7 +71,8 @@ const interfaceMode = useInterfaceModeStore();
 onMounted(() => { void interfaceMode.load(); });
 watch(() => interfaceMode.mode, (mode) => {
   if (mode === 'simple' && (
-    (route.path === '/settings' && !['general', 'translation'].includes(String(route.query.tab || 'general')))
+    route.path === '/runtimes'
+    || (route.path === '/settings' && !['general', 'translation'].includes(String(route.query.tab || 'general')))
   )) void router.replace('/');
 });
 // Packaged builds bake VITE_APP_VERSION in; the running backend is the authoritative
@@ -97,8 +98,9 @@ const settingsGroups: Array<{ groupName: string; items: SettingsNavItem[] }> = [
   {
     groupName: '引擎與模型',
     items: [
-      { id: 'model_management', name: '語音辨識引擎', advancedOnly: true },
-      { id: 'local-translation', path: '/local-translation', name: '本地翻譯引擎', icon: 'llm-models' },
+      { id: 'model_management', name: '語音辨識模型', advancedOnly: true },
+      { id: 'local-translation', path: '/local-translation', name: '本地翻譯模型', icon: 'llm-models' },
+      { id: 'runtimes', path: '/runtimes', name: '執行環境管理', icon: 'diagnostics', advancedOnly: true },
     ],
   },
   {

@@ -32,6 +32,7 @@ const router = createRouter({
           name: 'local-translation',
           component: () => import('../views/LocalTranslationView.vue')
         },
+        { path: 'runtimes', name: 'runtimes', component: () => import('../views/RuntimeManagementView.vue') },
         { path: 'llm-models', redirect: '/local-translation' },
         { path: 'translation-models', redirect: '/local-translation' },
         {

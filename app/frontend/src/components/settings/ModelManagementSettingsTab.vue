@@ -4,7 +4,7 @@ import { defineAsyncComponent } from 'vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
 const AsrModelGroup = defineAsyncComponent(() => import('../AsrModelGroup.vue'));
 const {
-  applyModelStoragePath, canCancelCpuAsrSidecar, canInstallCpuAsrSidecar, cancelCpuAsrSidecarInstall, cpuAsrOfflineArchive, cpuAsrSidecarBusy, cpuAsrSidecarStatus, cpuFunAsrDescriptions, cpuFunAsrModels, cpuParakeetDescriptions, cpuParakeetModels, cpuQwenDescriptions, cpuQwenModels, cpuSenseVoiceDescriptions, cpuSenseVoiceModels, deleteDownloadedModel, gpuFasterWhisperModels, gpuFunAsrModels, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, importCpuAsrSidecarOffline, installCpuAsrSidecar, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend, runtimeStatus
+  applyModelStoragePath, cpuAsrSidecarBusy, cpuAsrSidecarStatus, cpuFunAsrDescriptions, cpuFunAsrModels, cpuParakeetDescriptions, cpuParakeetModels, cpuQwenDescriptions, cpuQwenModels, cpuSenseVoiceDescriptions, cpuSenseVoiceModels, deleteDownloadedModel, gpuFasterWhisperModels, gpuFunAsrModels, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend
 } = useSettingsTabBindings();
 </script>
 
@@ -88,61 +88,15 @@ const {
               </p>
             </div></details>
 
-            <details class="apple-disclosure"
-              v-if="['cuda', 'rocm'].includes(runtimeStatus?.profile || '')"
-            ><summary>CPU 語音執行環境<span>{{ cpuAsrSidecarBusy ? '安裝中' : cpuAsrSidecarStatus?.healthy ? '已就緒' : cpuAsrSidecarStatus?.installed ? '需要修復' : '尚未安裝' }}</span></summary><div class="apple-disclosure-body">
-              <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div>
-                  <h3 class="text-lg font-semibold text-cyan-300">CPU ASR Sidecar</h3>
-                  <p class="text-white/60 text-sm mt-1">
-                    安裝獨立 sherpa-onnx CPU runtime，讓目前的 {{ runtimeStatus?.profile?.toUpperCase() }} 包可切換 GPU ASR / CPU ASR。
-                  </p>
-                  <p v-if="cpuAsrSidecarStatus?.healthy" class="text-green-300 text-sm mt-2">CPU ASR runtime 已安裝且健康檢查通過。</p>
-                  <p v-else-if="cpuAsrSidecarStatus?.installed" class="text-yellow-200 text-sm mt-2 break-words">
-                    已偵測到 Runtime，但健康檢查失敗：{{ cpuAsrSidecarStatus.health_error }}
-                  </p>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    @click="installCpuAsrSidecar"
-                    :disabled="!canInstallCpuAsrSidecar"
-                    class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold transition"
-                  >
-                    {{ cpuAsrSidecarBusy ? '安裝中…' : (cpuAsrSidecarStatus?.healthy ? '重新安裝' : (cpuAsrSidecarStatus?.installed ? '修復安裝' : '下載並安裝')) }}
-                  </button>
-                  <button
-                    v-if="cpuAsrSidecarBusy"
-                    @click="cancelCpuAsrSidecarInstall"
-                    :disabled="!canCancelCpuAsrSidecar"
-                    class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold transition"
-                  >
-                    {{ cpuAsrSidecarStatus?.status === 'installing' ? '正在套用，無法取消' : '取消下載' }}
-                  </button>
-                </div>
+            <div class="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 p-4">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <h3 class="font-semibold">CPU 語音執行環境</h3>
+                <span class="rounded-full bg-cyan-500/10 px-2 py-1 text-xs text-cyan-200">
+                  {{ cpuAsrSidecarBusy ? '安裝中' : cpuAsrSidecarStatus?.healthy ? '已就緒' : cpuAsrSidecarStatus?.installed ? '需要修復' : cpuAsrSidecarStatus ? '尚未安裝' : '讀取中…' }}
+                </span>
               </div>
-              <div v-if="cpuAsrSidecarBusy" class="mt-4">
-                <div class="h-2 rounded-full bg-white/10 overflow-hidden">
-                  <div class="h-full bg-cyan-500 transition-all" :style="{ width: `${Math.max(2, (cpuAsrSidecarStatus?.progress || 0) * 100)}%` }"></div>
-                </div>
-                <p class="text-white/60 text-xs mt-2">{{ cpuAsrSidecarStatus?.message }} · {{ Math.round((cpuAsrSidecarStatus?.progress || 0) * 100) }}%</p>
-              </div>
-              <p v-if="cpuAsrSidecarStatus?.status === 'error'" class="text-red-300 text-sm mt-3 break-words">
-                安裝失敗：{{ cpuAsrSidecarStatus.error }}
-              </p>
-              <p v-if="cpuAsrSidecarStatus?.status === 'cancelled'" class="text-white/60 text-sm mt-3">
-                已取消下載；可以隨時重新開始，既有 Runtime 不受影響。
-              </p>
-              <p v-if="cpuAsrSidecarStatus?.restart_required" class="text-yellow-200 text-sm mt-3">
-                安裝完成，請重新啟動程式後再切換至 CPU / sherpa-onnx。
-              </p>
-              <div class="mt-4 border-t border-white/10 pt-4">
-                <label class="block text-white/70 text-sm mb-1">離線 CPU ASR Runtime ZIP</label>
-                <div class="flex flex-col lg:flex-row gap-2">
-                  <input v-model="cpuAsrOfflineArchive" type="text" placeholder="例如 D:\\Downloads\\StreamTranslator-CPU-ASR-Sidecar.zip" class="flex-1 px-3 py-2 bg-white/5 border border-white/20 rounded-lg text-white placeholder-white/30" />
-                  <button @click="importCpuAsrSidecarOffline" :disabled="cpuAsrSidecarBusy || !cpuAsrOfflineArchive.trim()" class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 text-white font-semibold">匯入離線套件</button>
-                </div>
-              </div>
-            </div></details>
+              <RouterLink to="/runtimes" class="rounded-lg bg-white/10 px-3 py-2 text-sm text-cyan-200 hover:bg-white/15">前往執行環境管理 →</RouterLink>
+            </div>
             <div class="bg-white/5 rounded-xl p-5 border border-white/10">
               <div class="flex items-center justify-between mb-3">
                 <h3 class="text-lg font-semibold text-blue-300">已下載模型</h3>

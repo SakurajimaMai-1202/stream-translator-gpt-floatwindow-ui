@@ -203,78 +203,15 @@
               </div>
               <p class="hint">只做單一路翻譯可維持 1，多工時再慢慢加。</p>
             </div></div>
-    <details class="panel runtime-management">
-      <summary>執行環境 <small>{{ llamaStore.serverStatus.runtime?.version || "llama.cpp" }}</small></summary>
-        <p class="runtime-version">{{ llamaStore.serverStatus.runtime?.version || '讀取中…' }}</p>
-        <p class="hint break-path">{{ llamaStore.serverStatus.runtime?.path || '尚未找到 llama-server' }}</p>
-        <span v-if="llamaStore.serverStatus.runtime?.source === 'custom'" class="runtime-current-badge">自訂位置</span>
-        <label class="hint" for="custom-llama-runtime">自訂 Runtime 資料夾或 llama-server.exe（留空使用程式管理版本）</label>
-        <input id="custom-llama-runtime" v-model="llamaStore.serverConfig.server_exe" type="text" class="form-input" placeholder="例如 D:\\llama.cpp" :disabled="llamaStore.isServerRunning" />
-        <button type="button" class="btn-secondary compact" :disabled="llamaStore.isServerRunning || runtimePathBusy" @click="applyCustomRuntime">
-          {{ runtimePathBusy ? '驗證中…' : '驗證並套用' }}
-        </button>
-        <span v-if="runtimeReleaseLoading && !runtimeRelease" class="runtime-current-badge checking">正在核對官方最新版…</span>
-        <span v-else-if="runtimeRelease?.is_latest" class="runtime-current-badge">✓ 已是最新版本 {{ runtimeRelease.tag }}</span>
-        <button v-else type="button" @click="openRuntimeInstaller" class="btn-start-quick runtime-download">在此下載／更新 Runtime</button>
-        <a :href="llamaStore.serverStatus.runtime?.download_url || 'https://github.com/ggml-org/llama.cpp/releases/latest'" target="_blank" rel="noopener" class="runtime-official-link">查看官方 Release</a>
-
-    </details>
-    <section v-if="showRuntimeInstaller" class="panel runtime-installer">
-      <div class="panel-header">
-        <div><h3>下載 llama.cpp Runtime</h3><p class="panel-subtitle">來源為官方 GitHub Release，並依目前 Runtime Profile 標示推薦的 Windows x64 套件。</p></div>
-        <button type="button" class="btn-secondary compact" @click="showRuntimeInstaller = false">關閉</button>
+    <section class="panel flex min-w-0 flex-wrap items-center justify-between gap-3">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <h3>本地翻譯執行環境</h3>
+        <span class="min-w-0 break-words rounded-full bg-white/10 px-2 py-1 text-xs text-blue-200">
+          {{ llamaStore.serverStatus.runtime?.version || (llamaStore.serverStatus.runtime?.installed ? '版本未知' : '尚未安裝') }}
+        </span>
       </div>
-      <div v-if="runtimeReleaseLoading" class="runtime-install-message">正在讀取官方最新版…</div>
-      <div v-else-if="runtimeReleaseError" class="alert alert-error">{{ runtimeReleaseError }}</div>
-      <template v-else-if="runtimeRelease">
-        <div class="runtime-release-meta">
-          <span>來源：<strong>{{ runtimeRelease.source === 'github' ? 'GitHub 官方 Release' : runtimeRelease.source }}</strong></span>
-          <span>最新版：<strong>{{ runtimeRelease.tag }}</strong></span>
-          <span v-if="runtimeRelease.installed_tag">目前安裝：<strong>{{ runtimeRelease.installed_tag }}<template v-if="runtimeRelease.installed_variant"> / {{ runtimeRelease.installed_variant }}</template></strong></span>
-        </div>
-        <div v-if="runtimeRelease.is_latest" class="alert alert-success">已安裝官方最新版本，無需重複下載。</div>
-        <div v-if="runtimeInstallNotice" class="alert alert-success">{{ runtimeInstallNotice }}</div>
-        <div v-if="runtimeRelease.detected_gpus?.length" class="runtime-hardware-summary">
-          <span v-for="gpu in runtimeRelease.detected_gpus" :key="`${gpu.name}-${gpu.backend}`">
-            {{ gpu.name }}<small>{{ gpu.is_integrated ? '內顯' : '獨立 GPU' }}<template v-if="gpu.memory_mb"> · {{ Math.round(gpu.memory_mb / 1024) }} GB</template></small>
-          </span>
-        </div>
-        <p v-if="runtimeRelease.recommendation_reason" class="runtime-recommendation">{{ runtimeRelease.recommendation_reason }}</p>
-        <div class="runtime-variant-grid">
-          <label v-for="variant in runtimeRelease.variants" :key="variant.id" :class="['runtime-variant', selectedRuntimeVariant === variant.id && 'selected', !variant.installable && 'disabled']">
-            <input v-model="selectedRuntimeVariant" type="radio" :value="variant.id" :disabled="!variant.installable" />
-            <span class="runtime-variant-content">
-              <span class="runtime-variant-title"><strong>{{ variant.label }}</strong><span v-if="variant.recommended" class="recommended-badge">依偵測硬體推薦</span><span v-if="variant.installed_latest" class="recommended-badge">已安裝最新版</span></span>
-              <small>{{ formatRuntimeBytes(variant.size) }} · {{ variant.assets.length }} 個官方檔案<template v-if="variant.runtime_version"> · {{ variant.backend === 'cuda' ? 'CUDA' : variant.backend === 'hip' ? 'ROCm' : variant.backend.toUpperCase() }} {{ variant.runtime_version }}</template></small>
-              <span class="runtime-asset-list">
-                <small v-for="asset in variant.assets" :key="asset.name"><b>{{ asset.role === 'dependency' ? 'CUDA-RT' : 'llama.cpp' }}</b>{{ asset.name }}</small>
-              </span>
-              <small v-if="variant.compatibility_error" class="runtime-error">{{ variant.compatibility_error }}</small>
-            </span>
-          </label>
-        </div>
-        <div v-if="runtimeInstallStatus && runtimeInstallStatus.state !== 'idle'" class="runtime-progress-wrap">
-          <div class="runtime-progress"><span :style="{ width: `${Math.round(runtimeInstallStatus.progress * 100)}%` }"></span></div>
-          <p>{{ runtimeInstallStatus.message }} <span v-if="runtimeInstallStatus.progress">{{ Math.round(runtimeInstallStatus.progress * 100) }}%</span><small class="runtime-state-badge">{{ runtimeStateLabel(runtimeInstallStatus.state) }}</small></p>
-          <div v-if="runtimeInstallStatus.files?.length" class="runtime-file-progress-list">
-            <div v-for="file in runtimeInstallStatus.files" :key="file.name" class="runtime-file-progress-item">
-              <div class="runtime-file-progress-head">
-                <span><b>{{ file.role === 'dependency' ? 'CUDA-RT' : 'llama.cpp' }}</b>{{ file.name }}</span>
-                <small>{{ runtimeStateLabel(file.state) }} · {{ formatRuntimeBytes(file.downloaded_bytes) }} / {{ formatRuntimeBytes(file.total_bytes) }}</small>
-              </div>
-              <div class="runtime-progress file"><span :class="{ error: file.state === 'error' }" :style="{ width: `${Math.round(file.progress * 100)}%` }"></span></div>
-              <small v-if="file.error" class="runtime-error">{{ file.error }}</small>
-            </div>
-          </div>
-          <p v-if="runtimeInstallStatus.fallback_reason" class="runtime-recommendation">{{ runtimeInstallStatus.fallback_reason }}</p>
-          <p v-if="runtimeInstallStatus.error" class="runtime-error">{{ runtimeInstallStatus.error }}</p>
-        </div>
-        <button type="button" class="btn-start-quick" :disabled="!selectedRuntimeOption?.installable || runtimeInstallBusy || llamaStore.isServerRunning || runtimeRelease.is_latest" @click="installSelectedRuntime">{{ runtimeInstallBusy ? '下載安裝中…' : runtimeRelease.is_latest ? '目前已是最新版本' : '下載並安裝選取版本' }}</button>
-        <p v-if="llamaStore.isServerRunning" class="hint warn-text">請先停止 llama.cpp 伺服器，才能更換 Runtime。</p>
-        <p class="hint">安裝後會保留現有 Runtime，模型與執行參數不會被刪除。</p>
-      </template>
+      <RouterLink to="/runtimes" class="btn-secondary compact">前往執行環境管理 →</RouterLink>
     </section>
-
 
     <details class="panel preset-management">
       <summary>配置預設 <small>{{ selectedPresetLabel }}</small></summary>
@@ -569,18 +506,11 @@ import { useStatusSync } from '../composables/useStatusSync';
 import UiSelect, { type UiSelectOption } from './UiSelect.vue';
 import { useLlamaStore } from '../stores/llama';
 import { hyMtMemoryOptionsAfterSwitch, isHyMtForcedModelPath } from '../utils/hyMtRules';
-import { llamaApi, type RuntimeInstallStatus, type RuntimeReleaseInfo, type RuntimeDevice, type ServerConfig } from '../services/llamaApi';
+import { llamaApi, type RuntimeInstallStatus, type RuntimeDevice, type ServerConfig } from '../services/llamaApi';
 
 const props = withDefaults(defineProps<{ initialized?: boolean; hideErrors?: boolean }>(), { initialized: false, hideErrors: false });
 
-const showRuntimeInstaller = ref(false);
-const runtimeReleaseLoading = ref(false);
-const runtimeReleaseError = ref('');
-const runtimeRelease = ref<RuntimeReleaseInfo | null>(null);
-const selectedRuntimeVariant = ref('');
 const runtimeInstallStatus = ref<RuntimeInstallStatus | null>(null);
-const runtimeInstallNotice = ref('');
-const runtimePathBusy = ref(false);
 const gpuDevices = ref<RuntimeDevice[]>([]);
 const gpuDevicesLoading = ref(false);
 const gpuDevicesLoaded = ref(false);
@@ -635,109 +565,12 @@ async function refreshGpuDevices() {
     if (generation === gpuRequestGeneration) gpuDevicesLoading.value = false;
   }
 }
-let runtimeCompletionNotifiedJobId = '';
-
 const runtimeInstallBusy = computed(() => ['resolving', 'downloading', 'verifying', 'staging', 'activating'].includes(runtimeInstallStatus.value?.state || ''));
-const selectedRuntimeOption = computed(() => runtimeRelease.value?.variants.find(item => item.id === selectedRuntimeVariant.value));
+const runtimeInstallSync = useStatusSync('llama_runtime.install_status', llamaApi.getRuntimeInstallStatus, (status) => {
+  runtimeInstallStatus.value = status;
+});
 
 const isHyMtModel = computed(() => isHyMtForcedModelPath(llamaStore.selectedModelPath));
-
-function formatRuntimeBytes(bytes: number) {
-  if (!bytes) return '0 MB';
-  return `${(bytes / 1024 / 1024).toFixed(0)} MB`;
-}
-
-function runtimeStateLabel(state: string) {
-  return ({
-    idle: '待命', resolving: '解析版本', pending: '等待下載', downloading: '下載中',
-    verifying: '驗證中', staging: '準備安裝', activating: '切換版本', completed: '完成', error: '失敗',
-  } as Record<string, string>)[state] || state;
-}
-
-async function applyCustomRuntime() {
-  runtimePathBusy.value = true;
-  runtimeReleaseError.value = '';
-  runtimeInstallNotice.value = '';
-  try {
-    const value = String(llamaStore.serverConfig.server_exe || '').trim();
-    if (value) {
-      const result = await llamaApi.validateRuntime(value);
-      llamaStore.serverConfig.server_exe = result.path;
-      runtimeInstallNotice.value = `自訂 Runtime 驗證通過：${result.version}`;
-    } else {
-      runtimeInstallNotice.value = '已切回程式管理的 llama.cpp Runtime。';
-    }
-    await llamaStore.saveConfig();
-    await llamaStore.refreshServerStatus();
-  } catch (error: any) {
-    runtimeReleaseError.value = error.response?.data?.detail || error.message || 'Runtime 驗證失敗';
-  } finally {
-    runtimePathBusy.value = false;
-  }
-}
-
-async function openRuntimeInstaller() {
-  showRuntimeInstaller.value = true;
-  await refreshRuntimeRelease(false);
-  try {
-    runtimeInstallStatus.value = await llamaApi.getRuntimeInstallStatus();
-    if (runtimeInstallBusy.value) startRuntimeInstallPolling();
-  } catch (error: any) {
-    runtimeReleaseError.value = error.response?.data?.detail || error.message;
-  }
-}
-
-async function refreshRuntimeRelease(silent = true) {
-  runtimeReleaseLoading.value = true;
-  if (!silent) runtimeReleaseError.value = '';
-  runtimeInstallNotice.value = '';
-  try {
-    runtimeRelease.value = await llamaApi.getRuntimeReleases();
-    selectedRuntimeVariant.value = runtimeRelease.value.variants.find(item => item.recommended && item.installable)?.id
-      || runtimeRelease.value.variants.find(item => item.installable)?.id || '';
-  } catch (error: any) {
-    if (!silent) runtimeReleaseError.value = error.response?.data?.detail || error.message;
-  } finally {
-    runtimeReleaseLoading.value = false;
-  }
-}
-
-const runtimeInstallSync = useStatusSync('llama_runtime.install_status', llamaApi.getRuntimeInstallStatus, applyRuntimeInstallStatus);
-
-function startRuntimeInstallPolling() {
-  void runtimeInstallSync.refetch();
-}
-
-async function pollRuntimeInstallStatus() {
-  await applyRuntimeInstallStatus(await llamaApi.getRuntimeInstallStatus());
-}
-
-async function applyRuntimeInstallStatus(payload: RuntimeInstallStatus) {
-  runtimeInstallStatus.value = payload;
-  if (['completed', 'error'].includes(runtimeInstallStatus.value.state)) {
-    if (runtimeInstallStatus.value.state === 'completed') {
-      await llamaStore.refreshServerStatus();
-      runtimeRelease.value = await llamaApi.getRuntimeReleases();
-      if (runtimeCompletionNotifiedJobId !== runtimeInstallStatus.value.job_id) {
-        runtimeCompletionNotifiedJobId = runtimeInstallStatus.value.job_id;
-        runtimeInstallNotice.value = `llama.cpp Runtime ${runtimeInstallStatus.value.tag} 已下載、驗證並安裝完成。`;
-      }
-    }
-  }
-}
-
-async function installSelectedRuntime() {
-  if (!selectedRuntimeOption.value?.installable || llamaStore.isServerRunning || runtimeRelease.value?.is_latest) return;
-  if (!confirm('要下載並安裝選取的 llama.cpp Runtime 嗎？模型與現有 Runtime 會保留。')) return;
-  try {
-    runtimeInstallNotice.value = '';
-    await llamaApi.installRuntime(selectedRuntimeVariant.value);
-    await pollRuntimeInstallStatus();
-    startRuntimeInstallPolling();
-  } catch (error: any) {
-    runtimeReleaseError.value = error.response?.data?.detail || error.message;
-  }
-}
 
 const DEFAULT_TUNING: Required<Pick<ServerConfig, 'n_ctx' | 'n_gpu_layers' | 'n_threads' | 'n_parallel' | 'top_k' | 'top_p' | 'temp' | 'repeat_penalty' | 'n_predict' | 'flash_attn' | 'no_mmap'>> = {
   n_ctx: 2048,
@@ -1066,7 +899,7 @@ onMounted(async () => {
   if (!props.initialized) await llamaStore.initialize();
   gpuSettingsInitialized = true;
   void refreshGpuDevices();
-  void refreshRuntimeRelease(true);
+  void runtimeInstallSync.refetch();
   if (llamaStore.modelDirectory) {
     modelDirectory.value = llamaStore.modelDirectory;
   }
@@ -1124,6 +957,7 @@ watch(
 );
 
 onUnmounted(() => {
+  runtimeInstallSync.stop();
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
@@ -1183,13 +1017,11 @@ label { display:block;font-weight:500;margin-bottom:.45rem; } input[type=checkbo
 .inline-test-workspace { margin-top:1.25rem;border-top:1px solid var(--fw-border);padding-top:.65rem; } summary { min-height:44px;cursor:pointer;font-weight:600;line-height:1.5;display:list-item;align-content:center; } summary small { font-weight:400;color:var(--fw-text-secondary);margin-left:.75rem;font-size:.8125rem; } details[open] > summary { margin-bottom:.75rem; }
 .inline-test-heading { display:none; } .inline-test-actions { justify-content:space-between;margin-top:.75rem;flex-wrap:wrap; } .test-performance { color:var(--fw-text-secondary);font-size:.75rem; } .inline-test-result { margin-top:.9rem;padding:.85rem 1rem;border-radius:10px;background:var(--fw-surface-subtle); } .inline-test-result > span { font-size:.75rem;color:var(--fw-text-secondary); } .empty-result { color:var(--fw-text-muted); }
 .quick-model-pending { color:#e7b867;font-size:.8125rem; } .resource-strip { display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;padding:.25rem .5rem 1.25rem;font-size:.75rem;color:var(--fw-text-secondary); } .resource-strip strong { color:#dbe5f2;font-weight:500; }
-.runtime-version { font-weight:600; } .break-path { overflow-wrap:anywhere; } .runtime-current-badge,.runtime-official-link { display:block;font-size:.8125rem;margin-top:.65rem;color:#9abff6; } .runtime-download { margin-top:.75rem; } .runtime-management .form-input { margin:.5rem 0; }
 .preset-selector-block { margin-top:1rem; } .preset-actions { margin-top:1rem; } .parameter-grid { display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;margin-top:1.25rem; } .param-card { min-width:0;border-top:1px solid var(--fw-border);padding-top:1rem; } .full-width { grid-column:1/-1; } .form-row { display:grid;grid-template-columns:1fr 1fr;gap:1rem; } .three-columns { grid-template-columns:repeat(3,1fr); } .form-group { margin-top:1rem; } .suggestion-row,.quick-profile-row { display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem; } .suggestion-chip { font-size:.75rem;padding:.35rem .65rem; } .toggle-stack { display:grid;gap:.75rem;margin-top:1rem; } .toggle-card { display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.75rem 0; } .toggle-card strong,.toggle-card small { display:block; } .toggle-card.is-disabled { opacity:.7; } .toggle-card > :last-child { min-width:0; } .note-card { font-size:.8125rem;color:var(--fw-text-secondary); } .note-card ul { padding-left:1.25rem; }
-.runtime-release-meta,.runtime-hardware-summary { display:flex;flex-wrap:wrap;gap:1rem;font-size:.8125rem;margin:1rem 0; } .runtime-hardware-summary small { display:block;color:var(--fw-text-secondary); } .runtime-recommendation { color:var(--fw-text-secondary);font-size:.8125rem; } .runtime-variant-grid { display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin:1rem 0; } .runtime-variant { display:flex;gap:.6rem;border:1px solid #ffffff1c;border-radius:10px;padding:1rem;cursor:pointer; } .runtime-variant.selected { background:var(--fw-primary-soft);border-color:var(--fw-primary); } .runtime-variant.disabled { opacity:.5; } .runtime-variant-content,.runtime-asset-list { display:grid;gap:.4rem;min-width:0;overflow-wrap:anywhere; } .runtime-variant-content small { color:var(--fw-text-secondary); } .recommended-badge { color:#97bdf1;font-size:.7rem;margin-left:.5rem; } .runtime-progress { height:6px;border-radius:5px;overflow:hidden;background:var(--fw-border);margin:.75rem 0; } .runtime-progress span { display:block;height:100%;background:var(--fw-primary); } .runtime-file-progress-head { display:flex;justify-content:space-between;gap:.75rem;font-size:.75rem;overflow-wrap:anywhere; } .runtime-error,.warn-text { color:#e7b867; } .runtime-state-badge { margin-left:.5rem; } .runtime-asset-list b,.runtime-file-progress-head b { margin-right:.5rem; }
 .alert { padding:.75rem 1rem;margin:.75rem 0;border-radius:10px;font-size:.875rem; } .alert-error { color:#f4b6bb;background:#dc354515; } .alert-success { color:#9bddb9;background:#32b77812; }
 .modal-overlay { position:fixed;inset:0;z-index:1000;background:#060b13cc;backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:1rem; } .modal-content { width:100%;max-width:560px;max-height:85vh;overflow:auto;background:var(--fw-surface-raised);border:1px solid #ffffff20;border-radius:18px;padding:1.5rem;box-shadow:0 24px 80px #0008; } .modal-actions { justify-content:flex-end;margin-top:1.25rem; } .summary-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:.75rem;margin-top:.75rem; } .summary-label { display:block;font-size:.75rem;color:var(--fw-text-secondary); } .summary-value { overflow-wrap:anywhere; } .series-item { display:flex;justify-content:space-between;gap:.75rem;margin:1rem 0; }.series-info { display:grid; }.series-patterns { font-size:.8125rem;color:var(--fw-text-secondary); }.series-actions { display:flex;gap:.5rem; }
 @media(max-width:960px) { .common-settings { grid-template-columns:1fr 1fr; } .parameter-grid { grid-template-columns:1fr; } .three-columns { grid-template-columns:1fr 1fr; } }
-@media(max-width:720px) { .common-settings { grid-template-columns:1fr; } .status-card { padding:1rem; }.status-header,.panel-header { flex-direction:column; }.status-actions { width:100%; }.quick-model-controls { flex-wrap:wrap; }.quick-model-controls > :first-child { flex-basis:calc(100% - 60px); }.quick-model-label { flex-direction:column; }.form-row,.three-columns,.runtime-variant-grid { grid-template-columns:1fr; }.inline-test-actions { align-items:stretch;flex-direction:column; }.runtime-file-progress-head { flex-direction:column; } summary small { display:block;margin-left:0; }.summary-grid { grid-template-columns:1fr 1fr; } }
+@media(max-width:720px) { .common-settings { grid-template-columns:1fr; } .status-card { padding:1rem; }.status-header,.panel-header { flex-direction:column; }.status-actions { width:100%; }.quick-model-controls { flex-wrap:wrap; }.quick-model-controls > :first-child { flex-basis:calc(100% - 60px); }.quick-model-label { flex-direction:column; }.form-row,.three-columns { grid-template-columns:1fr; }.inline-test-actions { align-items:stretch;flex-direction:column; }summary small { display:block;margin-left:0; }.summary-grid { grid-template-columns:1fr 1fr; } }
 @media(prefers-reduced-motion:reduce) { button { transition:none; }button:active:not(:disabled) { transform:none; } }
 @media(prefers-reduced-transparency:reduce) { .modal-overlay { background:#060b13;backdrop-filter:none; } }
 @media(prefers-contrast:more) { .panel,.status-card { border-color:#8b9bb5; }.hint,.status-subtext { color:#d2dbea; } }

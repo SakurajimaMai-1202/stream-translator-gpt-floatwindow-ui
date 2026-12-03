@@ -58,7 +58,7 @@ function goToHome() {
         </table>
       </div>
       <div class="mt-4 grid gap-4 md:grid-cols-2">
-        <div class="guide-card"><h3>如何下載 ASR 模型</h3><ol><li>到左側「ASR 模型管理」。</li><li>依目前 Runtime Profile 選擇模型。</li><li>按「下載」，等待進度到 100%。</li><li>回到即時轉譯，選擇同一個引擎與模型。</li></ol><p class="guide-muted">也可以直接在即時轉譯按「啟動」；若模型不存在，程式會提醒並自動下載。</p></div>
+        <div class="guide-card"><h3>如何下載 ASR 模型</h3><ol><li>到左側「語音辨識模型」。</li><li>依目前 Runtime Profile 選擇模型。</li><li>按「下載」，等待進度到 100%。</li><li>回到即時轉譯，選擇同一個引擎與模型。</li></ol><p class="guide-muted">也可以直接在即時轉譯按「啟動」；若模型不存在，程式會提醒並自動下載。</p></div>
         <div class="guide-card"><h3>下載時注意</h3><ul><li>模型檔通常較大，第一次下載需要等待。</li><li>不要在下載中關閉程式或刪除模型資料夾。</li><li>CPU / sherpa-onnx 與 GPU / Python 模型是不同套件，請依畫面建議下載。</li><li>下載完成後會顯示「已下載」，之後不需要重複下載。</li></ul></div>
       </div>
       <div class="guide-card mt-4">
@@ -69,7 +69,7 @@ function goToHome() {
           <li>在「設定 → 翻譯選項」的「日文無標點模型補強」卡片可隨時下載或移除模型，並分別開關條件式外掛標點及日文笑聲與孤立數字幻覺過濾。純轉錄模式也適用。</li>
         </ul>
       </div>
-      <button type="button" class="guide-action" @click="goToSettings('model_management')">前往 ASR 模型管理</button>
+      <button type="button" class="guide-action" @click="goToSettings('model_management')">前往語音辨識模型</button>
       <button type="button" class="guide-action secondary" @click="goToSettings('translation')">前往翻譯選項</button>
     </section>
 
@@ -110,7 +110,7 @@ function goToHome() {
     <section id="llama" class="fw-panel guide-section">
       <div class="guide-section-heading"><span class="guide-number">04</span><div><h2>本地 LLM／llama.cpp 怎麼設定</h2><p>本地 LLM 負責翻譯，不負責語音辨識</p></div></div>
       <div class="grid gap-4 md:grid-cols-2">
-        <div class="guide-card"><h3>A. 先準備 llama.cpp Runtime</h3><ol><li>到左側「本地翻譯」。</li><li>Runtime 區（在「本地翻譯」頁最下方的「進階設定」）會自動核對目前版本與官方最新版。</li><li>如果已是最新版本，畫面會顯示「已是最新版本」，不需要再下載。</li><li>如果有新版，選擇依硬體推薦的 CUDA、HIP、Vulkan 或 CPU Runtime。</li><li>等待下載、驗證、安裝完成通知。</li></ol><p class="guide-muted">NVIDIA 通常選 CUDA；AMD 可選 HIP；不確定時使用畫面上的硬體推薦。</p></div>
+        <div class="guide-card"><h3>A. 先準備 llama.cpp Runtime</h3><ol><li>到左側「執行環境管理」。CPU 語音辨識與 llama.cpp 執行環境都集中在這裡。</li><li>程式會自動核對目前版本與官方最新版。</li><li>如果已是最新版本，畫面會顯示「已是最新版本」，不需要再下載。</li><li>如果有新版，選擇依硬體推薦的 CUDA、ROCm、Vulkan 或 CPU Runtime。</li><li>等待下載、驗證、安裝完成通知。</li></ol><p class="guide-muted">NVIDIA 通常選 CUDA；AMD 可選 ROCm；不確定時使用畫面上的硬體推薦。</p></div>
         <div class="guide-card"><h3>B. 選擇模型並試譯</h3><ol><li>在「本地翻譯」的「推薦下載」選擇適合這台電腦的模型，按「下載並使用」。</li><li>已有模型時，切換「本機已有」掃描資料夾並選擇模型。</li><li>在「啟動」將翻譯服務切換為本機模型，按「啟動伺服器」。</li><li>在「試譯」輸入文字，確認翻譯結果。</li></ol><p class="guide-muted">需要調整顯卡、執行環境或模型參數時，展開頁面下方的「進階設定」。</p></div>
       </div>
       <div class="guide-card mt-4"><h3>C. 在即時轉譯啟用本地翻譯</h3><ol><li>在即時轉譯頁確認「翻譯」已勾選。</li><li>在「翻譯模型／後端」選擇「Llama（本地）」。</li><li>打開底部「使用本地 LLM」開關。</li><li>看到「服務已就緒」後，再按「啟動即時轉譯」。</li></ol><div class="guide-warning">如果只想使用 OpenAI 或 Gemini，不要開啟本地 LLM；直接在翻譯模型／後端選擇對應服務並設定 API Key。</div></div>

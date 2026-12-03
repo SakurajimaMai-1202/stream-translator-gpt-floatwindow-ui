@@ -416,7 +416,8 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
             "success": True,
             "task_id": task_id,
             "sse_url": f"/api/translation/stream/{task_id}",
-            "message": "Translation started"
+            "message": "Translation started",
+            "output_file_path": cli_args.get("output_file_path") or "",
         }
         await publish_app_event("translation.started", {
             "task_id": task_id,

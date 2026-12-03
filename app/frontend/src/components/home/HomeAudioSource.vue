@@ -1,15 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick } from 'vue';
+import { computed } from 'vue';
 import UiSelect, { type UiSelectOption } from '../UiSelect.vue';
 import AppIcon from '../AppIcon.vue';
 import { readinessApi } from '../../services/api';
-import type { WindowWithPyQt } from '../../composables/home/homeContext';
 import { useHomeContext } from '../../composables/home/homeContext';
 const {
-  store, urlInput, urlInputRef, localFileInputRef, isLoading, isPreparingAsrModel, audioSource, availableDevices, selectedDeviceIndex, isLoadingDevices, sourceCheck, isCheckingSource, sourceControlsLocked, processAudioTargets, selectedProcessTargetKey, processAudioSupported, processAudioMessage, isLoadingProcessTargets, processTargetKey, selectedProcessTarget, loadProcessAudioTargets, addLog, loadDevices, onAudioSourceChange
+  store, urlInput, urlInputRef, isLoading, isPreparingAsrModel, audioSource, availableDevices, selectedDeviceIndex, isLoadingDevices, sourceCheck, isCheckingSource, sourceControlsLocked, processAudioTargets, selectedProcessTargetKey, processAudioSupported, processAudioMessage, isLoadingProcessTargets, processTargetKey, selectedProcessTarget, loadProcessAudioTargets, addLog, loadDevices, onAudioSourceChange
 } = useHomeContext();
-
-const localMediaAccept = '.mp4,.mkv,.webm,.avi,.mov,.mp3,.wav,.m4a,.flac,.ogg,.aac,.wma';
 
 const processTargetOptions = computed<UiSelectOption[]>(() => processAudioTargets.value.map(target => ({
   value: processTargetKey(target), label: `${target.process_name} — ${target.title}`,
@@ -37,7 +34,7 @@ async function runSourceCheck() {
   try {
     sourceCheck.value = await readinessApi.checkSource({
       source: audioSource.value,
-      value: (audioSource.value === 'url' || audioSource.value === 'file') ? urlInput.value.trim() : '',
+      value: (audioSource.value === 'url') ? urlInput.value.trim() : '',
       device_index: selectedDeviceIndex.value,
       ...(audioSource.value === 'process_audio' && selectedProcessTarget.value ? {
         process_id: selectedProcessTarget.value.process_id,
@@ -56,55 +53,13 @@ async function runSourceCheck() {
   } finally { isCheckingSource.value = false; }
 }
 
-function chooseLocalFile() {
-  const bridge = (window as WindowWithPyQt).pyqt;
-  if (bridge?.chooseLocalFile) {
-    try {
-      // Qt WebChannel 的 result=str slot 會以 callback 回傳完整 Windows 路徑。
-      bridge.chooseLocalFile((selectedPath: string) => {
-        const path = String(selectedPath || '').trim();
-        if (!path) return;
-        urlInput.value = path;
-        if (store.errorMessage === '瀏覽器模式無法取得檔案的完整路徑，請使用桌面版的「選擇檔案」或手動輸入路徑。') {
-          store.errorMessage = '';
-        }
-        nextTick(() => urlInputRef.value?.focus());
-      });
-    } catch (error) {
-      console.warn('[HomeView] 原生檔案選擇器開啟失敗:', error);
-      store.errorMessage = '開啟檔案選擇器失敗，請改為手動輸入檔案路徑。';
-    }
-    return;
-  }
-
-  // 開發瀏覽器的備援入口；一般瀏覽器會隱藏絕對路徑，無法直接交給本機後端。
-  localFileInputRef.value?.click();
-}
-
-function handleLocalFileInputChange(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
-
-  const browserFile = file as File & { path?: string };
-  const path = String(browserFile.path || '').trim();
-  if (path) {
-    urlInput.value = path;
-    store.errorMessage = '';
-    nextTick(() => urlInputRef.value?.focus());
-  } else {
-    store.errorMessage = '瀏覽器模式無法取得檔案的完整路徑，請使用桌面版的「選擇檔案」或手動輸入路徑。';
-  }
-  // 允許再次選取同一個檔案時仍會觸發 change。
-  input.value = '';
-}
 </script>
 
 <template>
             <!-- 音訊來源選擇 -->
             <div class="mb-5">
               <label class="commercial-field-label">音訊來源</label>
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <button
                   @click="audioSource = 'url'; onAudioSourceChange()"
                   :disabled="sourceControlsLocked"
@@ -118,24 +73,8 @@ function handleLocalFileInputChange(event: Event) {
                   ]"
                 >
                   <AppIcon name="url" class="source-card-icon" />
-                  <span class="font-bold text-xs">URL 串流</span>
+                  <span class="font-bold text-xs">直播網址</span>
                   <span class="text-xs text-white/60 mt-1 hidden sm:inline-block leading-tight">播放網路直播流</span>
-                </button>
-                <button
-                  @click="audioSource = 'file'; onAudioSourceChange()"
-                  :disabled="sourceControlsLocked"
-                  type="button"
-                  :class="[
-                    'flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 group relative overflow-hidden',
-                    audioSource === 'file'
-                      ? 'border-blue-400/50 bg-blue-500/15 text-white'
-                      : 'bg-white/5 border-white/10 hover:border-white/20 text-white/70 hover:text-white',
-                    sourceControlsLocked ? 'opacity-50 cursor-not-allowed' : 'active:scale-[0.98]'
-                  ]"
-                >
-                  <AppIcon name="file" class="source-card-icon" />
-                  <span class="font-bold text-xs"><span class="md:hidden">電腦</span>本地檔案</span>
-                  <span class="text-xs text-white/60 mt-1 hidden sm:inline-block leading-tight">轉譯本機影音檔</span>
                 </button>
                 <button
                   @click="audioSource = 'system_audio'; onAudioSourceChange()"
@@ -150,23 +89,26 @@ function handleLocalFileInputChange(event: Event) {
                   ]"
                 >
                   <AppIcon name="system-audio" class="source-card-icon" />
-                  <span class="font-bold text-xs"><span class="md:hidden">電腦</span>系統音訊</span>
+                  <span class="font-bold text-xs">系統音訊</span>
                   <span class="text-xs text-white/60 mt-1 hidden sm:inline-block leading-tight">捕獲系統播放音</span>
                 </button>
                 <button type="button" @click="audioSource = 'process_audio'; onAudioSourceChange()"
                   :disabled="sourceControlsLocked"
                   :class="['flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-colors', audioSource === 'process_audio' ? 'border-blue-500/80 bg-blue-500/10 text-white' : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10', sourceControlsLocked ? 'opacity-50 cursor-not-allowed' : '']">
                   <AppIcon name="app-audio" class="source-card-icon" />
-                  <span class="font-bold text-xs">指定應用程式音訊</span>
+                  <span class="font-bold text-xs">指定應用程式</span>
                   <span class="text-xs text-white/60 mt-1 hidden sm:inline-block leading-tight">選擇要收音的視窗</span>
                 </button>
               </div>
+              <RouterLink to="/file-srt" class="mt-3 inline-block break-words text-xs text-blue-300 hover:underline">
+                需要將影片或音檔轉成 SRT 字幕？前往「影音轉 SRT」→
+              </RouterLink>
             </div>
 
-            <!-- URL/檔案輸入 -->
-            <div v-if="audioSource === 'url' || audioSource === 'file'" class="mb-5">
+            <!-- 直播網址輸入 -->
+            <div v-if="audioSource === 'url'" class="mb-5">
               <label class="block text-white/80 font-bold mb-1.5 text-xs tracking-wider uppercase">
-                {{ audioSource === 'url' ? '直播網址（YouTube Live／Twitch／X／TikTok 等）' : '本地檔案' }}
+                直播網址（YouTube Live／Twitch／X／TikTok 等）
               </label>
               <div class="flex flex-col gap-2 sm:flex-row">
                 <input
@@ -174,32 +116,11 @@ function handleLocalFileInputChange(event: Event) {
                   v-model="urlInput"
                   type="text"
                   spellcheck="false"
-                  :placeholder="audioSource === 'url' ? '貼上 YouTube Live、Twitch、X、TikTok 等直播網址' : 'C:\\path\\to\\video.mp4'"
+                  placeholder="貼上 YouTube Live、Twitch、X、TikTok 等直播網址"
                   :disabled="sourceControlsLocked"
                   class="flex-1 min-w-0 px-4 py-2.5 bg-white/5 border border-white/15 rounded-xl text-white placeholder-white/30 focus:outline-none focus:border-blue-500/80 focus:ring-1 focus:ring-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition duration-200 text-sm"
                 />
-                <button
-                  v-if="audioSource === 'file'"
-                  type="button"
-                  @click="chooseLocalFile"
-                  :disabled="sourceControlsLocked"
-                  class="shrink-0 px-4 py-2.5 bg-blue-600/90 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl transition border border-blue-400/40 text-sm font-semibold whitespace-nowrap"
-                  title="開啟檔案選擇器"
-                >
-                  選擇檔案
-                </button>
               </div>
-              <input
-                v-if="audioSource === 'file'"
-                :ref="(el: any) => (localFileInputRef = el)"
-                type="file"
-                :accept="localMediaAccept"
-                class="hidden"
-                @change="handleLocalFileInputChange"
-              />
-              <p v-if="audioSource === 'file'" class="text-white/60 text-xs mt-1.5 tracking-wide">
-                支援 MP4、MKV、WebM、MOV、MP3、WAV 等格式；桌面版按鈕會開啟原生檔案選擇器。
-              </p>
             </div>
 
             <div v-if="audioSource === 'process_audio'" class="mb-5">
@@ -251,10 +172,10 @@ function handleLocalFileInputChange(event: Event) {
                 <div>
                   <h2 id="source-check-title" class="text-base font-bold text-white">先測試這個來源</h2>
                   <p class="mt-1 text-sm leading-6 text-white/60">
-                    {{ audioSource === 'url' ? '解析網址並確認有音訊串流。' : audioSource === 'file' ? '檢查檔案可讀、含音軌且可解碼。' : audioSource === 'process_audio' ? '開啟所選應用程式一秒並量測聲音；不會保存音訊或呼叫翻譯。' : '開啟裝置一秒並量測是否收到聲音；不會保存音訊或呼叫翻譯。' }}
+                    {{ audioSource === 'url' ? '解析網址並確認有音訊串流。' : audioSource === 'process_audio' ? '開啟所選應用程式一秒並量測聲音；不會保存音訊或呼叫翻譯。' : '開啟裝置一秒並量測是否收到聲音；不會保存音訊或呼叫翻譯。' }}
                   </p>
                 </div>
-                <button type="button" :disabled="sourceControlsLocked || (audioSource === 'process_audio' && (!selectedProcessTarget || !processAudioSupported || isLoadingProcessTargets)) || ((audioSource === 'url' || audioSource === 'file') && !urlInput.trim())"
+                <button type="button" :disabled="sourceControlsLocked || (audioSource === 'process_audio' && (!selectedProcessTarget || !processAudioSupported || isLoadingProcessTargets)) || ((audioSource === 'url') && !urlInput.trim())"
                   class="shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-4 py-2.5 text-sm font-bold text-cyan-100 disabled:opacity-40"
                   @click="runSourceCheck">
                   {{ isCheckingSource ? '檢查中…' : (audioSource === 'system_audio' || audioSource === 'process_audio' ? '開始收音測試' : '檢查來源') }}

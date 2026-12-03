@@ -60,3 +60,4 @@ class TranslationTaskResponse(BaseModel):
     task_id: str
     sse_url: str
     message: Optional[str] = None
+    output_file_path: str = ""

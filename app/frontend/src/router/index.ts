@@ -13,6 +13,11 @@ const router = createRouter({
           component: () => import('../views/HomeView.vue')
         },
         {
+          path: 'file-srt',
+          name: 'file-srt',
+          component: () => import('../views/FileSrtView.vue')
+        },
+        {
           path: 'settings',
           name: 'settings',
           component: () => import('../views/SettingsView.vue')

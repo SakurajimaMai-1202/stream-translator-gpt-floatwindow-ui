@@ -91,6 +91,7 @@ const isMobileMenuOpen = ref(false);
 // Define navigation items
 const primaryNavigation = [
   { path: '/', name: '即時轉譯', id: 'home' },
+  { path: '/file-srt', name: '影音轉 SRT', id: 'file-srt', icon: 'file' },
   { path: '/subtitle-style', name: '字幕外觀', id: 'subtitle-style' },
   { path: '/guide', name: '使用教學', id: 'guide' }
 ];
@@ -190,11 +191,10 @@ watch(() => route.fullPath, () => {
         </div>
         <fieldset class="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-5">
           <legend class="px-2 text-base font-bold">聲音從哪裡來？</legend>
-          <div class="grid gap-3 sm:grid-cols-2">
+          <div class="grid gap-3 sm:grid-cols-3">
             <label v-for="item in [
               { value: 'system_audio', label: '電腦播放的聲音' },
               { value: 'process_audio', label: '指定應用程式音訊' },
-              { value: 'file', label: '影音檔案' },
               { value: 'url', label: '直播網址' },
             ]" :key="item.value" class="flex cursor-pointer items-center gap-3 rounded-xl border border-white/15 p-3 text-base">
               <input v-model="interfaceMode.selectedSource" type="radio" :value="item.value" class="h-4 w-4 accent-indigo-500" />
@@ -418,7 +418,7 @@ watch(() => route.fullPath, () => {
                     : 'text-white/60 hover:bg-white/5 hover:text-white'
                 ]"
               >
-                <AppIcon :name="item.id" />
+                <AppIcon :name="item.icon || item.id" />
                 {{ item.name }}
               </button>
             </div>

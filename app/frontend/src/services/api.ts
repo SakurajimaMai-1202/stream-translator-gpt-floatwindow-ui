@@ -525,6 +525,7 @@ export interface StartResponse {
   task_id: string;
   sse_url: string;
   message: string;
+  output_file_path?: string;
 }
 
 export type ModelEngine = 'qwen3-asr' | 'faster-whisper' | 'sensevoice' | 'fun-asr-nano' | 'parakeet-ctc-ja';
@@ -568,13 +569,31 @@ export interface ModelStorageInfo {
   is_default: boolean;
 }
 
+type TaskStatusListener = (status: MessageEvent) => void;
+const taskStatusListeners = new Map<string, TaskStatusListener>();
+let startingTranslation = false;
+
 export const translationApi = {
   async testGemini(apiKey: string, model = 'gemini-2.5-flash-lite'): Promise<void> {
     await axios.post(`${API_BASE}/translation/test-gemini`, { api_key: apiKey, model });
   },
-  async start(request: StartTranslationRequest): Promise<StartResponse> {
-    const response = await axios.post(`${API_BASE}/translation/start`, request);
-    return response.data;
+  async start(request: StartTranslationRequest, requireIdle = false): Promise<StartResponse> {
+    if (startingTranslation) throw new Error('目前正在啟動轉譯任務，請稍候。');
+    startingTranslation = true;
+    try {
+      if (requireIdle && (await this.getStatus()).tasks.some((task) => task.is_running)) {
+        throw new Error('目前有進行中的轉譯任務，請先停止後再開始。');
+      }
+      const response = await axios.post(`${API_BASE}/translation/start`, request);
+      return response.data;
+    } finally {
+      startingTranslation = false;
+    }
+  },
+
+  observeTaskStatus(taskId: string, listener: TaskStatusListener): () => void {
+    taskStatusListeners.set(taskId, listener);
+    return () => taskStatusListeners.delete(taskId);
   },
 
   async getDevices(): Promise<DeviceListResponse> {
@@ -602,7 +621,9 @@ export const translationApi = {
   },
 
   createEventSource(taskId: string): EventSource {
-    return new EventSource(`${API_BASE}/translation/stream/${taskId}`);
+    const source = new EventSource(`${API_BASE}/translation/stream/${taskId}`);
+    source.addEventListener('status', event => taskStatusListeners.get(taskId)?.(event));
+    return source;
   }
 };
 

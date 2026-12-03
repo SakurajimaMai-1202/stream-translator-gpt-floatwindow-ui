@@ -401,7 +401,7 @@ const selectedAsrModelDownloaded = computed(() => !selectedDownloadEngine.value 
 ));
 // The source test is optional: a chosen source counts as ready unless a test failed.
 const audioSourceChosen = computed(() => {
-  if (audioSource.value === 'url' || audioSource.value === 'file') return !!urlInput.value.trim();
+  if (audioSource.value === 'url') return !!urlInput.value.trim();
   if (audioSource.value === 'process_audio') return !!selectedProcessTarget.value;
   // No device picked means the system default device, which Start accepts.
   return true;
@@ -548,10 +548,14 @@ function normalizeInputLanguage(language: string | null | undefined): string {
   return normalized;
 }
 
+function restoreLiveAudioSource(source: unknown): AudioSource {
+  return restoreAudioSource(source === 'file' ? 'system_audio' : source, 'url');
+}
+
 function buildHomeConfigSnapshotFromConfig(cfg: Config): string {
   return JSON.stringify({
     urlInput: cfg.input?.url || '',
-    audioSource: restoreAudioSource(cfg.input?.audio_source, 'url'),
+    audioSource: restoreLiveAudioSource(cfg.input?.audio_source),
     selectedDeviceIndex: cfg.input?.audio_source === 'microphone' ? null : (cfg.input?.device_index ?? null),
     selectedTranscriptionEngine: getTranscriptionEngineFromConfig(cfg),
     selectedAsrComputeBackend: cfg.transcription?.asr_compute_backend || 'auto',
@@ -679,13 +683,13 @@ const configWarnings = computed<ConfigWarning[]>(() => {
   const config = store.config;
   if (!config) return warnings;
 
-  const requiresUrlInput = audioSource.value === 'url' || audioSource.value === 'file';
+  const requiresUrlInput = audioSource.value === 'url';
   if (requiresUrlInput && !(urlInput.value || '').trim()) {
     warnings.push({
       level: 'warning',
-      message: audioSource.value === 'url' ? '未設定 YouTube Live／Twitch／X／TikTok 直播網址' : '未選擇檔案或未輸入檔案路徑',
+      message: '未設定 YouTube Live／Twitch／X／TikTok 直播網址',
       page: 'home-input',
-      actionLabel: audioSource.value === 'url' ? '前往直播網址' : '選擇檔案',
+      actionLabel: '前往直播網址',
     });
   }
 
@@ -728,7 +732,7 @@ const hasErrors = computed(() => (configWarnings.value || []).some(w => w.level 
 const isConfigReady = computed(() => {
   if (hasErrors.value) return false;
 
-  if (audioSource.value === 'url' || audioSource.value === 'file') {
+  if (audioSource.value === 'url') {
     return !!(urlInput.value || '').trim();
   }
 
@@ -804,7 +808,7 @@ async function applyConfigToRefs(cfg: Config) {
   isApplyingExternalConfig.value = true;
   try {
     urlInput.value = cfg.input?.url || '';
-    audioSource.value = restoreAudioSource(cfg.input?.audio_source, 'url');
+    audioSource.value = restoreLiveAudioSource(cfg.input?.audio_source);
     selectedProcessTargetKey.value = null;
     if (audioSource.value === 'process_audio') await loadProcessAudioTargets();
     selectedDeviceIndex.value = cfg.input?.audio_source === 'microphone' ? null : (cfg.input?.device_index ?? null);
@@ -1093,6 +1097,7 @@ onBeforeUnmount(() => {
 
 const adoptedWarning = ref('');
 async function handleStart() {
+  if (store.isRunning || isLoading.value) return;
   adoptedWarning.value = '';
   if (audioSource.value === 'process_audio') {
     await loadProcessAudioTargets();
@@ -1115,11 +1120,9 @@ async function handleStart() {
     }
   }
   // 驗證輸入
-  if (audioSource.value === 'url' || audioSource.value === 'file') {
+  if (audioSource.value === 'url') {
     if (!urlInput.value.trim()) {
-      store.errorMessage = audioSource.value === 'url'
-        ? '請輸入 YouTube Live、Twitch、X、TikTok 等直播網址'
-        : '請輸入檔案路徑';
+      store.errorMessage = '請輸入 YouTube Live、Twitch、X、TikTok 等直播網址';
       return;
     }
   }
@@ -1158,7 +1161,7 @@ async function handleStart() {
   isLoading.value = true;
   addLog('啟動翻譯系統...');
   addLog(`音訊來源: ${audioSource.value}`);
-  if (audioSource.value === 'url' || audioSource.value === 'file') {
+  if (audioSource.value === 'url') {
     addLog(`URL: ${urlInput.value}`);
   } else if (audioSource.value === 'process_audio') {
     addLog(`目標: ${selectedProcessTarget.value?.process_name} — ${selectedProcessTarget.value?.title}`);
@@ -1240,7 +1243,7 @@ async function handleStart() {
         process_name: selectedProcessTarget.value.process_name,
         title: selectedProcessTarget.value.title,
       } : {}),
-      url: (audioSource.value === 'url' || audioSource.value === 'file') ? urlInput.value : undefined,
+      url: audioSource.value === 'url' ? urlInput.value : undefined,
       device_index: audioSource.value === 'system_audio'
         ? (selectedDeviceIndex.value ?? undefined)
         : undefined,
@@ -1275,14 +1278,14 @@ async function handleStart() {
       gpt_model: translationEnabled.value ? store.config.translation?.gpt_model : undefined,
       translation_backend: translationEnabled.value ? selectedBackend.value : undefined,
       translation_enabled: effectiveTranslationEnabled.value
-    });
+    }, true);
 
     // 更新 store 狀態
     await store.markSessionStarted();
     store.isRunning = true;
     store.asrReady = false;
     store.currentTaskId = result.task_id;
-    if (audioSource.value === 'url' || audioSource.value === 'file') {
+    if (audioSource.value === 'url') {
       store.currentUrl = urlInput.value;
     } else {
       store.currentUrl = audioSource.value === 'process_audio' ? `${selectedProcessTarget.value?.process_name} — ${selectedProcessTarget.value?.title}` : `${audioSource.value}${selectedDeviceIndex.value !== null ? ` (設備 ${selectedDeviceIndex.value})` : ''}`;

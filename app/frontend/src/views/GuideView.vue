@@ -33,9 +33,12 @@ function goToHome() {
     <section id="quick-start" class="fw-panel guide-section">
       <div class="guide-section-heading"><span class="guide-number">01</span><div><h2>快速開始</h2><p>最簡單的使用流程</p></div></div>
       <div class="grid gap-4 md:grid-cols-3">
-        <div class="guide-step"><b>1. 選擇音訊來源</b><p>在即時轉譯頁選「URL 串流」，貼上 YouTube Live、Twitch、X、TikTok 或其他支援平台的直播網址。</p></div>
+        <div class="guide-step"><b>1. 選擇音訊來源</b><p>首頁提供「指定應用程式」、「系統音訊」與「直播網址」三種即時來源。選擇直播網址後，可貼上 YouTube Live、Twitch、X、TikTok 等支援平台的網址。</p></div>
         <div class="guide-step"><b>2. 選擇語言與翻譯後端</b><p>選擇輸入語言。需要翻譯時，再選目標語言與翻譯後端。只需原文時，將「翻譯後端」設為「不翻譯」。</p></div>
         <div class="guide-step"><b>3. 按下啟動</b><p>第一次使用若缺 ASR 模型，程式會先提醒、顯示進度並協助下載，完成後自動開始。</p></div>
+      </div>
+      <div class="guide-note">
+        在左側 <RouterLink to="/file-srt" class="font-semibold text-blue-300 underline">影音轉 SRT</RouterLink> 選取本機影片或音檔，檢查檔案並選擇雙語或僅原文字幕，然後按「開始轉成 SRT」。轉檔完成後會自動停止。
       </div>
       <div class="guide-note"><strong>純轉錄模式</strong>會直接顯示即時原文，適合練習聽力或單純記錄字幕。使用 Haas-ja 或日文 Parakeet 時，也可補上日文標點與過濾幻覺。</div>
     </section>

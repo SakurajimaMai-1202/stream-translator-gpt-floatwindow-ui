@@ -54,7 +54,7 @@ def _entry(
         "supports_language_hint": True,
         "supports_context": supports_context,
         "emits_punctuation": emits_punctuation,
-        "supported_sources": ["url", "file", "system_audio", "microphone", "process_audio"],
+        "supported_sources": ["url", "file", "system_audio", "process_audio"],
         "streaming_behavior": "vad_sliced",
     }
 

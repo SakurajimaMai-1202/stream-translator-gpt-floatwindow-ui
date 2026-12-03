@@ -42,10 +42,26 @@ def test_process_source_is_distinct_and_preserves_filetime_precision():
     assert args['process_start_time'] == '134038470994534567'
     assert args['process_id'] == 123
     assert args['loopback'] is False
-    for source in ('url', 'file', 'microphone', 'system_audio'):
+    for source in ('url', 'file', 'system_audio'):
         args = manager.to_main_args(configuration(source))
         assert args['process_id'] is None
         assert args['process_start_time'] == ''
+
+
+def test_legacy_microphone_config_uses_default_system_audio_device(tmp_path):
+    path = tmp_path / 'config.yaml'
+    path.write_text('input:\n  audio_source: microphone\n  device_index: 3\n', encoding='utf-8')
+    manager = ConfigManager(path)
+    input_config = manager.get_config()['input']
+    assert input_config['audio_source'] == 'system_audio'
+    assert input_config['device_index'] is None
+
+    legacy_config = configuration('microphone')
+    legacy_config['input']['device_index'] = 3
+    for args in (manager.to_main_args(), manager.to_main_args(legacy_config)):
+        assert args['url'] == 'loopback'
+        assert args['loopback'] is True
+        assert args['device_index'] is None
 
 
 @pytest.mark.parametrize('supported', [None, frozenset({'device_index'}), frozenset({'process_id'})])

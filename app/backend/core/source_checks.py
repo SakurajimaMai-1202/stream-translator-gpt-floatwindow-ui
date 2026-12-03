@@ -22,7 +22,7 @@ from backend.core.external_process import run_external
 logger = logging.getLogger(__name__)
 
 
-SourceKind = Literal["url", "file", "microphone", "system_audio", "process_audio"]
+SourceKind = Literal["url", "file", "system_audio", "process_audio"]
 
 
 @dataclass
@@ -241,13 +241,7 @@ def check_device(source: SourceKind, device_index: int | None, duration_seconds:
     started = time.perf_counter()
     duration_seconds = min(max(float(duration_seconds), 0.2), 3.0)
     try:
-        if source == "microphone":
-            import sounddevice as sd
-            recording = sd.rec(int(16000 * duration_seconds), samplerate=16000, channels=1,
-                               dtype="float32", device=device_index)
-            sd.wait()
-            peak = max((abs(float(value)) for row in recording for value in row), default=0.0)
-        elif source == "system_audio":
+        if source == "system_audio":
             import pyaudiowpatch as pyaudio
             audio = pyaudio.PyAudio()
             info = (audio.get_device_info_by_index(device_index) if device_index is not None
@@ -271,7 +265,7 @@ def check_device(source: SourceKind, device_index: int | None, duration_seconds:
     dbfs = round(20 * math.log10(max(peak, 1e-9)), 1)
     if peak < 0.0005:
         return _result(source, started, "unknown", "capture", "裝置已開啟，但測試期間未收到明顯聲音",
-                       "播放影片或對麥克風說話後重試；收到聲音不代表模型已能辨識。",
+                       "播放影片或音訊後重試；收到聲音不代表模型已能辨識。",
                        received_audio=False, detected_speech=False, peak=peak, peak_dbfs=dbfs)
     return _result(source, started, "ready", "capture", "裝置已開啟並收到音訊",
                    "", received_audio=True, detected_speech=None, peak=peak, peak_dbfs=dbfs)

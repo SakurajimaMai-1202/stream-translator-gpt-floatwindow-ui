@@ -549,9 +549,16 @@ class ConfigManager:
             config.setdefault('transcription', {})['asr_compute_backend'] = 'cpu'
         return config
 
+    @staticmethod
+    def _migrate_audio_source(input_config: Dict[str, Any]) -> bool:
+        if input_config.get('audio_source') != 'microphone':
+            return False
+        input_config.update(audio_source='system_audio', device_index=None)
+        return True
+
     def _migrate_legacy_config(self, config: Dict[str, Any]) -> tuple[Dict[str, Any], bool]:
         """遷移舊版配置到新版欄位/枚舉值。回傳 (config, 是否有變更)"""
-        changed = False
+        changed = self._migrate_audio_source(config.get('input', {}))
         translation = config.get('translation', {})
         transcription = config.get('transcription', {})
         general = config.get('general', {})
@@ -601,7 +608,7 @@ class ConfigManager:
             terminology['terminology_glossary'] = {}
             terminology.setdefault('builtin_disabled', [])
             terminology['schema_version'] = 2
-        changed = before != (terminology, transcription)
+        changed = changed or (before != (terminology, transcription))
 
         # Move the former global/provider-shared keys into their owning
         # feature sections so ASR, OpenAI translation, and Gemini translation
@@ -679,6 +686,7 @@ class ConfigManager:
     
     def _save(self, config: Dict, *, dacl_source=None):
         """內部儲存方法"""
+        self._migrate_audio_source(config.get('input', {}))
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(
             prefix=f".{self.config_path.name}.",
@@ -996,7 +1004,8 @@ class ConfigManager:
 
     def _resolve_audio_source(self, config):
         # 處理音訊來源
-        input_config = config.get('input', {})
+        input_config = config.get('input', {}).copy()
+        self._migrate_audio_source(input_config)
         audio_source = input_config.get('audio_source', 'url')
         
         # 根據音訊來源決定 URL 參數
@@ -1007,9 +1016,6 @@ class ConfigManager:
         if audio_source == 'system_audio':
             url = 'loopback'
             loopback = True
-        elif audio_source == 'microphone':
-            url = 'device'
-            use_loopback = False
         elif audio_source == 'process_audio':
             url = 'process_audio'
         elif audio_source in ['url', 'file']:

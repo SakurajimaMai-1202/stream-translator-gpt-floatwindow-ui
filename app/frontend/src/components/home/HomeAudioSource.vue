@@ -104,7 +104,7 @@ function handleLocalFileInputChange(event: Event) {
             <!-- 音訊來源選擇 -->
             <div class="mb-5">
               <label class="commercial-field-label">音訊來源</label>
-              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <button
                   @click="audioSource = 'url'; onAudioSourceChange()"
                   :disabled="sourceControlsLocked"
@@ -136,22 +136,6 @@ function handleLocalFileInputChange(event: Event) {
                   <AppIcon name="file" class="source-card-icon" />
                   <span class="font-bold text-xs"><span class="md:hidden">電腦</span>本地檔案</span>
                   <span class="text-xs text-white/60 mt-1 hidden sm:inline-block leading-tight">轉譯本機影音檔</span>
-                </button>
-                <button
-                  @click="audioSource = 'microphone'; onAudioSourceChange()"
-                  :disabled="sourceControlsLocked"
-                  type="button"
-                  :class="[
-                    'flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 group relative overflow-hidden',
-                    audioSource === 'microphone'
-                      ? 'border-blue-400/50 bg-blue-500/15 text-white'
-                      : 'bg-white/5 border-white/10 hover:border-white/20 text-white/70 hover:text-white',
-                    sourceControlsLocked ? 'opacity-50 cursor-not-allowed' : 'active:scale-[0.98]'
-                  ]"
-                >
-                  <AppIcon name="microphone" class="source-card-icon" />
-                  <span class="font-bold text-xs"><span class="md:hidden">電腦</span>麥克風</span>
-                  <span class="text-xs text-white/60 mt-1 hidden sm:inline-block leading-tight">錄製麥克風輸入</span>
                 </button>
                 <button
                   @click="audioSource = 'system_audio'; onAudioSourceChange()"
@@ -236,9 +220,9 @@ function handleLocalFileInputChange(event: Event) {
             </div>
 
             <!-- 設備選擇 -->
-            <div v-if="audioSource === 'microphone' || audioSource === 'system_audio'" class="mb-5">
+            <div v-if="audioSource === 'system_audio'" class="mb-5">
               <label class="block text-white/80 font-bold mb-1.5 text-xs tracking-wider uppercase">
-                {{ audioSource === 'microphone' ? '麥克風設備' : '系統音訊設備' }}
+                系統音訊設備
               </label>
               <div class="flex gap-2">
                 <UiSelect
@@ -273,7 +257,7 @@ function handleLocalFileInputChange(event: Event) {
                 <button type="button" :disabled="sourceControlsLocked || (audioSource === 'process_audio' && (!selectedProcessTarget || !processAudioSupported || isLoadingProcessTargets)) || ((audioSource === 'url' || audioSource === 'file') && !urlInput.trim())"
                   class="shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-4 py-2.5 text-sm font-bold text-cyan-100 disabled:opacity-40"
                   @click="runSourceCheck">
-                  {{ isCheckingSource ? '檢查中…' : (audioSource === 'microphone' || audioSource === 'system_audio' || audioSource === 'process_audio' ? '開始收音測試' : '檢查來源') }}
+                  {{ isCheckingSource ? '檢查中…' : (audioSource === 'system_audio' || audioSource === 'process_audio' ? '開始收音測試' : '檢查來源') }}
                 </button>
               </div>
               <div v-if="sourceCheck" class="mt-3 rounded-lg border p-3 text-sm" role="status"

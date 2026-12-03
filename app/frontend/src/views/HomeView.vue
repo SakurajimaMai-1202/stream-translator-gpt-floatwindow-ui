@@ -29,7 +29,7 @@ import { simpleAsrModel } from '../utils/simpleAsr';
 import { sameLanguage } from '../utils/languageIdentity';
 import { usesExternalFamilyEndpoint } from '../utils/translationFamily';
 import { useModelDownloadStore } from '../stores/modelDownload';
-import { translationApi, configApi, readinessApi, runtimeApi, serverApi, systemApi, type AppUpdateStatus, type AudioSource, type AudioDevice, type ProcessAudioTarget, type Config, type FfmpegCheckResult, type ModelComputeBackend, type ModelEngine, type SourceCheckResult } from '../services/api';
+import { translationApi, configApi, readinessApi, restoreAudioSource, runtimeApi, serverApi, systemApi, type AppUpdateStatus, type AudioSource, type AudioDevice, type ProcessAudioTarget, type Config, type FfmpegCheckResult, type ModelComputeBackend, type ModelEngine, type SourceCheckResult } from '../services/api';
 import { useAppSyncEvents } from '../composables/useAppSyncEvents';
 import type { JaPunctAddonStatus } from '../services/api';
 import {
@@ -551,8 +551,8 @@ function normalizeInputLanguage(language: string | null | undefined): string {
 function buildHomeConfigSnapshotFromConfig(cfg: Config): string {
   return JSON.stringify({
     urlInput: cfg.input?.url || '',
-    audioSource: cfg.input?.audio_source || 'url',
-    selectedDeviceIndex: cfg.input?.device_index ?? null,
+    audioSource: restoreAudioSource(cfg.input?.audio_source, 'url'),
+    selectedDeviceIndex: cfg.input?.audio_source === 'microphone' ? null : (cfg.input?.device_index ?? null),
     selectedTranscriptionEngine: getTranscriptionEngineFromConfig(cfg),
     selectedAsrComputeBackend: cfg.transcription?.asr_compute_backend || 'auto',
     selectedWhisperModel: cfg.transcription?.model || 'base',
@@ -689,7 +689,7 @@ const configWarnings = computed<ConfigWarning[]>(() => {
     });
   }
 
-  const requiresDeviceSelection = audioSource.value === 'microphone' || audioSource.value === 'system_audio';
+  const requiresDeviceSelection = audioSource.value === 'system_audio';
   if (requiresDeviceSelection && (availableDevices.value || []).length === 0 && isLoadingDevices.value === false) {
     warnings.push({
       level: 'warning',
@@ -732,7 +732,7 @@ const isConfigReady = computed(() => {
     return !!(urlInput.value || '').trim();
   }
 
-  if (audioSource.value === 'microphone' || audioSource.value === 'system_audio') {
+  if (audioSource.value === 'system_audio') {
     return true; // null = 使用系統預設設備，視為有效
   }
 
@@ -760,16 +760,14 @@ function addLog(message: string) {
 
 // 載入設備列表
 async function loadDevices() {
-  if (audioSource.value !== 'microphone' && audioSource.value !== 'system_audio') {
+  if (audioSource.value !== 'system_audio') {
     return;
   }
 
   isLoadingDevices.value = true;
   try {
     const result = await translationApi.getDevices();
-    if (audioSource.value === 'microphone') {
-      availableDevices.value = result.devices.microphones;
-    } else if (audioSource.value === 'system_audio') {
+    if (audioSource.value === 'system_audio') {
       availableDevices.value = result.devices.system_audio;
     }
     addLog(`已載入 ${availableDevices.value.length} 個設備`);
@@ -796,7 +794,7 @@ async function onAudioSourceChange() {
   selectedProcessTargetKey.value = null;
   if (audioSource.value === 'process_audio') await loadProcessAudioTargets();
 
-  if (audioSource.value === 'microphone' || audioSource.value === 'system_audio') {
+  if (audioSource.value === 'system_audio') {
     await loadDevices();
   }
 }
@@ -806,10 +804,10 @@ async function applyConfigToRefs(cfg: Config) {
   isApplyingExternalConfig.value = true;
   try {
     urlInput.value = cfg.input?.url || '';
-    audioSource.value = cfg.input?.audio_source || 'url';
+    audioSource.value = restoreAudioSource(cfg.input?.audio_source, 'url');
     selectedProcessTargetKey.value = null;
     if (audioSource.value === 'process_audio') await loadProcessAudioTargets();
-    selectedDeviceIndex.value = cfg.input?.device_index ?? null;
+    selectedDeviceIndex.value = cfg.input?.audio_source === 'microphone' ? null : (cfg.input?.device_index ?? null);
     selectedAsrComputeBackend.value = cfg.transcription?.asr_compute_backend || 'auto';
     selectedWhisperModel.value = cfg.transcription?.model || 'base';
     selectedQwen3AsrModel.value = cfg.transcription?.qwen3_asr_model || 'Qwen/Qwen3-ASR-1.7B';
@@ -826,7 +824,7 @@ async function applyConfigToRefs(cfg: Config) {
     subtitleSharingEnabled.value = cfg.server?.enable_subtitle_sharing !== false;
     publicPort.value = cfg.server?.public_port ?? publicPort.value;
 
-    if (audioSource.value === 'microphone' || audioSource.value === 'system_audio') {
+    if (audioSource.value === 'system_audio') {
       await loadDevices();
     } else {
       availableDevices.value = [];
@@ -1243,7 +1241,7 @@ async function handleStart() {
         title: selectedProcessTarget.value.title,
       } : {}),
       url: (audioSource.value === 'url' || audioSource.value === 'file') ? urlInput.value : undefined,
-      device_index: (audioSource.value === 'microphone' || audioSource.value === 'system_audio')
+      device_index: audioSource.value === 'system_audio'
         ? (selectedDeviceIndex.value ?? undefined)
         : undefined,
       model: selectedTranscriptionEngine.value === 'qwen3-asr'

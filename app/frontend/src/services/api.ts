@@ -428,7 +428,15 @@ export interface CpuAsrSidecarInstallStatus {
   asset_name: string;
 }
 
-export type AudioSource = 'url' | 'file' | 'microphone' | 'system_audio' | 'process_audio';
+export type AudioSource = 'url' | 'file' | 'system_audio' | 'process_audio';
+
+export function restoreAudioSource(source: unknown, fallback: AudioSource): AudioSource {
+  if (source === 'microphone') return 'system_audio';
+  if (source === 'url' || source === 'file' || source === 'system_audio' || source === 'process_audio') {
+    return source;
+  }
+  return fallback;
+}
 
 export interface ProcessAudioTarget {
   window_handle: string;

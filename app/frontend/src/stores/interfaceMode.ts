@@ -1,7 +1,7 @@
 import { isModelInstallBusy, isRuntimeInstallBusy, useLocalTranslationSetup } from '../composables/useLocalTranslationSetup';
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
-import { configApi, modelApi, runtimeApi, translationApi, type CpuAsrSidecarInstallStatus } from '../services/api';
+import { configApi, type AudioSource, modelApi, runtimeApi, translationApi, type CpuAsrSidecarInstallStatus } from '../services/api';
 import { useModelDownloadStore } from './modelDownload';
 import { llamaApi, type TranslationModelRecommendationInfo } from '../services/llamaApi';
 import { normalizeAsrLanguage } from '../utils/asrCapabilities';
@@ -28,7 +28,7 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
   const downloads = useModelDownloadStore();
   const preparingModels = ref(false);
   const onboardingStep = ref<'mode' | 'purpose' | 'translation' | 'local' | 'preparing'>('mode');
-  const selectedSource = ref<'url' | 'file' | 'system_audio' | 'microphone' | 'process_audio'>('system_audio');
+  const selectedSource = ref<AudioSource>('system_audio');
   const selectedLanguage = ref('ja');
   const translationChoice = ref<'local' | 'cloud' | 'none' | null>(null);
   const googleApiKey = ref('');
@@ -138,7 +138,11 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
       model: model.id,
       ...(model.engine === 'sensevoice' ? { sensevoice_model: model.id } : { nemo_asr_model: model.id }),
     });
-    await configApi.updateSection('input', { ...(config.input || {}), audio_source: selectedSource.value });
+    await configApi.updateSection('input', {
+      ...config.input,
+      audio_source: selectedSource.value,
+      device_index: config.input?.audio_source === 'microphone' ? null : config.input?.device_index,
+    });
     if (!config.translation?.target_language) {
       await configApi.updateSection('translation', { target_language: 'Traditional Chinese' });
     }

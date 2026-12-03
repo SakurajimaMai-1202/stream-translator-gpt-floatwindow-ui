@@ -22,7 +22,7 @@ async def process_audio_targets():
 
 
 class SourceCheckRequest(BaseModel):
-    source: Literal["url", "file", "microphone", "system_audio", "process_audio"]
+    source: Literal["url", "file", "system_audio", "process_audio"]
     value: str = ""
     device_index: int | None = None
     process_id: int | None = Field(default=None, gt=0)
@@ -42,7 +42,6 @@ async def readiness():
         "source_checks": {
             "url": {"status": "unknown", "action": "check_url"},
             "file": {"status": "unknown", "action": "check_file"},
-            "microphone": {"status": "unknown", "action": "capture_test"},
             "system_audio": {"status": "unknown", "action": "capture_test"},
             "process_audio": {"status": "unknown", "action": "capture_test"},
         },

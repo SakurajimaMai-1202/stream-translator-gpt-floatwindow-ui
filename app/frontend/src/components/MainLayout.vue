@@ -194,7 +194,6 @@ watch(() => route.fullPath, () => {
             <label v-for="item in [
               { value: 'system_audio', label: '電腦播放的聲音' },
               { value: 'process_audio', label: '指定應用程式音訊' },
-              { value: 'microphone', label: '麥克風' },
               { value: 'file', label: '影音檔案' },
               { value: 'url', label: '直播網址' },
             ]" :key="item.value" class="flex cursor-pointer items-center gap-3 rounded-xl border border-white/15 p-3 text-base">

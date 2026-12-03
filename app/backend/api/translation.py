@@ -540,34 +540,12 @@ async def get_active_task():
 async def list_audio_devices():
     """列出可用的音訊設備"""
     try:
-        import sounddevice as sd
         import sys
         
         devices = {
             "microphones": [],
             "system_audio": []
         }
-        
-        # SoundDevice 設備 (麥克風)
-        try:
-            sd_devices = sd.query_devices()
-            # 取得系統預設輸入設備索引
-            try:
-                default_input_index = sd.default.device[0]
-            except Exception:
-                logger.debug("讀取預設麥克風失敗", exc_info=True)
-                default_input_index = -1
-            for i, device in enumerate(sd_devices):
-                if device['max_input_channels'] > 0:
-                    devices["microphones"].append({
-                        "index": i,
-                        "name": device['name'],
-                        "sample_rate": int(device['default_samplerate']),
-                        "is_default": (i == default_input_index)
-                    })
-        except Exception as e:
-            logger.debug("查詢音訊輸入裝置失敗", exc_info=True)
-            print(f"Error querying SoundDevice: {e}")
         
         # WASAPI Loopback 設備 (僅 Windows)
         if sys.platform == 'win32':

@@ -74,9 +74,6 @@ watch(() => interfaceMode.mode, (mode) => {
     (route.path === '/settings' && !['general', 'translation'].includes(String(route.query.tab || 'general')))
   )) void router.replace('/');
 });
-const visibleSettingsGroups = computed(() => interfaceMode.isSimple
-  ? [{ groupName: '常用設定', items: [{ id: 'general', name: '一般設定' }, { id: 'translation', name: '翻譯選項' }, { id: 'local-translation', path: '/local-translation', name: '本地翻譯', icon: 'llm-models' }] }]
-  : settingsGroups);
 // Packaged builds bake VITE_APP_VERSION in; the running backend is the authoritative
 // source (backend/config.py APP_VERSION), so a dev build never shows a stale number.
 const appVersion = ref<string>(import.meta.env.VITE_APP_VERSION || '');
@@ -88,50 +85,51 @@ onMounted(async () => {
 });
 const isMobileMenuOpen = ref(false);
 
-// Define navigation items
-const primaryNavigation = [
-  { path: '/', name: '即時轉譯', id: 'home' },
-  { path: '/file-srt', name: '影音轉 SRT', id: 'file-srt', icon: 'file' },
-  { path: '/subtitle-style', name: '字幕外觀', id: 'subtitle-style' },
-  { path: '/guide', name: '使用教學', id: 'guide' }
-];
-
-type SettingsNavItem = { id: string; name: string; path?: string; icon?: string };
+type SettingsNavItem = { id: string; name: string; path?: string; icon?: string; advancedOnly?: boolean };
 const settingsGroups: Array<{ groupName: string; items: SettingsNavItem[] }> = [
   {
-    groupName: '系統與輸入',
+    groupName: '工作區',
+    items: [
+      { id: 'home', path: '/', name: '即時轉譯' },
+      { id: 'file-srt', path: '/file-srt', name: '影音轉 SRT', icon: 'file' },
+    ],
+  },
+  {
+    groupName: '引擎與模型',
+    items: [
+      { id: 'model_management', name: '語音辨識引擎', advancedOnly: true },
+      { id: 'local-translation', path: '/local-translation', name: '本地翻譯引擎', icon: 'llm-models' },
+    ],
+  },
+  {
+    groupName: '辨識與翻譯設定',
+    items: [
+      { id: 'subtitle-style', path: '/subtitle-style', name: '字幕外觀', icon: 'subtitle-style' },
+      { id: 'transcription', name: '轉錄選項', advancedOnly: true },
+      { id: 'audio_vad', name: '音訊切片 / VAD', advancedOnly: true },
+      { id: 'translation', name: '翻譯選項' },
+      { id: 'terminology', name: '術語表', advancedOnly: true },
+    ],
+  },
+  {
+    groupName: '系統與說明',
     items: [
       { id: 'general', name: '一般設定' },
-      { id: 'input', name: '輸入選項' },
-      { id: 'output', name: '輸出與通知' },
-      { id: 'diagnostics', name: '進階設定／疑難排解' }
-    ]
+      { id: 'input', name: '輸入選項', advancedOnly: true },
+      { id: 'output', name: '輸出與通知', advancedOnly: true },
+      { id: 'diagnostics', name: '進階設定／疑難排解', advancedOnly: true },
+      { id: 'guide', path: '/guide', name: '使用教學', icon: 'guide' },
+    ],
   },
-  {
-    groupName: '語音辨識與切片',
-    items: [
-      { id: 'audio_vad', name: '音訊切片/VAD' },
-      { id: 'transcription', name: '轉錄選項' },
-      { id: 'model_management', name: 'ASR模型管理' }
-    ]
-  },
-  {
-    groupName: '翻譯與術語',
-    items: [
-      { id: 'translation', name: '翻譯選項' },
-      { id: 'local-translation', path: '/local-translation', name: '本地翻譯', icon: 'llm-models' },
-      { id: 'terminology', name: '術語表' }
-    ]
-  }
 ];
+const visibleSettingsGroups = computed(() => interfaceMode.isSimple
+  ? settingsGroups.map(group => ({ ...group, items: group.items.filter(item => !item.advancedOnly) }))
+  : settingsGroups);
 
-// Check active status
 function isTabActive(tabId: string) {
-  if (tabId === 'local-translation') return route.path === '/local-translation';
-  if (route.path === '/settings') {
-    return (route.query.tab || 'general') === tabId;
-  }
-  return false;
+  const item = settingsGroups.flatMap(group => group.items).find(item => item.id === tabId);
+  if (item?.path) return route.path === item.path;
+  return route.path === '/settings' && (route.query.tab || 'general') === tabId;
 }
 
 function navigateTo(path: string, tabId?: string) {
@@ -402,31 +400,8 @@ watch(() => route.fullPath, () => {
 
         <!-- Navigation Links -->
         <div class="commercial-navigation min-h-0 flex-1 py-4 px-3 space-y-5 overflow-y-auto custom-scrollbar">
-          <!-- Core Control Section -->
-          <div>
-            <div class="mb-2 px-2 text-[11px] font-bold uppercase tracking-wider text-white/30">核心功能</div>
-            <div class="space-y-0.5">
-              <button
-                v-for="item in primaryNavigation"
-                :key="item.id"
-                :aria-current="route.path === item.path ? 'page' : undefined"
-                @click="navigateTo(item.path)"
-                :class="[
-                  'w-full flex items-center py-2 px-2.5 font-semibold text-left transition-all duration-200 rounded-lg text-xs',
-                  route.path === item.path
-                    ? 'bg-gradient-to-r from-blue-600/30 to-indigo-600/30 text-white border-l-4 border-blue-500 font-bold shadow-md shadow-blue-500/5'
-                    : 'text-white/60 hover:bg-white/5 hover:text-white'
-                ]"
-              >
-                <AppIcon :name="item.icon || item.id" />
-                {{ item.name }}
-              </button>
-            </div>
-          </div>
-
-          <!-- Settings Groups -->
-          <div v-for="group in visibleSettingsGroups" :key="group.groupName">
-            <div class="mb-2 px-2 text-[11px] font-bold uppercase tracking-wider text-white/30">{{ group.groupName }}</div>
+          <div v-for="(group, index) in visibleSettingsGroups" :key="group.groupName" :class="{ 'border-t border-white/10 pt-4': index > 0 }">
+            <h2 class="mb-2 px-2.5 text-xs font-extrabold tracking-wide text-sky-300/90">{{ group.groupName }}</h2>
             <div class="space-y-0.5">
               <button
                 v-for="tab in group.items"
@@ -440,8 +415,8 @@ watch(() => route.fullPath, () => {
                     : 'text-white/60 hover:bg-white/5 hover:text-white'
                 ]"
               >
-                <AppIcon :name="(tab as SettingsNavItem).icon || tab.id" />
-                {{ tab.name }}
+                <AppIcon :name="tab.icon || tab.id" />
+                <span class="min-w-0 break-words">{{ tab.name }}</span>
               </button>
             </div>
           </div>

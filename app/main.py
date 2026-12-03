@@ -5,6 +5,7 @@ PyQt6 + WebView + FastAPI 整合啟動器
 
 import os
 import sys
+import json
 import logging
 import socket
 import threading
@@ -68,6 +69,7 @@ from webview_rendering import (
 from services import BackendProcess, FrontendServer
 from windows import HomeWindow, SettingsWindow, FloatingSubtitleWindow, AdminTokenInterceptor
 from native_subtitle import NativeSubtitleWindow
+from native_subtitle_settings_dialog import NativeSubtitleSettingsDialog
 from native_subtitle_sse import NativeSubtitleSseClient
 
 # 設定日誌
@@ -167,6 +169,7 @@ class UI2Application:
         self.home_window = None
         self.settings_window = None
         self.subtitle_window = None
+        self.subtitle_settings_dialog = None
         self.subtitle_sse_client = None
         
         # 連接信號
@@ -369,7 +372,7 @@ class UI2Application:
             logger.warning("浮動字幕使用舊 WebView fallback")
             self.subtitle_window = FloatingSubtitleWindow(
                 self.base_url, config_manager,
-                on_open_settings=self._open_native_subtitle_settings_window,
+                on_open_settings=self._open_web_subtitle_settings_window,
             )
         else:
             logger.info("浮動字幕使用原生 Qt QPainter renderer")
@@ -387,7 +390,7 @@ class UI2Application:
             self.subtitle_sse_client.taskStarted.connect(self.subtitle_window.begin_task)
             self.subtitle_sse_client.asrReadyChanged.connect(self.subtitle_window.update_asr_ready)
             self.subtitle_sse_client.subtitleReceived.connect(self.subtitle_window.update_subtitle_json)
-            self.subtitle_window.mousePassthroughChanged.connect(self._notify_subtitle_passthrough_changed)
+            self.subtitle_window.mousePassthroughChanged.connect(self._on_subtitle_passthrough_changed)
         created_window = self.subtitle_window
         created_client = self.subtitle_sse_client
         self.subtitle_window.destroyed.connect(
@@ -399,6 +402,12 @@ class UI2Application:
             self.subtitle_sse_client.start()
         self.subtitle_window.raise_()
         self.subtitle_window.activateWindow()
+
+    def _on_subtitle_passthrough_changed(self, enabled: bool) -> None:
+        dialog = self.subtitle_settings_dialog
+        if dialog is not None and dialog.isVisible():
+            dialog.sync_mouse_passthrough(enabled)
+        self._notify_subtitle_passthrough_changed(enabled)
 
     def _notify_subtitle_passthrough_changed(self, enabled: bool) -> None:
         if self.home_window is not None:
@@ -419,9 +428,10 @@ class UI2Application:
             self.subtitle_sse_client = None
         if self.subtitle_window is window:
             self.subtitle_window = None
+            if self.subtitle_settings_dialog is not None and self.subtitle_settings_dialog.isVisible():
+                self.subtitle_settings_dialog.close()
 
-    def _open_native_subtitle_settings_window(self):
-        """顯示主視窗的字幕外觀頁。"""
+    def _open_web_subtitle_settings_window(self):
         if self.home_window is None:
             return
         state = self.home_window.windowState()
@@ -432,6 +442,37 @@ class UI2Application:
         self.home_window.run_javascript(
             "window.dispatchEvent(new Event('native-open-subtitle-settings'));"
         )
+
+    def _open_native_subtitle_settings_window(self):
+        """顯示獨立的字幕外觀設定視窗。"""
+        dialog = self.subtitle_settings_dialog
+        if dialog is None:
+            from backend.core.config_manager import ConfigManager
+
+            dialog = NativeSubtitleSettingsDialog(ConfigManager())
+            dialog.settingsChanged.connect(self._apply_native_subtitle_settings_json)
+            dialog.destroyed.connect(self._subtitle_settings_dialog_destroyed)
+            self.subtitle_settings_dialog = dialog
+        else:
+            dialog.reload_from_config()
+        dialog.setWindowState(dialog.windowState() & ~Qt.WindowState.WindowMinimized)
+        dialog.showNormal()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _subtitle_settings_dialog_destroyed(self):
+        self.subtitle_settings_dialog = None
+
+    def _apply_native_subtitle_settings_json(self, payload):
+        window = self.subtitle_window
+        if window is not None and hasattr(window, "update_settings_json"):
+            window.update_settings_json(payload)
+        try:
+            data = json.loads(payload)
+        except (TypeError, ValueError):
+            return
+        if isinstance(data, dict) and "mousePassthrough" in data:
+            self._notify_subtitle_passthrough_changed(bool(data["mousePassthrough"]))
 
     def _stop_translation_from_subtitle(self):
         """背景執行已驗證的後端請求，避免阻塞 Qt。"""

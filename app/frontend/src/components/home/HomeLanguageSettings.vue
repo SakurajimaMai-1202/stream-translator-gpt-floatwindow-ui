@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { asrModelLabel } from '../../utils/asrModelLabels';
+import { asrEngineLabel, asrModelLabel } from '../../utils/asrModelLabels';
 import { ref, computed, watch } from 'vue';
 import { configApi, translationApi } from '../../services/api';
 import UiSelect, { type UiSelectOption } from '../UiSelect.vue';
@@ -96,14 +96,14 @@ const outputLanguages = [
 ];
 
 const allTranscriptionEngineOptions: UiSelectOption[] = [
-  { value: 'faster-whisper', label: 'Faster-Whisper', group: '本機 ASR' },
-  { value: 'simul-streaming', label: 'SimulStreaming', group: '本機 ASR' },
-  { value: 'faster-whisper-simul', label: 'Faster-Whisper + SimulStreaming', group: '本機 ASR' },
-  { value: 'qwen3-asr', label: 'Qwen3-ASR', group: '本機 ASR' },
-  { value: 'sensevoice', label: 'SenseVoiceSmall', group: '本機 ASR' },
-  { value: 'fun-asr-nano', label: 'Fun-ASR Nano', group: '本機 ASR' },
-  { value: 'parakeet-ctc-ja', label: 'Parakeet', group: '本機 ASR' },
-  { value: 'openai-api', label: 'OpenAI API', group: '遠端 ASR' }
+  { value: 'faster-whisper', label: asrEngineLabel('faster-whisper'), group: '本機 ASR' },
+  { value: 'simul-streaming', label: asrEngineLabel('simul-streaming'), group: '本機 ASR' },
+  { value: 'faster-whisper-simul', label: asrEngineLabel('faster-whisper-simul'), group: '本機 ASR' },
+  { value: 'qwen3-asr', label: asrEngineLabel('qwen3-asr'), group: '本機 ASR' },
+  { value: 'sensevoice', label: asrEngineLabel('sensevoice'), group: '本機 ASR' },
+  { value: 'fun-asr-nano', label: asrEngineLabel('fun-asr-nano'), group: '本機 ASR' },
+  { value: 'parakeet-ctc-ja', label: asrEngineLabel('parakeet-ctc-ja'), group: '本機 ASR' },
+  { value: 'openai-api', label: asrEngineLabel('openai-api'), group: '遠端 ASR' }
 ];
 
 const whisperModelOptions = computed<UiSelectOption[]>(() =>
@@ -219,12 +219,13 @@ const transcriptionEngineOptions = computed<UiSelectOption[]>(() =>
     allowedTranscriptionEngines.value.includes(String(option.value))
   )
 );
+const simpleModelId = computed(() => simpleAsrModel(selectedInputLanguage.value));
 </script>
 
 <template>
             <!-- 快速設定 (輸入語言, 啟用翻譯, 目標語言) -->
             <p v-if="interfaceMode.isSimple" class="mb-3 text-xs text-indigo-200" role="status">
-              {{ simpleAsrModel(selectedInputLanguage) === 'iic/SenseVoiceSmall' ? 'CPU ASR · SenseVoice Small' : simpleAsrModel(selectedInputLanguage) ? (selectedInputLanguage === 'ja' ? 'CPU ASR · Parakeet 日文 0.6B' : 'CPU ASR · Parakeet v3 多語言 0.6B') : '請選擇輸入語言，以自動配置 CPU ASR 模型。' }}
+              {{ simpleModelId ? `CPU ASR · ${asrModelLabel(simpleModelId)}` : '請選擇輸入語言，以自動配置 CPU ASR 模型。' }}
               <span class="block mt-1 text-white/65">中文使用 SenseVoice，日文使用 Parakeet 日文模型，其餘 25 種支援語言使用 Parakeet v3。其他語言請切換進階模式。</span>
             </p>
             <div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">

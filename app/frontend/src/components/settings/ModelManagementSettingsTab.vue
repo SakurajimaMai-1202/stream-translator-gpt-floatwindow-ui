@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { asrModelLabel } from '../../utils/asrModelLabels';
+import { asrEngineLabel, asrModelLabel } from '../../utils/asrModelLabels';
 import { defineAsyncComponent } from 'vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
 const AsrModelGroup = defineAsyncComponent(() => import('../AsrModelGroup.vue'));
 const {
-  applyModelStoragePath, cpuFunAsrDescriptions, cpuFunAsrModels, cpuParakeetDescriptions, cpuParakeetModels, cpuQwenDescriptions, cpuQwenModels, cpuSenseVoiceDescriptions, cpuSenseVoiceModels, deleteDownloadedModel, gpuFasterWhisperModels, gpuFunAsrModels, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend
+  applyModelStoragePath, cpuFunAsrModels, cpuParakeetModels, cpuQwenModels, cpuSenseVoiceModels, deleteDownloadedModel, gpuFasterWhisperModels, gpuFunAsrModels, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend
 } = useSettingsTabBindings();
 </script>
 
@@ -34,34 +34,31 @@ const {
               {{ modelDownloadStore.successMessage }}
             </div>
 
-            <AsrModelGroup title="Qwen3-ASR" engine="qwen3-asr" :compute-backend="modelManagementBackend" :models="modelManagementBackend === 'cpu' ? cpuQwenModels : gpuQwenModels" :descriptions="modelManagementBackend === 'cpu' ? cpuQwenDescriptions : {}" />
             <AsrModelGroup
-              title="SenseVoice 模型"
+              :title="asrEngineLabel('qwen3-asr')"
+              engine="qwen3-asr"
+              :compute-backend="modelManagementBackend"
+              :models="modelManagementBackend === 'cpu' ? cpuQwenModels : gpuQwenModels"
+            />
+            <AsrModelGroup
+              :title="asrEngineLabel('sensevoice')"
               engine="sensevoice"
               :compute-backend="modelManagementBackend"
               :models="modelManagementBackend === 'cpu' ? cpuSenseVoiceModels : gpuSenseVoiceModels"
-              :descriptions="modelManagementBackend === 'cpu' ? cpuSenseVoiceDescriptions : {}"
-              :default-description="modelManagementBackend === 'cpu' ? '' : 'GPU 原生模型；ROCm 在 AMD 實機驗證前維持 experimental。'"
             />
             <AsrModelGroup
-              title="Fun-ASR Nano 模型"
+              :title="asrEngineLabel('fun-asr-nano')"
               engine="fun-asr-nano"
               :compute-backend="modelManagementBackend"
               :models="modelManagementBackend === 'cpu' ? cpuFunAsrModels : gpuFunAsrModels"
-              :descriptions="modelManagementBackend === 'cpu' ? cpuFunAsrDescriptions : {
-                'FunAudioLLM/Fun-ASR-Nano-2512': '中文／英文／日文與中文方言模型',
-                'FunAudioLLM/Fun-ASR-MLT-Nano-2512': '31 種語言模型',
-              }"
             />
             <AsrModelGroup
-              title="NVIDIA Parakeet 模型"
+              :title="asrEngineLabel('parakeet-ctc-ja')"
               engine="parakeet-ctc-ja"
               :compute-backend="modelManagementBackend"
               :models="modelManagementBackend === 'cpu' ? cpuParakeetModels : gpuParakeetModels"
-              :descriptions="modelManagementBackend === 'cpu' ? cpuParakeetDescriptions : {}"
-              :default-description="modelManagementBackend === 'cpu' ? '' : 'CUDA experimental；官方模型採 CC-BY-4.0，透過 NVIDIA NeMo 執行。'"
             />
-            <AsrModelGroup v-if="modelManagementBackend === 'gpu'" title="Faster-Whisper" engine="faster-whisper" compute-backend="gpu" :models="gpuFasterWhisperModels" />
+            <AsrModelGroup v-if="modelManagementBackend === 'gpu'" :title="asrEngineLabel('faster-whisper')" engine="faster-whisper" compute-backend="gpu" :models="gpuFasterWhisperModels" />
 
             <details class="apple-disclosure"><summary>模型儲存位置<span>路徑與資料夾</span></summary><div class="apple-disclosure-body">
 
@@ -108,7 +105,7 @@ const {
                     <div class="min-w-0 flex-1">
                       <div class="text-white font-medium break-all">{{ asrModelLabel(item.model_id) }}</div>
                       <div v-if="asrModelLabel(item.model_id) !== item.model_id" class="text-xs text-white/50 mt-1 break-all">{{ item.model_id }}</div>
-                      <div class="text-xs text-white/50 mt-1 break-all">{{ item.compute_backend.toUpperCase() }} · {{ item.engine }} · {{ item.repo_id }}</div>
+                      <div class="text-xs text-white/50 mt-1 break-all">{{ item.compute_backend.toUpperCase() }} · {{ asrEngineLabel(item.engine) }} · {{ item.repo_id }}</div>
                     </div>
                     <div class="flex shrink-0 items-center gap-3">
                       <div class="text-sm text-white/70">{{ modelDownloadStore.formatSize(item.size_bytes) }}</div>

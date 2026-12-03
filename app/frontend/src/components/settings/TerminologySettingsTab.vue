@@ -2,6 +2,7 @@
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import UiSelect from '../UiSelect.vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
+import { asrEngineLabel } from '../../utils/asrModelLabels';
 const { aliasSuggestions, suggestionsError, addonError, readingAddon, suggestionActionBusy, addonActionBusy, addonRunning, suggestionsVisible, startSuggestionReview, stopSuggestionReview, refreshAliasSuggestions, refreshReadingAddon, changeReadingAddon, acceptAliasSuggestion, ignoreAliasSuggestion, clearAliasSuggestions, localConfig, presetLoadError, glossaryImporting, newTermOriginal, newTermTranslated, newTermAliases, newTermScope, newGlossaryScopeName, termSearchQuery, glossaryListMode, editingGlossaryScope, editingGlossaryScopeName, deletingScope, highlightedTerm, removedGlossaryTerm, expandedGroups, groupLimits, glossaryScopeOptions, groups, categoryCounts, isActive, isBuiltinEnabled, toggleCategory, toggleBuiltin, addGlossaryScope, renameGlossaryScope, removeGlossaryScope, addTerm, setTermOriginal, setTermScope, setTermAliases, registerTermRow, customizePresetTerm, removeTermEntry, undoRemovedGlossaryTerm, importGlossary, exportGlossary, normalizeTermAliases } = useSettingsTabBindings();
 const suggestionsExpanded = ref(false);
 // Records collected before the reading add-on (or without it) carry no reading
@@ -34,25 +35,25 @@ function categoryCount(id: string) {
 // Mirrors ASR_PROMPT_BACKENDS in backend/core/hy_mt2_glossary_presets.py.
 const asrPromptSupport = computed(() => {
   const t = localConfig.value.transcription || {};
-  if (t.use_fun_asr) return { name: 'Fun-ASR-Nano', prompted: true };
-  if (t.use_sensevoice_asr) return { name: 'SenseVoice', prompted: false };
-  if (t.use_nemo_asr) return { name: 'Parakeet', prompted: false };
-  if (t.use_qwen3_asr) return { name: 'Qwen3-ASR', prompted: false };
-  if (t.use_openai_transcription_api) return { name: 'OpenAI 轉錄 API', prompted: true };
+  const backends = {
+    'fun-asr-nano': { engineId: 'fun-asr-nano', prompted: true },
+    sensevoice: { engineId: 'sensevoice', prompted: false },
+    'parakeet-ctc-ja': { engineId: 'parakeet-ctc-ja', prompted: false },
+    'qwen3-asr': { engineId: 'qwen3-asr', prompted: false },
+    'openai-api': { engineId: 'openai-api', prompted: true },
+  } as const;
+  if (t.use_fun_asr) return backends['fun-asr-nano'];
+  if (t.use_sensevoice_asr) return backends.sensevoice;
+  if (t.use_nemo_asr) return backends['parakeet-ctc-ja'];
+  if (t.use_qwen3_asr) return backends['qwen3-asr'];
+  if (t.use_openai_transcription_api) return backends['openai-api'];
   const backend = String(t.backend || '').toLowerCase();
-  const backends: Record<string, { name: string; prompted: boolean }> = {
-    'fun-asr-nano': { name: 'Fun-ASR-Nano', prompted: true },
-    sensevoice: { name: 'SenseVoice', prompted: false },
-    'parakeet-ctc-ja': { name: 'Parakeet', prompted: false },
-    'qwen3-asr': { name: 'Qwen3-ASR', prompted: false },
-    'openai-api': { name: 'OpenAI 轉錄 API', prompted: true },
-  };
-  if (backends[backend]) return backends[backend];
+  if (Object.prototype.hasOwnProperty.call(backends, backend)) return backends[backend as keyof typeof backends];
   const model = String(t.model || '').toLowerCase();
-  for (const [key, backend] of [['sensevoice', 'sensevoice'], ['parakeet', 'parakeet-ctc-ja'], ['fun-asr', 'fun-asr-nano'], ['qwen3-asr', 'qwen3-asr']]) {
+  for (const [key, backend] of [['sensevoice', 'sensevoice'], ['parakeet', 'parakeet-ctc-ja'], ['fun-asr', 'fun-asr-nano'], ['qwen3-asr', 'qwen3-asr']] as const) {
     if (model.includes(key)) return backends[backend];
   }
-  return { name: 'Whisper', prompted: true };
+  return { engineId: 'Whisper', prompted: true };
 });
 </script>
 
@@ -194,8 +195,8 @@ const asrPromptSupport = computed(() => {
         <label><input v-model="localConfig.transcription.asr_corrections_enabled" type="checkbox" />語音辨識修正</label>
         <p>將誤辨改成正確寫法。需啟用語音辨識修正。</p>
         <label><input v-model="localConfig.terminology.glossary_to_asr_prompt" type="checkbox" />把正確寫法加入 ASR 提示詞</label>
-        <p>支援 Whisper、faster-whisper、SimulStreaming、OpenAI 轉錄 API、Fun-ASR-Nano。預設關閉：Whisper 遇到 BGM 或靜音時可能把提示詞當成字幕輸出。</p>
-        <p>目前的 ASR：{{ asrPromptSupport.name }} — {{ asrPromptSupport.prompted ? '支援提示詞；開啟後才會送出。' : asrPromptSupport.name === 'Qwen3-ASR' ? '不送提示詞，避免雜音或唱歌時誤輸出；可套用誤辨修正。' : '不支援提示詞；可套用誤辨修正。' }}</p>
+        <p>支援 Whisper、{{ asrEngineLabel('faster-whisper') }}、{{ asrEngineLabel('simul-streaming') }}、{{ asrEngineLabel('openai-api') }}、{{ asrEngineLabel('fun-asr-nano') }}。預設關閉：Whisper 遇到 BGM 或靜音時可能把提示詞當成字幕輸出。</p>
+        <p>目前的 ASR：{{ asrEngineLabel(asrPromptSupport.engineId) }} — {{ asrPromptSupport.prompted ? '支援提示詞；開啟後才會送出。' : asrPromptSupport.engineId === 'qwen3-asr' ? '不送提示詞，避免雜音或唱歌時誤輸出；可套用誤辨修正。' : '不支援提示詞；可套用誤辨修正。' }}</p>
         <label><input v-model="localConfig.transcription.asr_corrections_case_sensitive" type="checkbox" />英文區分大小寫</label>
         <label><input v-model="localConfig.transcription.asr_correction_log_enabled" type="checkbox" />記錄修正 log</label>
         <label><input v-model="localConfig.transcription.asr_correction_learning_enabled" type="checkbox" />收集未命中詞</label>

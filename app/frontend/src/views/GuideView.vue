@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
+import { asrEngineLabel } from '../utils/asrModelLabels';
 
 const router = useRouter();
 
@@ -49,11 +50,11 @@ function goToHome() {
         <table class="w-full min-w-[680px] text-left text-xs">
           <thead><tr class="border-b border-white/10 bg-white/5 text-white/55"><th class="px-4 py-3">引擎</th><th class="px-4 py-3">適合情境</th><th class="px-4 py-3">優點</th><th class="px-4 py-3">建議</th></tr></thead>
           <tbody class="divide-y divide-white/5 text-white/70">
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">Faster-Whisper</td><td class="px-4 py-3">一般多語言、影片與直播</td><td class="px-4 py-3">穩定、模型選擇多</td><td class="px-4 py-3">新手先用 base；GPU 足夠可用 small／large-v3</td></tr>
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">Parakeet</td><td class="px-4 py-3">日文或特定語言的即時轉錄</td><td class="px-4 py-3">速度快、適合 sherpa-onnx</td><td class="px-4 py-3">日文直播可優先選 Parakeet</td></tr>
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">SenseVoice</td><td class="px-4 py-3">中、英、日等多語言</td><td class="px-4 py-3">體積較小、啟動快</td><td class="px-4 py-3">CPU 電腦或想降低資源使用時適合</td></tr>
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">Qwen3-ASR</td><td class="px-4 py-3">需要較新的多語言辨識</td><td class="px-4 py-3">辨識能力較強</td><td class="px-4 py-3">GPU 足夠時選 1.7B；追求速度選 0.6B</td></tr>
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">Fun-ASR</td><td class="px-4 py-3">中文、日文與混合語音</td><td class="px-4 py-3">適合特定語音場景</td><td class="px-4 py-3">依畫面顯示的可用模型選擇</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('faster-whisper') }}</td><td class="px-4 py-3">一般多語言、影片與直播</td><td class="px-4 py-3">穩定、模型選擇多</td><td class="px-4 py-3">新手先用 base；GPU 足夠可用 small／large-v3</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('parakeet-ctc-ja') }}</td><td class="px-4 py-3">日文或特定語言的即時轉錄</td><td class="px-4 py-3">速度快、適合 sherpa-onnx</td><td class="px-4 py-3">日文 CPU 首選 Haas，或選 Parakeet 日文／25 語版本</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('sensevoice') }}</td><td class="px-4 py-3">中、英、日等多語言</td><td class="px-4 py-3">體積較小、啟動快</td><td class="px-4 py-3">CPU 電腦或想降低資源使用時適合</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('qwen3-asr') }}</td><td class="px-4 py-3">需要較新的多語言辨識</td><td class="px-4 py-3">辨識能力較強</td><td class="px-4 py-3">GPU 足夠時選 1.7B；追求速度選 0.6B</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('fun-asr-nano') }}</td><td class="px-4 py-3">中文、日文與混合語音</td><td class="px-4 py-3">適合特定語音場景</td><td class="px-4 py-3">依畫面顯示的可用模型選擇</td></tr>
           </tbody>
         </table>
       </div>

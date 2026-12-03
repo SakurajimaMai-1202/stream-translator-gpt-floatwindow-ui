@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { asrModelLabel } from '../utils/asrModelLabels';
+import { asrModelDescription, asrModelLabel } from '../utils/asrModelLabels';
 import { computed, reactive } from 'vue';
 import { useModelDownloadStore } from '../stores/modelDownload';
 import type { ModelComputeBackend, ModelEngine } from '../services/api';
@@ -87,7 +87,7 @@ async function onAction(modelId: string) {
 }
 
 function description(modelId: string) {
-  return props.descriptions[modelId] || props.defaultDescription;
+  return props.descriptions[modelId] || asrModelDescription(modelId) || props.defaultDescription;
 }
 </script>
 

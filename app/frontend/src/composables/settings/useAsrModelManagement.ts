@@ -12,21 +12,6 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
   const cpuSenseVoiceModels = ['iic/SenseVoiceSmall'];
   const cpuFunAsrModels = ['FunAudioLLM/Fun-ASR-Nano-2512'];
   const cpuParakeetModels = ['nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-0.6b-ja', 'oboroge0/Haas-ja-v1.0-onnx-quantized'];
-  const cpuQwenDescriptions = {
-    'Qwen/Qwen3-ASR-0.6B': 'Sherpa-ONNX 專用 INT8 ONNX bundle；CPU 離線推論，不使用 PyTorch、CUDA dtype 或 4-bit 設定。',
-    'Qwen/Qwen3-ASR-1.7B': 'Sherpa-ONNX INT8 1.7B CPU bundle；準確度較高，但下載約 2.4 GB、推論速度與記憶體需求也高於 0.6B。',
-  };
-  const cpuSenseVoiceDescriptions = {
-    'iic/SenseVoiceSmall': 'Sherpa-ONNX INT8 多語言模型，支援中文、英文、日文、韓文與粵語；CPU 離線推論。',
-  };
-  const cpuFunAsrDescriptions = {
-    'FunAudioLLM/Fun-ASR-Nano-2512': 'Sherpa-ONNX INT8 CPU bundle，支援中文、英文、日文及中文方言；目前不提供時間戳。',
-  };
-  const cpuParakeetDescriptions = {
-    'oboroge0/Haas-ja-v1.0-onnx-quantized': 'Sherpa-ONNX 量化 ONNX 模型；社群轉換版，語言固定為日文，下載約 865 MB（MatMul INT8 高速版），執行時約需 1 GB 記憶體。',
-    'nvidia/parakeet-tdt-0.6b-v3': 'Sherpa-ONNX INT8 TDT bundle；支援 25 種語言及自動語言辨識，不需要 NVIDIA GPU 或 NeMo。',
-    'nvidia/parakeet-tdt_ctc-0.6b-ja': 'Sherpa-ONNX INT8 CTC 日文專用 bundle；語言固定為日文，不需要 NVIDIA GPU 或 NeMo。',
-  };
   const gpuQwenModels = computed(() => runtimeStatus.value?.capabilities?.qwen3_asr_model_ids || allQwenModels);
   const gpuSenseVoiceModels = computed(() => runtimeStatus.value?.capabilities?.sensevoice_model_ids || allSenseVoiceModels);
   const gpuFunAsrModels = computed(() => runtimeStatus.value?.capabilities?.fun_asr_model_ids || allFunAsrModels);
@@ -183,10 +168,6 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
     cpuSenseVoiceModels,
     cpuFunAsrModels,
     cpuParakeetModels,
-    cpuQwenDescriptions,
-    cpuSenseVoiceDescriptions,
-    cpuFunAsrDescriptions,
-    cpuParakeetDescriptions,
     gpuQwenModels,
     gpuSenseVoiceModels,
     gpuFunAsrModels,

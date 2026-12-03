@@ -17,7 +17,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import UiSelect from '../components/UiSelect.vue';
 import { useNativePicker } from '../composables/useNativePicker';
 import { readinessApi, translationApi, type Config } from '../services/api';
-import { asrModelLabel } from '../utils/asrModelLabels';
+import { asrEngineLabel, asrModelLabel } from '../utils/asrModelLabels';
 import { HAAS_MODEL_ID, findAsrCapability, languageOptionsForModel } from '../utils/asrCapabilities';
 import { useTranslationStore } from '../stores/translation';
 
@@ -42,12 +42,12 @@ const settingsDisabled = computed(() => fieldsLocked.value || !config.value);
 const preview = computed(() => conversion.phase === 'running' ? store.subtitles.slice(-12) : conversion.preview);
 
 const asrEngines = {
-  'faster-whisper': { label: 'Faster Whisper', key: 'model', flags: 'use_faster_whisper', models: ['base', 'tiny', 'small', 'medium', 'large-v2', 'large-v3', 'large-v3-turbo'] },
-  'qwen3-asr': { label: 'Qwen3-ASR', key: 'qwen3_asr_model', flags: 'use_qwen3_asr', models: ['Qwen/Qwen3-ASR-1.7B', 'Qwen/Qwen3-ASR-0.6B', 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame'] },
-  sensevoice: { label: 'SenseVoice', key: 'sensevoice_model', flags: 'use_sensevoice_asr', models: ['iic/SenseVoiceSmall'] },
-  'fun-asr-nano': { label: 'Fun-ASR Nano', key: 'fun_asr_model', flags: 'use_fun_asr', models: ['FunAudioLLM/Fun-ASR-Nano-2512', 'FunAudioLLM/Fun-ASR-MLT-Nano-2512'] },
-  'parakeet-ctc-ja': { label: 'Parakeet／NeMo', key: 'nemo_asr_model', flags: 'use_nemo_asr', models: ['nvidia/parakeet-tdt_ctc-0.6b-ja', HAAS_MODEL_ID, 'nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-1.1b', 'grider-transwithai/parakeet-ctc-1.1b-ja'] },
-  'openai-api': { label: 'OpenAI API', key: 'openai_transcription_model', flags: 'use_openai_transcription_api', models: ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'] },
+  'faster-whisper': { label: asrEngineLabel('faster-whisper'), key: 'model', flags: 'use_faster_whisper', models: ['base', 'tiny', 'small', 'medium', 'large-v2', 'large-v3', 'large-v3-turbo'] },
+  'qwen3-asr': { label: asrEngineLabel('qwen3-asr'), key: 'qwen3_asr_model', flags: 'use_qwen3_asr', models: ['Qwen/Qwen3-ASR-1.7B', 'Qwen/Qwen3-ASR-0.6B', 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame'] },
+  sensevoice: { label: asrEngineLabel('sensevoice'), key: 'sensevoice_model', flags: 'use_sensevoice_asr', models: ['iic/SenseVoiceSmall'] },
+  'fun-asr-nano': { label: asrEngineLabel('fun-asr-nano'), key: 'fun_asr_model', flags: 'use_fun_asr', models: ['FunAudioLLM/Fun-ASR-Nano-2512', 'FunAudioLLM/Fun-ASR-MLT-Nano-2512'] },
+  'parakeet-ctc-ja': { label: asrEngineLabel('parakeet-ctc-ja'), key: 'nemo_asr_model', flags: 'use_nemo_asr', models: ['nvidia/parakeet-tdt_ctc-0.6b-ja', HAAS_MODEL_ID, 'nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-1.1b', 'grider-transwithai/parakeet-ctc-1.1b-ja'] },
+  'openai-api': { label: asrEngineLabel('openai-api'), key: 'openai_transcription_model', flags: 'use_openai_transcription_api', models: ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'] },
 } as const;
 type AsrEngine = keyof typeof asrEngines;
 const engineIds = Object.keys(asrEngines) as AsrEngine[];

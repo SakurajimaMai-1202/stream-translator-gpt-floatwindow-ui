@@ -49,7 +49,7 @@ const slicingModeOptions: UiSelectOption[] = [
                   <label class="block text-white/70 text-sm mb-1">原生模式最大音訊長度 (秒)</label>
                   <input v-model.number="localConfig.audio_slicing_vad.omnivad_max_audio_length" type="number" @blur="restoreEmptyNumber('omnivad_max_audio_length')" step="0.1" min="0.1" max="120"
                     class="w-full px-3 py-2 bg-white/5 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-400" />
-                  <p class="text-xs text-white/40 mt-1">預設 6 秒；調高可提升長句辨識率，但長句的字幕會較晚出現。達上限後會先切段，並延續原生 SPEECH 狀態。</p>
+                  <p class="text-xs text-white/40 mt-1">預設 10 秒；調高可提升長句辨識率，但長句的字幕會較晚出現。達上限後會先切段，並延續原生 SPEECH 狀態。</p>
                 </div>
                 <p v-if="audioValidationMessage" role="alert" class="text-sm text-rose-400 md:col-span-2 lg:col-span-3">{{ audioValidationMessage }}</p>
                 <div v-if="localConfig.audio_slicing_vad.slicing_mode === 'legacy'">
@@ -192,7 +192,7 @@ const slicingModeOptions: UiSelectOption[] = [
                     class="w-5 h-5 accent-blue-500 mt-0.5" />
                   <span>
                     <span class="block text-white font-medium">自動放大小聲音訊（AGC）</span>
-                    <span class="block text-xs text-white/40 mt-1">來源音量太小時自動放大，避免字幕整段消失；正常音量不受影響。實驗性，預設關閉。</span>
+                    <span class="block text-xs text-white/40 mt-1">來源音量太小時自動放大，避免字幕整段消失；正常音量不受影響。預設開啟。</span>
                   </span>
                 </label>
                 <template v-if="localConfig.audio_slicing_vad.audio_preprocess_enabled">

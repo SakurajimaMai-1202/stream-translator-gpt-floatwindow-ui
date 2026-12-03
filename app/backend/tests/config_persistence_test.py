@@ -213,8 +213,8 @@ def test_audio_vad_defaults_match_recommended_live_settings(tmp_path):
     config = ConfigManager(tmp_path / "config.yaml").get_config()["audio_slicing_vad"]
     assert config == {
         "min_audio_length": 0.7,
-        "max_audio_length": 8.0,
-        "target_audio_length": 4.0,
+        "max_audio_length": 6.0,
+        "target_audio_length": 3.0,
         "continuous_no_speech_threshold": 0.5,
         "disable_dynamic_no_speech_threshold": False,
         "vad_threshold": 0.35,
@@ -226,13 +226,13 @@ def test_audio_vad_defaults_match_recommended_live_settings(tmp_path):
         "firered_vad_model_path": "",
         "slicing_mode": "omnivad_native",
         "omnivad_threshold": 0.35,
-        "omnivad_max_audio_length": 6.0,
+        "omnivad_max_audio_length": 10.0,
         "omnivad_smooth_window_size": 5,
         "omnivad_pad_start_frame": 5,
         "omnivad_min_speech_frame": 8,
         "omnivad_max_speech_frame": 2000,
         "omnivad_min_silence_frame": 20,
-        "audio_preprocess_enabled": False,
+        "audio_preprocess_enabled": True,
         "audio_agc_max_gain_db": 30.0,
         "audio_highpass_enabled": False,
     }

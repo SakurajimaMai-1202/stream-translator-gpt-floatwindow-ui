@@ -226,7 +226,7 @@ const simpleModelId = computed(() => simpleAsrModel(selectedInputLanguage.value)
             <!-- 快速設定 (輸入語言, 啟用翻譯, 目標語言) -->
             <p v-if="interfaceMode.isSimple" class="mb-3 text-xs text-indigo-200" role="status">
               {{ simpleModelId ? `CPU ASR · ${asrModelLabel(simpleModelId)}` : '請選擇輸入語言，以自動配置 CPU ASR 模型。' }}
-              <span class="block mt-1 text-white/65">中文使用 SenseVoice，日文使用 Parakeet 日文模型，其餘 25 種支援語言使用 Parakeet v3。其他語言請切換進階模式。</span>
+              <span class="block mt-1 text-white/65">中文使用 SenseVoice，日文使用 Haas 日文模型，其餘 25 種支援語言使用 Parakeet v3。其他語言請切換進階模式。</span>
             </p>
             <div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
               <!-- 輸入語言 -->

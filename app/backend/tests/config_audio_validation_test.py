@@ -184,15 +184,15 @@ def test_audio_preprocess_defaults_and_legacy_config_compat(tmp_path):
     )
     manager = ConfigManager(path)
     audio = manager.get_config()["audio_slicing_vad"]
-    assert audio["audio_preprocess_enabled"] is False
+    assert audio["audio_preprocess_enabled"] is True
     assert "audio_agc_enabled" not in audio
     assert audio["audio_agc_max_gain_db"] == pytest.approx(30.0)
     assert audio["audio_highpass_enabled"] is False
 
     args = manager.to_main_args()
-    assert args["audio_preprocess"] is False
+    assert args["audio_preprocess"] is True
     assert "disable_audio_agc" not in args
-    assert args["audio_agc_max_gain_db"] is None
+    assert args["audio_agc_max_gain_db"] == pytest.approx(30.0)
     assert args["audio_highpass"] is False
 
 

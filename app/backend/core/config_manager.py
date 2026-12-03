@@ -169,8 +169,8 @@ class ConfigManager:
         },
         'audio_slicing_vad': {
             'min_audio_length': 0.7,
-            'max_audio_length': 8.0,
-            'target_audio_length': 4.0,
+            'max_audio_length': 6.0,
+            'target_audio_length': 3.0,
             'continuous_no_speech_threshold': 0.5,
             'disable_dynamic_no_speech_threshold': False,
             'vad_threshold': 0.35,
@@ -182,13 +182,13 @@ class ConfigManager:
             'firered_vad_model_path': '',
             'slicing_mode': 'omnivad_native',
             'omnivad_threshold': 0.35,
-            'omnivad_max_audio_length': 6.0,
+            'omnivad_max_audio_length': 10.0,
             'omnivad_smooth_window_size': 5,
             'omnivad_pad_start_frame': 5,
             'omnivad_min_speech_frame': 8,
             'omnivad_max_speech_frame': 2000,
             'omnivad_min_silence_frame': 20,
-            'audio_preprocess_enabled': False,
+            'audio_preprocess_enabled': True,
             'audio_agc_max_gain_db': 30.0,
             'audio_highpass_enabled': False,
         },
@@ -1135,7 +1135,7 @@ class ConfigManager:
         audio_slicing = config.get('audio_slicing_vad')
         if not isinstance(audio_slicing, dict):
             audio_slicing = {}
-        audio_preprocess = audio_slicing.get('audio_preprocess_enabled') is True
+        audio_preprocess = audio_slicing.get('audio_preprocess_enabled', True) is True
         audio_highpass = audio_slicing.get('audio_highpass_enabled') is True
         raw_agc_gain = audio_slicing.get('audio_agc_max_gain_db')
         if (
@@ -1168,11 +1168,11 @@ class ConfigManager:
             # 音頻切片
             'min_audio_length': config.get('audio_slicing_vad', {}).get('min_audio_length', 0.7),
             'max_audio_length': (
-                config.get('audio_slicing_vad', {}).get('omnivad_max_audio_length', 6.0)
+                config.get('audio_slicing_vad', {}).get('omnivad_max_audio_length', 10.0)
                 if config.get('audio_slicing_vad', {}).get('slicing_mode', 'omnivad_native') == 'omnivad_native'
-                else config.get('audio_slicing_vad', {}).get('max_audio_length', 8.0)
+                else config.get('audio_slicing_vad', {}).get('max_audio_length', 6.0)
             ),
-            'target_audio_length': config.get('audio_slicing_vad', {}).get('target_audio_length', 4.0),
+            'target_audio_length': config.get('audio_slicing_vad', {}).get('target_audio_length', 3.0),
             'continuous_no_speech_threshold': config.get('audio_slicing_vad', {}).get('continuous_no_speech_threshold', 0.5),
             'disable_dynamic_no_speech_threshold': config.get('audio_slicing_vad', {}).get('disable_dynamic_no_speech_threshold', False),
             'vad_threshold': config.get('audio_slicing_vad', {}).get('vad_threshold', 0.35),

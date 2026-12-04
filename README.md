@@ -4,9 +4,9 @@
 
 將直播、影片、遊戲或其他系統音訊轉為原文與翻譯字幕，透過桌面浮動視窗或區網字幕頁呈現。可依硬體與使用需求，選擇本機模型、雲端服務，或兩者搭配的處理方式。
 
-[下載最新版](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/releases/latest) · [更新說明](app/docs/RELEASE_NOTES_v1.6.2_zh-TW.md) · [操作指南](USER_GUIDE.md) · [觀看示範](https://youtu.be/p1O2Ecu4js0) · [回報問題](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/issues)
+[下載最新版](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/releases/latest) · [更新說明](app/docs/RELEASE_NOTES_v1.6.3_zh-TW.md) · [操作指南](USER_GUIDE.md) · [觀看示範](https://youtu.be/p1O2Ecu4js0) · [回報問題](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/issues)
 
-![Version](https://img.shields.io/badge/version-v1.6.2-blue)
+![Version](https://img.shields.io/badge/version-v1.6.3-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![CPU](https://img.shields.io/badge/ASR-CPU-blueviolet)
 ![CUDA](https://img.shields.io/badge/ASR-NVIDIA%20CUDA-green)
@@ -27,14 +27,14 @@
 
 適合直播字幕、遊戲與影音翻譯，以及需要跨裝置觀看字幕的使用情境。完成模型與執行環境準備後，可使用本機音源搭配本機辨識及翻譯；使用雲端服務時則需要網路與對應 API 金鑰。
 
-## v1.6.2 更新亮點
+## v1.6.3 更新亮點
 
-- **日文無標點模型補強。** Haas-ja／Parakeet-ja 在語音自然停頓時提早送出字幕，並過濾短片段的笑聲及孤立數字誤辨。
-- **選配日文標點模型。** 下載 Haas-ja 或日文 Parakeet 時會一併下載約 42 MB 的標點模型。既有使用者可從首頁提醒下載。
-- **純轉錄模式。** 將翻譯後端設為「不翻譯」即可顯示即時原文，也可使用日文標點補強及幻覺過濾。
-- **啟動與收音改善。** 前端頁面改為按需載入，後端在背景檢查環境與掃描模型，並修正指定程式收音及本機檔案結尾的處理。
+- **獨立分頁與導覽重整。** 左側選單重整為 4 大粗體分區，新增獨立「影音轉 SRT」與「執行環境管理」分頁，集中管理 CPU 語音辨識 sidecar 與 llama.cpp 執行環境。
+- **浮動字幕獨立外觀設定視窗。** 桌面浮動字幕新增置頂原生外觀設定彈窗，提供即時雙語預覽、色彩與透明度調整及 6 張快速開關卡片。
+- **語音模型命名統一與簡單模式升級。** 統一 6 大引擎與 18 顆模型名稱及卡片副標；簡單模式日文預設改為 Haas（CPU 首選），並預設開啟自動放大小聲音訊（AGC）。
+- **內建使用教學翻新。** 重整為 6 個章節，對齊新版選單、模型命名與設定動線。
 
-CUDA／ROCm 版搭配 CPU 語音辨識的使用者，請一併安裝 v1.6.2 的 CPU ASR 元件。完整內容請參閱 [v1.6.2 更新說明](app/docs/RELEASE_NOTES_v1.6.2_zh-TW.md)。
+CUDA／ROCm 版搭配 CPU 語音辨識的使用者，請一併安裝 v1.6.3 的 CPU ASR 元件。完整內容請參閱 [v1.6.3 更新說明](app/docs/RELEASE_NOTES_v1.6.3_zh-TW.md)。
 
 ## 下載與安裝
 
@@ -62,7 +62,7 @@ CUDA／ROCm 版搭配 CPU 語音辨識的使用者，請一併安裝 v1.6.2 的 
 ### 安裝步驟
 
 1. **下載完整包。** CPU／ROCm 下載對應 ZIP；CUDA 請下載全部 3 個分卷及 `merge-full-package.bat`，放在同一資料夾後執行合併。
-2. **確認檔案完整性。** 使用發布頁提供的 `SHA256SUMS-v1.6.2.txt` 核對下載檔案。
+2. **確認檔案完整性。** 使用發布頁提供的 `SHA256SUMS-v1.6.3.txt` 核對下載檔案。
 3. **解壓並啟動。** 解壓到可寫入的資料夾，例如 `D:\Apps\StreamTranslator`，執行 `Stream Translator.exe`。
 4. **完成首次設定。** 選擇音訊來源與辨識語言，依提示準備模型；需要翻譯時，再設定翻譯服務或本機模型。
 
@@ -83,11 +83,11 @@ CUDA 完整包須先合併為 ZIP 再解壓。請下載上述 Full 完整包；G
 1. 備份 `config.yaml`、Cookies、術語與自訂規則，停止正在執行的辨識與翻譯任務。
 2. 下載對應更新包與 SHA-256 清單。CUDA 更新包需下載全部 2 個分卷並放在同一資料夾。
 3. 使用程式提供的更新功能；手動更新器可直接選擇 ZIP 或 `.zip.part01`，依提示完成更新。
-4. 更新後確認版本為 **v1.6.2**，再啟動原本使用的音源、辨識模型與翻譯服務。
+4. 更新後確認版本為 **v1.6.3**，再啟動原本使用的音源、辨識模型與翻譯服務。
 
 更新包包含對應執行環境，並保留既有模型、設定與輸出檔案。切換 CPU／CUDA／ROCm 類型，或無法識別的舊版安裝，請使用完整包；v1.3.11 以下版本亦建議使用完整包。
 
-CUDA／ROCm 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.2.zip`，再於模型管理頁準備對應的 CPU 模型。
+CUDA／ROCm 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.3.zip`，再於模型管理頁準備對應的 CPU 模型。
 
 ## 開始使用
 
@@ -174,7 +174,7 @@ CPU 模式使用對應的 sherpa-onnx 模型，無法直接沿用 GPU 權重。�
 ## 文件與專案資訊
 
 - [操作與設定指南](USER_GUIDE.md)
-- [版本更新說明](app/docs/RELEASE_NOTES_v1.6.2_zh-TW.md)
+- [版本更新說明](app/docs/RELEASE_NOTES_v1.6.3_zh-TW.md)
 - [手動更新指南](app/docs/MANUAL_UPDATE_zh-TW.md)
 - [開發與打包文件](app/packaging/README.md)
 - [文件索引](app/docs/README.md)（含[環境變數清單](app/docs/README.md#環境變數)）

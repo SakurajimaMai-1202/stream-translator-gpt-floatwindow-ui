@@ -87,35 +87,11 @@ body {
   flex: 0 0 2rem;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgba(114, 151, 245, 0.45);
-  border-radius: var(--fw-radius-md);
-  background: var(--fw-primary-soft);
-  color: #cbdcff;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
 }
 
 .commercial-brand-mark svg {
-  width: 1.5rem;
-  height: 1.5rem;
-  overflow: visible;
-}
-
-.commercial-brand-mark .brand-bubble {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-
-.commercial-brand-mark .brand-wave,
-.commercial-brand-mark .brand-spark {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  width: 100%;
+  height: 100%;
 }
 
 .commercial-navigation > div > div:first-child {

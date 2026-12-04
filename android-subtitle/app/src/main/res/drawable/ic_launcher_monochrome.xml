@@ -3,8 +3,16 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M30,30 h48 a6,6 0 0,1 6,6 v28 a6,6 0 0,1 -6,6 h-26 l-10,9 v-9 h-12 a6,6 0 0,1 -6,-6 v-28 a6,6 0 0,1 6,-6 z M36,43 a2.5,2.5 0 0,1 2.5,-2.5 h31 a2.5,2.5 0 0,1 0,5 h-31 a2.5,2.5 0 0,1 -2.5,-2.5 z M36,55 a2.5,2.5 0 0,1 2.5,-2.5 h21 a2.5,2.5 0 0,1 0,5 h-21 a2.5,2.5 0 0,1 -2.5,-2.5 z" />
+    <group
+        android:pivotX="60"
+        android:pivotY="60"
+        android:scaleX="0.53"
+        android:scaleY="0.53"
+        android:translateX="-6"
+        android:translateY="-6">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M32,14 H64 A18,18 0 0,1 82,32 V34 H86 A20,20 0 0,1 106,54 V86 A20,20 0 0,1 86,106 H54 A20,20 0 0,1 34,86 V82 H32 A18,18 0 0,1 14,64 V32 A18,18 0 0,1 32,14 Z M53.5,54 H86.5 A3.5,3.5 0 0,1 86.5,61 H53.5 A3.5,3.5 0 0,1 53.5,54 Z M53.5,68 H78.5 A3.5,3.5 0 0,1 78.5,75 H53.5 A3.5,3.5 0 0,1 53.5,68 Z M53.5,82 H68.5 A3.5,3.5 0 0,1 68.5,89 H53.5 A3.5,3.5 0 0,1 53.5,82 Z" />
+    </group>
 </vector>

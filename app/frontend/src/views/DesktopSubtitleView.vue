@@ -284,7 +284,6 @@ function latencyLabel(sub: DesktopSubtitle): string {
   --text:                #fff;
   --bar-bg:              rgba(255,255,255,0.04);
   --bar-border:          rgba(255,255,255,0.07);
-  --brand-icon:          #818cf8;
   --brand-name:          rgba(255,255,255,0.7);
   --status-label:        rgba(255,255,255,0.45);
   --icon-btn-bg:         rgba(255,255,255,0.07);
@@ -323,7 +322,6 @@ function latencyLabel(sub: DesktopSubtitle): string {
     --text:                #1e293b;
     --bar-bg:              rgba(0,0,0,0.03);
     --bar-border:          rgba(0,0,0,0.08);
-    --brand-icon:          #4f46e5;
     --brand-name:          rgba(0,0,0,0.6);
     --status-label:        rgba(0,0,0,0.45);
     --icon-btn-bg:         rgba(0,0,0,0.06);
@@ -362,7 +360,6 @@ function latencyLabel(sub: DesktopSubtitle): string {
   --text:                #1e293b;
   --bar-bg:              rgba(0,0,0,0.03);
   --bar-border:          rgba(0,0,0,0.08);
-  --brand-icon:          #4f46e5;
   --brand-name:          rgba(0,0,0,0.6);
   --status-label:        rgba(0,0,0,0.45);
   --icon-btn-bg:         rgba(0,0,0,0.06);
@@ -420,8 +417,8 @@ function latencyLabel(sub: DesktopSubtitle): string {
 }
 
 .brand { display: flex; align-items: center; gap: 8px; }
-.brand-icon { display: inline-flex; width: 20px; height: 20px; color: var(--brand-icon); }
-.brand-icon svg { width: 100%; height: 100%; }
+.brand-icon { display: inline-flex; width: 20px; height: 20px; flex-shrink: 0; }
+.brand-icon :deep(.commercial-brand-mark) { width: 100%; height: 100%; flex-basis: 100%; }
 .brand-name { font-size: 14px; font-weight: 600; color: var(--brand-name); }
 
 .status-indicator {
@@ -703,10 +700,6 @@ function latencyLabel(sub: DesktopSubtitle): string {
   .brand {
     gap: 6px;
     min-width: 0;
-  }
-
-  .brand-icon {
-    font-size: 16px;
   }
 
   .brand-name {

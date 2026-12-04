@@ -39,6 +39,10 @@
 | CUDA | 使用支援 CUDA 的 NVIDIA 顯示卡 |
 | ROCm Experimental | AMD 實驗性版本，相容性依顯卡、驅動與模型而異 |
 
+跨裝置同步觀看字幕（選用，皆連至主程式字幕分享 8765 埠）：
+- **Windows 遠端字幕視窗**：`StreamTranslatorRemoteSubtitle-v1.6.3.exe`（免安裝單檔）
+- **Android 字幕 App**：`StreamTranslatorSubtitle-Android-v1.6.1.apk`（與 v1.6.1 相同，已安裝者免重裝）
+
 新安裝或切換套件類型請下載對應的 Full 完整包。更新既有安裝請選擇相同類型的 App Update。分割檔案請下載全部分卷並放在同一資料夾，完整包可使用 `merge-full-package.bat` 合併。
 
 ## 更新方式

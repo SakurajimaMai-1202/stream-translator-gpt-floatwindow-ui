@@ -3,7 +3,7 @@ import type { UiSelectOption } from '../components/UiSelect.vue';
 
 export const HAAS_MODEL_ID = 'oboroge0/Haas-ja-v1.0-onnx-quantized';
 
-export const COHERE_MODEL_IDS = ['CohereLabs/cohere-transcribe-2.0', 'CohereLabs/cohere-transcribe-2.0-nano'];
+export const COHERE_MODEL_IDS = ['CohereLabs/cohere-transcribe-2.0'];
 export const CPU_ONLY_PARAKEET_MODELS = [HAAS_MODEL_ID, ...COHERE_MODEL_IDS];
 
 const COHERE_LANGUAGES = ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'];

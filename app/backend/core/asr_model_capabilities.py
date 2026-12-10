@@ -17,7 +17,7 @@ FUN_ASR_MLT_LANGUAGES = (
     "hu", "ga", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv",
 )
 
-COHERE_MODEL_IDS = ("CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano")
+COHERE_MODEL_IDS = ("CohereLabs/cohere-transcribe-2.0",)
 COHERE_LANGUAGES = ("ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh")
 
 PARAKEET_V3_LANGUAGES = (

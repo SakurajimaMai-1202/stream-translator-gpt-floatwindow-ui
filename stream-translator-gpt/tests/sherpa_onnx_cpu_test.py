@@ -173,7 +173,7 @@ def test_cpu_transcriber_keeps_english_for_non_qwen3_models(tmp_path, monkeypatc
 
 
 def test_cpu_transcriber_keeps_text_when_tokens_are_partial_utf8(tmp_path, monkeypatch):
-    model_id = "CohereLabs/cohere-transcribe-2.0-nano"
+    model_id = "CohereLabs/cohere-transcribe-2.0"
     _materialize(tmp_path, model_id)
     transcriber = SherpaOnnxTranscriber(
         model=model_id, language="ja", model_root=tmp_path, num_threads=2,
@@ -227,7 +227,6 @@ def test_missing_bundle_has_actionable_error(tmp_path):
     ({"use_fun_asr": True, "fun_asr_model": "FunAudioLLM/Fun-ASR-Nano-2512"}, "FunAudioLLM/Fun-ASR-Nano-2512"),
     ({"use_nemo_asr": True, "nemo_asr_model": "oboroge0/Haas-ja-v1.0-onnx-quantized"}, "oboroge0/Haas-ja-v1.0-onnx-quantized"),
     ({"use_nemo_asr": True, "nemo_asr_model": "CohereLabs/cohere-transcribe-2.0"}, "CohereLabs/cohere-transcribe-2.0"),
-    ({"use_nemo_asr": True, "nemo_asr_model": "CohereLabs/cohere-transcribe-2.0-nano"}, "CohereLabs/cohere-transcribe-2.0-nano"),
     ({"use_nemo_asr": True, "nemo_asr_model": "nvidia/parakeet-tdt_ctc-0.6b-ja"}, "nvidia/parakeet-tdt_ctc-0.6b-ja"),
 ])
 def test_cpu_preload_routes_each_supported_engine_to_sherpa_without_torch(
@@ -298,7 +297,7 @@ def test_haas_cannot_reach_nemo():
         NemoASRTranscriber(model="oboroge0/Haas-ja-v1.0-onnx-quantized", transcription_filters="")
 
 
-@pytest.mark.parametrize("model_id", ["oboroge0/Haas-ja-v1.0-onnx-quantized", "CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"])
+@pytest.mark.parametrize("model_id", ["oboroge0/Haas-ja-v1.0-onnx-quantized", "CohereLabs/cohere-transcribe-2.0"])
 def test_pinned_model_has_no_archive_url(model_id):
     spec = SHERPA_CPU_MODELS[model_id]
     for attr in ("archive_name", "download_url"):
@@ -307,7 +306,7 @@ def test_pinned_model_has_no_archive_url(model_id):
 
 
 def test_cohere_requires_runtime_with_cohere_factory(tmp_path):
-    model_id = "CohereLabs/cohere-transcribe-2.0-nano"
+    model_id = "CohereLabs/cohere-transcribe-2.0"
     _materialize(tmp_path, model_id)
     old_sherpa = SimpleNamespace(OfflineRecognizer=SimpleNamespace())
 
@@ -316,7 +315,7 @@ def test_cohere_requires_runtime_with_cohere_factory(tmp_path):
                              num_threads=2, sherpa_module=old_sherpa, transcription_filters="")
 
 
-@pytest.mark.parametrize("model_id", ["CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"])
+@pytest.mark.parametrize("model_id", ["CohereLabs/cohere-transcribe-2.0"])
 @pytest.mark.parametrize("language,expected", [
     ("ja-JP", "ja"), ("japanese", "ja"), ("pt_BR", "pt"), ("de", "de"),
     ("auto", "ja"), ("", "ja"), ("ru", "ja"),

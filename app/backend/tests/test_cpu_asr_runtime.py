@@ -89,12 +89,13 @@ def test_runtime_contains_model(tmp_path):
     assert runtime.runtime_contains_model(tmp_path, runtime.HAAS_MODEL_ID)
 
 
-def test_runtime_contains_model_distinguishes_cohere_nano_from_2b(tmp_path):
+def test_runtime_contains_model_requires_exact_cohere_id(tmp_path):
     two_b = "CohereLabs/cohere-transcribe-2.0"
-    nano = "CohereLabs/cohere-transcribe-2.0-nano"
-    registry(tmp_path, f'"{nano}"')
-    assert runtime.runtime_contains_model(tmp_path, nano)
+    extra = "CohereLabs/cohere-transcribe-2.0-extra"
+    registry(tmp_path, f'"{extra}"')
     assert not runtime.runtime_contains_model(tmp_path, two_b)
+    registry(tmp_path, f'"{two_b}"')
+    assert runtime.runtime_contains_model(tmp_path, two_b)
 
 
 @pytest.mark.parametrize("profile,message", [

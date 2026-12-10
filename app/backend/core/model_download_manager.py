@@ -44,7 +44,6 @@ WORKER_STOP_TIMEOUT_SECONDS = 15
 
 SHERPA_CPU_BUNDLES = {
     "CohereLabs/cohere-transcribe-2.0": ("cohere-transcribe-2.0-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
-    "CohereLabs/cohere-transcribe-2.0-nano": ("sherpa-onnx-cohere-transcribe-2.0-nano-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
     "oboroge0/Haas-ja-v1.0-onnx-quantized": ("Haas-ja-v1.0-onnx-quantized", ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")),
     "nvidia/parakeet-tdt-0.6b-v3": ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
     "nvidia/parakeet-tdt_ctc-0.6b-ja": ("sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8", ("model.int8.onnx", "tokens.txt")),
@@ -59,7 +58,6 @@ SHERPA_HF_REPOS = {
 }
 SHERPA_CPU_ENGINES = {
     "CohereLabs/cohere-transcribe-2.0": "parakeet-ctc-ja",
-    "CohereLabs/cohere-transcribe-2.0-nano": "parakeet-ctc-ja",
     "oboroge0/Haas-ja-v1.0-onnx-quantized": "parakeet-ctc-ja",
     "Qwen/Qwen3-ASR-0.6B": "qwen3-asr",
     "Qwen/Qwen3-ASR-1.7B": "qwen3-asr",
@@ -91,18 +89,6 @@ PINNED_HF_DOWNLOADS = {
             ("tokens.txt", 207432, "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"),
             ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
             ("NOTICE", 847, "cd72201196a7bdbdeebfce2228a6c0a490f21f8c9247af90e44920a4c4a7a310"),
-        ),
-    ),
-    "CohereLabs/cohere-transcribe-2.0-nano": (
-        "Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8", "9bff1a1247b6d156ed361deecbebbc644faeba79",
-        (
-            ("encoder.onnx", 2434985, "c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c"),
-            ("encoder.onnx.data", 371791872, "3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece"),
-            ("decoder.onnx", 452998, "0550d6079c2e8e8dcf459efc915d31592a711d627bf4e480d1ae7bb74d160a4f"),
-            ("decoder.onnx.data", 143052800, "edcf36a57a2e885e1c1b0af3748481a068bc768226ec23b06d9307e14482a866"),
-            ("tokens.txt", 207432, "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"),
-            ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
-            ("NOTICE.md", 749, "032d6b7202b96d6f708662346551715ecb09d52557b560efaf6a09ece9ff9701"),
         ),
     ),
 }

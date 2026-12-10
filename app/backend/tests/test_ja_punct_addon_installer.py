@@ -74,7 +74,6 @@ def test_download_completion_triggers_ja_punct_addon_after_status_update(monkeyp
     (NO_PUNCTUATION_MODELS[0], True, True),
     (NO_PUNCTUATION_MODELS[0], False, False),
     ("CohereLabs/cohere-transcribe-2.0", True, False),
-    ("CohereLabs/cohere-transcribe-2.0-nano", True, False),
     ("iic/SenseVoiceSmall", True, False),
     ("nvidia/parakeet-tdt-0.6b-v3", True, False),
 ])

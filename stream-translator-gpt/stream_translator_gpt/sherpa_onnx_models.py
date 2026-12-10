@@ -58,11 +58,6 @@ SHERPA_CPU_MODELS: dict[str, SherpaModelSpec] = {
         bundle="cohere-transcribe-2.0-sherpa-onnx-int8",
         required_paths=("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt"),
     ),
-    "CohereLabs/cohere-transcribe-2.0-nano": SherpaModelSpec(
-        model_id="CohereLabs/cohere-transcribe-2.0-nano", family="cohere_transcribe",
-        bundle="sherpa-onnx-cohere-transcribe-2.0-nano-int8",
-        required_paths=("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt"),
-    ),
     "FunAudioLLM/Fun-ASR-Nano-2512": SherpaModelSpec(
         model_id="FunAudioLLM/Fun-ASR-Nano-2512",
         family="funasr_nano",

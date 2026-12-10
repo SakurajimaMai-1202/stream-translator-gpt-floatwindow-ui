@@ -12,7 +12,6 @@ HAAS_MODEL_ID = "oboroge0/Haas-ja-v1.0-onnx-quantized"
 CPU_MODEL_NAMES = {
     HAAS_MODEL_ID: "Haas",
     "CohereLabs/cohere-transcribe-2.0": "Cohere 2B",
-    "CohereLabs/cohere-transcribe-2.0-nano": "Cohere Nano",
 }
 
 _engine_fingerprints: dict[Path, tuple[tuple, str]] = {}

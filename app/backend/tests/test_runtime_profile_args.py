@@ -74,7 +74,6 @@ def test_runtime_integrated_gpu_override_is_passed_to_asr_runtime(tmp_path):
 @pytest.mark.parametrize("model,expected", [
     ("oboroge0/Haas-ja-v1.0-onnx-quantized", "ja"),
     ("CohereLabs/cohere-transcribe-2.0", "en"),
-    ("CohereLabs/cohere-transcribe-2.0-nano", "en"),
 ])
 def test_cpu_sidecar_language_and_gpu_fallback(tmp_path, model, expected):
     from backend.core.runtime_profiles import get_asr_capabilities

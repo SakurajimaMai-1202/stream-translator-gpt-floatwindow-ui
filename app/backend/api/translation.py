@@ -30,7 +30,6 @@ FUN_ASR_MODEL_IDS = {"FunAudioLLM/Fun-ASR-Nano-2512", "FunAudioLLM/Fun-ASR-MLT-N
 PARAKEET_CTC_JA_MODEL_IDS = {
     "oboroge0/Haas-ja-v1.0-onnx-quantized",
     "CohereLabs/cohere-transcribe-2.0",
-    "CohereLabs/cohere-transcribe-2.0-nano",
     "nvidia/parakeet-tdt_ctc-0.6b-ja",
     "nvidia/parakeet-tdt_ctc-1.1b",
     "grider-transwithai/parakeet-ctc-1.1b-ja",

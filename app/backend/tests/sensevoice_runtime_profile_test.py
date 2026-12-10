@@ -120,13 +120,12 @@ def test_nvidia_parakeet_uses_sherpa_only_in_cpu_profile():
         "nvidia/parakeet-tdt_ctc-0.6b-ja",
         "oboroge0/Haas-ja-v1.0-onnx-quantized",
         "CohereLabs/cohere-transcribe-2.0",
-        "CohereLabs/cohere-transcribe-2.0-nano",
     )
 
 
 def test_cohere_capabilities():
     capabilities = {entry["model_id"]: entry for entry in list_asr_model_capabilities()}
-    for model in ("CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"):
+    for model in ("CohereLabs/cohere-transcribe-2.0",):
         entry = capabilities[model]
         assert entry["supported_languages"] == "ar de el en es fr it ja ko nl pl pt vi zh".split()
         assert entry["default_language"] == "ja"

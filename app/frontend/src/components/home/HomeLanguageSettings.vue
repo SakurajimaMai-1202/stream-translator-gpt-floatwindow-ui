@@ -4,7 +4,7 @@ import { ref, computed, watch } from 'vue';
 import { configApi, translationApi } from '../../services/api';
 import UiSelect, { type UiSelectOption } from '../UiSelect.vue';
 import { simpleAsrModel, simpleAsrLanguages } from '../../utils/simpleAsr';
-import { HAAS_MODEL_ID, isModelLanguageCompatible, languageOptionsForModel } from '../../utils/asrCapabilities';
+import { CPU_ONLY_PARAKEET_MODELS, isModelLanguageCompatible, languageOptionsForModel } from '../../utils/asrCapabilities';
 import { useHomeContext } from '../../composables/home/homeContext';
 const {
   router, interfaceMode, store, whisperModels, qwen3AsrModels, parakeetModels, allFunAsrModelOptions, selectedAsrModelId, selectedAsrCapability, selectedTranscriptionEngine, selectedAsrComputeBackend, selectedWhisperModel, selectedQwen3AsrModel, selectedSenseVoiceModel, selectedFunAsrModel, selectedParakeetModel, selectedOpenAiTranscriptionModel, selectedInputLanguage, selectedOutputLanguage, selectedBackend, translationEnabled, sameLanguageSelected, runtimeCapabilities, allowedTranscriptionEngines, allowedFasterWhisperModels, allowedQwen3AsrModels, allowedParakeetModels
@@ -147,18 +147,14 @@ const funAsrModelOptions = computed<UiSelectOption[]>(() =>
 );
 
 const parakeetModelOptions = computed<UiSelectOption[]>(() => {
-  // Haas only runs on the CPU sidecar.  When the runtime is on the GPU path the
-  // backend list omits it, which used to hide the model with no explanation.
-  // Keep it visible but disabled so the reason is discoverable.
   const allowed = allowedParakeetModels.value;
-  const showHaasDisabled = allowed.length > 0
-    && !allowed.includes(HAAS_MODEL_ID)
+  const needsCpu = (modelId: string) => CPU_ONLY_PARAKEET_MODELS.includes(modelId)
+    && !allowed.includes(modelId) && allowed.length > 0
     && allowedTranscriptionEngines.value.includes('parakeet-ctc-ja');
   return parakeetModels
-    .filter((model) => allowed.includes(model.value)
-      || (showHaasDisabled && model.value === HAAS_MODEL_ID))
+    .filter((model) => allowed.includes(model.value) || needsCpu(model.value))
     .map((model) => {
-      const needsCpuBackend = showHaasDisabled && model.value === HAAS_MODEL_ID;
+      const needsCpuBackend = needsCpu(model.value);
       return {
         value: model.value,
         label: needsCpuBackend ? `${model.label} · 請先把 ASR 運算模式切到 CPU` : model.label,

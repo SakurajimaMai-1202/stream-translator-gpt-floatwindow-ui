@@ -85,8 +85,16 @@ def test_runtime_contains_model(tmp_path):
     assert not runtime.runtime_contains_model(tmp_path, runtime.HAAS_MODEL_ID)
     registry(tmp_path, "other model")
     assert not runtime.runtime_contains_model(tmp_path, runtime.HAAS_MODEL_ID)
-    registry(tmp_path, runtime.HAAS_MODEL_ID)
+    registry(tmp_path, f'"{runtime.HAAS_MODEL_ID}"')
     assert runtime.runtime_contains_model(tmp_path, runtime.HAAS_MODEL_ID)
+
+
+def test_runtime_contains_model_distinguishes_cohere_nano_from_2b(tmp_path):
+    two_b = "CohereLabs/cohere-transcribe-2.0"
+    nano = "CohereLabs/cohere-transcribe-2.0-nano"
+    registry(tmp_path, f'"{nano}"')
+    assert runtime.runtime_contains_model(tmp_path, nano)
+    assert not runtime.runtime_contains_model(tmp_path, two_b)
 
 
 @pytest.mark.parametrize("profile,message", [
@@ -121,14 +129,15 @@ def test_start_compatibility_exemptions(monkeypatch, tmp_path, frozen, current, 
     monkeypatch.setattr(translator, "_validate_cpu_asr_runtime", lambda *a: None)
     monkeypatch.setattr(translator, "_get_supported_cli_args", lambda *a: None)
     if current:
-        registry(tmp_path, runtime.HAAS_MODEL_ID)
+        registry(tmp_path, f'"{runtime.HAAS_MODEL_ID}"')
     context = translator.TranslationContext({"asr_compute_backend": "cpu", "runtime_profile": "cpu",
         "use_nemo_asr": use_nemo, "nemo_asr_model": model, "model": runtime.HAAS_MODEL_ID}, "test")
     assert context._build_command()
 
 
+@pytest.mark.parametrize("model_id", list(runtime.CPU_MODEL_NAMES))
 @pytest.mark.parametrize("profile", ["cuda", "rocm", "cpu"])
-def test_download_refuses_before_http(monkeypatch, tmp_path, profile):
+def test_download_refuses_before_http(monkeypatch, tmp_path, profile, model_id):
     monkeypatch.setattr(downloads.sys, "frozen", True, raising=False)
     monkeypatch.setattr(downloads, "get_packaged_runtime_profile", lambda: profile)
     monkeypatch.setattr(downloads, "resolve_profile_python", lambda *a: str(tmp_path / "python.exe"))
@@ -136,8 +145,9 @@ def test_download_refuses_before_http(monkeypatch, tmp_path, profile):
     monkeypatch.setattr(downloads, "HttpDownloader", http)
     manager = downloads.ModelDownloadManager()
     with pytest.raises(ValueError) as error:
-        asyncio.run(manager.start_download("parakeet-ctc-ja", runtime.HAAS_MODEL_ID, "cpu"))
-    assert str(error.value) == runtime.haas_runtime_update_message(profile)
+        asyncio.run(manager.start_download("parakeet-ctc-ja", model_id, "cpu"))
+    assert str(error.value) == runtime.cpu_model_runtime_update_message(profile, model_id)
+    assert runtime.CPU_MODEL_NAMES[model_id] in str(error.value)
     assert not manager._tasks
     http.assert_not_called()
 
@@ -153,7 +163,7 @@ def test_download_compatibility_exemptions(monkeypatch, tmp_path, frozen, instal
     monkeypatch.setattr(downloads, "get_packaged_runtime_profile", lambda: "cpu")
     monkeypatch.setattr(downloads, "resolve_profile_python", lambda *a: str(tmp_path / "python.exe") if installed else None)
     if current:
-        registry(tmp_path, runtime.HAAS_MODEL_ID)
+        registry(tmp_path, f'"{runtime.HAAS_MODEL_ID}"')
     manager = downloads.ModelDownloadManager()
     async def worker(*args):
         pass
@@ -175,14 +185,15 @@ def test_resolver_selects_packaged_cpu_runtime(monkeypatch, tmp_path, profile, f
     assert Path(runtime.resolve_profile_python(profile, "cpu")) == python
 
 
+@pytest.mark.parametrize("model_id", list(runtime.CPU_MODEL_NAMES))
 @pytest.mark.parametrize("profile", ["cuda", "rocm", "cpu"])
-def test_start_update_message_for_old_runtime(monkeypatch, tmp_path, profile):
+def test_start_update_message_for_old_runtime(monkeypatch, tmp_path, profile, model_id):
     monkeypatch.setattr(runtime.sys, "frozen", True, raising=False)
     resolver = Mock(return_value=str(tmp_path / "python.exe"))
     monkeypatch.setattr(runtime, "resolve_profile_python", resolver)
     args = {"runtime_profile": profile, "asr_compute_backend": "cpu",
-            "use_nemo_asr": True, "nemo_asr_model": runtime.HAAS_MODEL_ID}
-    assert runtime.cpu_asr_start_update_message(args) == runtime.haas_runtime_update_message(profile)
+            "use_nemo_asr": True, "nemo_asr_model": model_id}
+    assert runtime.cpu_asr_start_update_message(args) == runtime.cpu_model_runtime_update_message(profile, model_id)
     resolver.assert_called_once_with(profile, "cpu")
 
 
@@ -200,7 +211,7 @@ def test_start_update_message_exemptions(monkeypatch, tmp_path, overrides, froze
     monkeypatch.setattr(runtime, "resolve_profile_python",
                         lambda *a: str(tmp_path / "python.exe") if installed else None)
     if current:
-        registry(tmp_path, runtime.HAAS_MODEL_ID)
+        registry(tmp_path, f'"{runtime.HAAS_MODEL_ID}"')
     args = {"runtime_profile": "cpu", "asr_compute_backend": "cpu",
             "use_nemo_asr": True, "nemo_asr_model": runtime.HAAS_MODEL_ID}
     args.update(overrides)
@@ -234,7 +245,7 @@ def test_url_start_returns_runtime_update_400(monkeypatch, tmp_path, profile):
     with pytest.raises(HTTPException) as error:
         asyncio.run(api.start_translation(request, SimpleNamespace(headers={})))
     assert error.value.status_code == 400
-    assert error.value.detail == runtime.haas_runtime_update_message(profile)
+    assert error.value.detail == runtime.cpu_model_runtime_update_message(profile, runtime.HAAS_MODEL_ID)
     create.assert_not_called()
     preflight.assert_not_called()
 

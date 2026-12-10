@@ -1,9 +1,12 @@
 import type { AsrModelCapability } from '../services/api';
 import type { UiSelectOption } from '../components/UiSelect.vue';
 
-// Quantized Haas-ja runs only through the CPU sherpa-onnx sidecar; GPU
-// runtimes deliberately exclude it from their capability lists.
 export const HAAS_MODEL_ID = 'oboroge0/Haas-ja-v1.0-onnx-quantized';
+
+export const COHERE_MODEL_IDS = ['CohereLabs/cohere-transcribe-2.0', 'CohereLabs/cohere-transcribe-2.0-nano'];
+export const CPU_ONLY_PARAKEET_MODELS = [HAAS_MODEL_ID, ...COHERE_MODEL_IDS];
+
+const COHERE_LANGUAGES = ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'];
 
 export const ASR_LANGUAGE_OPTIONS: UiSelectOption[] = [
   { value: 'auto', label: '自動偵測' },
@@ -68,10 +71,12 @@ export function languageOptionsForModel(
   modelId: string,
 ): UiSelectOption[] {
   const capability = findAsrCapability(capabilities, modelId);
-  if (!capability) return ASR_LANGUAGE_OPTIONS;
-  const allowed = new Set(capability.supported_languages);
+  const isCohere = COHERE_MODEL_IDS.includes(modelId);
+  const languages = capability?.supported_languages ?? (isCohere ? COHERE_LANGUAGES : undefined);
+  if (!languages) return ASR_LANGUAGE_OPTIONS;
+  const allowed = new Set(languages);
   return ASR_LANGUAGE_OPTIONS.filter((option) => {
-    if (option.value === 'auto') return capability.language_mode !== 'fixed';
+    if (option.value === 'auto') return !isCohere && capability?.language_mode !== 'fixed';
     return allowed.has(normalizeAsrLanguage(option.value));
   });
 }
@@ -82,8 +87,14 @@ export function coerceLanguageForModel(
   language: string,
 ): string {
   const capability = findAsrCapability(capabilities, modelId);
-  if (!capability) return language;
-  if (capability.language_mode === 'fixed') return capability.default_language;
+  if (COHERE_MODEL_IDS.includes(modelId)) {
+    const normalized = normalizeAsrLanguage(language);
+    const primary = normalized.split(/[-_]/)[0];
+    const languages = capability?.supported_languages ?? COHERE_LANGUAGES;
+    if (!languages.includes(primary)) return capability?.default_language ?? 'ja';
+    return primary === normalized ? language : primary;
+  }
+  if (capability?.language_mode === 'fixed') return capability.default_language;
   return language;
 }
 

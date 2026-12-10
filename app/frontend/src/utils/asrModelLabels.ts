@@ -12,6 +12,8 @@ const ASR_MODEL_DISPLAY = new Map<string, [label: string, description: string]>(
   ['iic/SenseVoiceSmall', ['SenseVoice Small（中粵英日韓）', '速度快，GPU／CPU 皆可，內建標點']],
   ['FunAudioLLM/Fun-ASR-Nano-2512', ['Fun-ASR Nano（中英日）', '標準三語版，GPU／CPU 皆可']],
   ['FunAudioLLM/Fun-ASR-MLT-Nano-2512', ['Fun-ASR Nano 多語（31 語）', '多語言版（MLT）・僅 GPU']],
+  ['CohereLabs/cohere-transcribe-2.0', ['Cohere 2B（多語・CPU 高準確）', '約 2.1 GB；日文實測比 Haas 準確、噪音不出假字，不支援熱詞']],
+  ['CohereLabs/cohere-transcribe-2.0-nano', ['Cohere Nano（多語・CPU 快速）', '約 0.5 GB；速度最快，日文準確度接近 Haas，不支援熱詞']],
   ['oboroge0/Haas-ja-v1.0-onnx-quantized', ['Haas（日文・CPU 首選）', 'MatMul INT8 高速版（僅 CPU），可搭日文標點補強']],
   ['nvidia/parakeet-tdt-0.6b-v3', ['Parakeet 0.6B v3（歐洲 25 語）', '僅 CPU，內建標點']],
   ['nvidia/parakeet-tdt_ctc-0.6b-ja', ['Parakeet 0.6B（日文）', 'GPU／CPU 皆可，可搭日文標點補強']],
@@ -26,7 +28,7 @@ const ASR_ENGINE_LABELS = new Map<string, string>([
   ['qwen3-asr', 'Qwen3-ASR'],
   ['sensevoice', 'SenseVoice'],
   ['fun-asr-nano', 'Fun-ASR'],
-  ['parakeet-ctc-ja', 'Parakeet／Haas'],
+  ['parakeet-ctc-ja', 'Parakeet／Haas／Cohere'],
   ['openai-api', 'OpenAI API（雲端）'],
 ]);
 

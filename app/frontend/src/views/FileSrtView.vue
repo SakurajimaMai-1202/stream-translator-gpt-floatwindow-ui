@@ -18,7 +18,7 @@ import UiSelect from '../components/UiSelect.vue';
 import { useNativePicker } from '../composables/useNativePicker';
 import { readinessApi, translationApi, type Config } from '../services/api';
 import { asrEngineLabel, asrModelLabel } from '../utils/asrModelLabels';
-import { HAAS_MODEL_ID, findAsrCapability, languageOptionsForModel } from '../utils/asrCapabilities';
+import { CPU_ONLY_PARAKEET_MODELS, HAAS_MODEL_ID, coerceLanguageForModel, findAsrCapability, languageOptionsForModel } from '../utils/asrCapabilities';
 import { useTranslationStore } from '../stores/translation';
 
 const store = useTranslationStore();
@@ -46,7 +46,7 @@ const asrEngines = {
   'qwen3-asr': { label: asrEngineLabel('qwen3-asr'), key: 'qwen3_asr_model', flags: 'use_qwen3_asr', models: ['Qwen/Qwen3-ASR-1.7B', 'Qwen/Qwen3-ASR-0.6B', 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame'] },
   sensevoice: { label: asrEngineLabel('sensevoice'), key: 'sensevoice_model', flags: 'use_sensevoice_asr', models: ['iic/SenseVoiceSmall'] },
   'fun-asr-nano': { label: asrEngineLabel('fun-asr-nano'), key: 'fun_asr_model', flags: 'use_fun_asr', models: ['FunAudioLLM/Fun-ASR-Nano-2512', 'FunAudioLLM/Fun-ASR-MLT-Nano-2512'] },
-  'parakeet-ctc-ja': { label: asrEngineLabel('parakeet-ctc-ja'), key: 'nemo_asr_model', flags: 'use_nemo_asr', models: ['nvidia/parakeet-tdt_ctc-0.6b-ja', HAAS_MODEL_ID, 'nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-1.1b', 'grider-transwithai/parakeet-ctc-1.1b-ja'] },
+  'parakeet-ctc-ja': { label: asrEngineLabel('parakeet-ctc-ja'), key: 'nemo_asr_model', flags: 'use_nemo_asr', models: ['nvidia/parakeet-tdt_ctc-0.6b-ja', ...CPU_ONLY_PARAKEET_MODELS, 'nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-1.1b', 'grider-transwithai/parakeet-ctc-1.1b-ja'] },
   'openai-api': { label: asrEngineLabel('openai-api'), key: 'openai_transcription_model', flags: 'use_openai_transcription_api', models: ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'] },
 } as const;
 type AsrEngine = keyof typeof asrEngines;
@@ -64,7 +64,7 @@ const gpuCapabilities = computed(() => runtime.value?.capabilities);
 const canUseGpu = computed(() => !!runtime.value && runtime.value.profile !== 'cpu');
 const cpuEngineOptions: AsrEngine[] = ['qwen3-asr', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja', 'openai-api'];
 const cpuModels: Partial<Record<AsrEngine, string[]>> = {
-  'parakeet-ctc-ja': ['nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-0.6b-ja', HAAS_MODEL_ID],
+  'parakeet-ctc-ja': ['nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-0.6b-ja', ...CPU_ONLY_PARAKEET_MODELS],
   'qwen3-asr': ['Qwen/Qwen3-ASR-0.6B', 'Qwen/Qwen3-ASR-1.7B'],
   'fun-asr-nano': ['FunAudioLLM/Fun-ASR-Nano-2512'],
 };
@@ -89,7 +89,7 @@ const modelOptions = computed(() => {
     const saved = config.value?.transcription?.openai_transcription_model;
     if (saved && !options.includes(saved)) options.push(saved);
   }
-  if (computeBackend.value === 'gpu') return options.filter(id => id !== HAAS_MODEL_ID);
+  if (computeBackend.value === 'gpu') return options.filter(id => !CPU_ONLY_PARAKEET_MODELS.includes(id));
   return options;
 });
 const modelCapabilities = computed(() => runtime.value?.asr_capabilities?.asr_model_capabilities
@@ -111,7 +111,9 @@ watch([config, fieldsLocked, engineOptions, modelOptions, inputLanguageOptions],
   if (!engineOptions.value.includes(engine.value)) engine.value = engineOptions.value[0] ?? 'openai-api';
   if (!modelOptions.value.includes(asrModel.value)) asrModel.value = modelOptions.value[0] ?? '';
   if (!inputLanguageOptions.value.some(option => option.value === inputLanguage.value)) {
-    inputLanguage.value = fixedLanguage.value || String(inputLanguageOptions.value[0]?.value ?? 'auto');
+    const language = coerceLanguageForModel(modelCapabilities.value, asrModel.value, inputLanguage.value);
+    inputLanguage.value = fixedLanguage.value || (inputLanguageOptions.value.some(option => option.value === language)
+      ? language : String(inputLanguageOptions.value[0]?.value ?? 'auto'));
   }
 });
 

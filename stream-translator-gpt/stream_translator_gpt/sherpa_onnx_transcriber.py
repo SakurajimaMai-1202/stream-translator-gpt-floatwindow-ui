@@ -90,6 +90,17 @@ class SherpaOnnxTranscriber(AudioTranscriber):
                 encoder=self._path(encoder), decoder=self._path("decoder.onnx"),
                 joiner=self._path("joiner.onnx"), tokens=self._path("tokens.txt"),
                 model_type="nemo_transducer", feature_dim=128, decoding_method="greedy_search", **common)
+        if self.spec.family == "cohere_transcribe":
+            language = self.language.replace("_", "-").split("-", 1)[0]
+            if language not in {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}:
+                logging.getLogger(__name__).warning("Unsupported Cohere language %r, using ja", self.language)
+                language = "ja"
+            factory = getattr(sherpa.OfflineRecognizer, "from_cohere_transcribe", None)
+            if factory is None:
+                raise RuntimeError("Cohere 需要 sherpa-onnx >= 2.0，請到「ASR 模型管理」重新安裝 CPU ASR Runtime。")
+            return factory(
+                encoder=self._path("encoder.onnx"), decoder=self._path("decoder.onnx"),
+                tokens=self._path("tokens.txt"), language=language, **common)
         if self.spec.family == "nemo_ctc":
             return sherpa.OfflineRecognizer.from_nemo_ctc(
                 model=self._path("model.int8.onnx"), tokens=self._path("tokens.txt"), **common)
@@ -129,5 +140,10 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         ):
             logging.getLogger(__name__).debug("Dropped foreign output for Japanese: %s", text[:80])
             return "", None
-        tokens = list(getattr(result, "tokens", []) or [])
+        try:
+            tokens = list(getattr(result, "tokens", []) or [])
+        except UnicodeDecodeError:
+            # Byte-level BPE tokens (e.g. Cohere) can be a partial UTF-8 character,
+            # which the sherpa binding cannot turn into str. The text is still whole.
+            tokens = []
         return text, tokens or None

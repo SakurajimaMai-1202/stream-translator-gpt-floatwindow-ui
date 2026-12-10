@@ -273,6 +273,8 @@ def test_fun_asr_hotwords_are_the_configured_prompt_not_the_previous_line():
 
 
 @pytest.mark.parametrize("model,quantization", [
+    ("CohereLabs/cohere-transcribe-2.0", "int8"),
+    ("CohereLabs/cohere-transcribe-2.0-nano", "int8"),
     ("oboroge0/Haas-ja-v1.0-onnx-quantized", "quantized"),
     ("nvidia/parakeet-tdt-0.6b-v3", "int8"),
 ])

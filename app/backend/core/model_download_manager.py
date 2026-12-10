@@ -22,7 +22,7 @@ from typing import Dict, List, Literal, Optional
 
 from backend.core.asr_model_capabilities import ASR_MODEL_CAPABILITIES
 from backend.core.cpu_asr_runtime import (
-    HAAS_MODEL_ID, runtime_contains_model, haas_runtime_update_message, resolve_profile_python,
+    CPU_MODEL_NAMES, HAAS_MODEL_ID, runtime_contains_model, cpu_model_runtime_update_message, resolve_profile_python,
 )
 from backend.core.http_downloader import HttpDownloader
 from backend.core.logging_setup import configure_dedicated_file_logger
@@ -43,6 +43,8 @@ logger = logging.getLogger(__name__)
 WORKER_STOP_TIMEOUT_SECONDS = 15
 
 SHERPA_CPU_BUNDLES = {
+    "CohereLabs/cohere-transcribe-2.0": ("cohere-transcribe-2.0-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
+    "CohereLabs/cohere-transcribe-2.0-nano": ("sherpa-onnx-cohere-transcribe-2.0-nano-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
     "oboroge0/Haas-ja-v1.0-onnx-quantized": ("Haas-ja-v1.0-onnx-quantized", ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")),
     "nvidia/parakeet-tdt-0.6b-v3": ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
     "nvidia/parakeet-tdt_ctc-0.6b-ja": ("sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8", ("model.int8.onnx", "tokens.txt")),
@@ -56,6 +58,8 @@ SHERPA_HF_REPOS = {
     "Qwen/Qwen3-ASR-1.7B": "thieunv/sherpa-onnx-qwen3-asr-1.7B-int8",
 }
 SHERPA_CPU_ENGINES = {
+    "CohereLabs/cohere-transcribe-2.0": "parakeet-ctc-ja",
+    "CohereLabs/cohere-transcribe-2.0-nano": "parakeet-ctc-ja",
     "oboroge0/Haas-ja-v1.0-onnx-quantized": "parakeet-ctc-ja",
     "Qwen/Qwen3-ASR-0.6B": "qwen3-asr",
     "Qwen/Qwen3-ASR-1.7B": "qwen3-asr",
@@ -65,17 +69,43 @@ SHERPA_CPU_ENGINES = {
     "nvidia/parakeet-tdt_ctc-0.6b-ja": "parakeet-ctc-ja",
 }
 
-HAAS_DOWNLOAD_REPO = "sakurasui/Haas-ja-v1.0-sherpa-onnx-int8"
-HAAS_REVISION = "38552ae7e095aa71eb39fff82b4d36720baf0123"
-# filename, byte size, SHA-256 at HAAS_REVISION (including attribution files).
-HAAS_PINNED_FILES = (
-    ("encoder.int8.onnx", 879748302, "9b5c271bc81fa8847c938cb8786bdcfc62f164a4183a72fab458f10b229b3cd8"),
-    ("decoder.onnx", 15661602, "c0b957a97655d4e449e6d00b4c4518de4dbf8d816b2bdd18a3f2ad4fb91b32c5"),
-    ("joiner.onnx", 12158641, "09317fbdc31da2a9933a09b9efddb910dc06ebaf01b0b583fc4a2d654bfafb97"),
-    ("tokens.txt", 28704, "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84"),
-    ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
-    ("NOTICE", 783, "279784164ddd8a16f0b42aff954d34bc10485c0064a96c7a852419d95eca5cad"),
-)
+PINNED_HF_DOWNLOADS = {
+    HAAS_MODEL_ID: (
+        "sakurasui/Haas-ja-v1.0-sherpa-onnx-int8", "38552ae7e095aa71eb39fff82b4d36720baf0123",
+        (
+            ("encoder.int8.onnx", 879748302, "9b5c271bc81fa8847c938cb8786bdcfc62f164a4183a72fab458f10b229b3cd8"),
+            ("decoder.onnx", 15661602, "c0b957a97655d4e449e6d00b4c4518de4dbf8d816b2bdd18a3f2ad4fb91b32c5"),
+            ("joiner.onnx", 12158641, "09317fbdc31da2a9933a09b9efddb910dc06ebaf01b0b583fc4a2d654bfafb97"),
+            ("tokens.txt", 28704, "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84"),
+            ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+            ("NOTICE", 783, "279784164ddd8a16f0b42aff954d34bc10485c0064a96c7a852419d95eca5cad"),
+        ),
+    ),
+    "CohereLabs/cohere-transcribe-2.0": (
+        "sakurasui/cohere-transcribe-2.0-sherpa-onnx-int8", "1805da49c5add7f55b0325a64cd3958ef7793fc5",
+        (
+            ("encoder.onnx", 9530774, "a0c745fe68d7c069289a20b412f090e3cc9e72d29f4d698dd2fc7d6743d77e6f"),
+            ("encoder.onnx.data", 1997842432, "62fbea08306f13c47fb50c0537d3fecf21e1cd69391b54a07b582a7a182adfb5"),
+            ("decoder.onnx", 1132955, "a276b082bcd1edff917abd06e791d6d100b1b125ee6e75e7e34095858f5feb03"),
+            ("decoder.onnx.data", 151097344, "1255a49a964c5c142ea740cf23889ba5e1906604534cd6d48d71d9796126df60"),
+            ("tokens.txt", 207432, "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"),
+            ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+            ("NOTICE", 847, "cd72201196a7bdbdeebfce2228a6c0a490f21f8c9247af90e44920a4c4a7a310"),
+        ),
+    ),
+    "CohereLabs/cohere-transcribe-2.0-nano": (
+        "Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8", "9bff1a1247b6d156ed361deecbebbc644faeba79",
+        (
+            ("encoder.onnx", 2434985, "c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c"),
+            ("encoder.onnx.data", 371791872, "3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece"),
+            ("decoder.onnx", 452998, "0550d6079c2e8e8dcf459efc915d31592a711d627bf4e480d1ae7bb74d160a4f"),
+            ("decoder.onnx.data", 143052800, "edcf36a57a2e885e1c1b0af3748481a068bc768226ec23b06d9307e14482a866"),
+            ("tokens.txt", 207432, "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"),
+            ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+            ("NOTICE.md", 749, "032d6b7202b96d6f708662346551715ecb09d52557b560efaf6a09ece9ff9701"),
+        ),
+    ),
+}
 
 SUPPORTED_QWEN3_MODELS = {
     "Qwen/Qwen3-ASR-0.6B",
@@ -148,11 +178,12 @@ class ModelDownloadManager:
         return f"{size:.1f} TB"
 
     @staticmethod
-    def _has_required_paths(path: Path, required_paths: tuple[str, ...], *, model_id: str | None = None) -> bool:
+    def _has_required_paths(path: Path, required_paths: tuple[str, ...], *,
+                            model_id: str | None = None, allow_legacy_haas: bool = True) -> bool:
         """Return False for incomplete or temporarily inaccessible model folders."""
         try:
-            if model_id == HAAS_MODEL_ID:
-                if not (path / "encoder.int8.onnx").is_file():
+            if model_id in PINNED_HF_DOWNLOADS:
+                if allow_legacy_haas and model_id == HAAS_MODEL_ID and not (path / "encoder.int8.onnx").is_file():
                     required_paths = ("encoder.quantized.onnx", "encoder.data", *required_paths[1:])
                 return all((path / name).is_file() for name in required_paths)
             return path.is_dir() and all((path / name).exists() for name in required_paths)
@@ -234,8 +265,8 @@ class ModelDownloadManager:
         return FASTER_WHISPER_MODEL_TO_REPO_ID.get(model_id, f"Systran/faster-whisper-{model_id}")
 
     def _validate_model_id(self, engine: str, model_id: str, compute_backend: ModelComputeBackend = "gpu") -> str:
-        if model_id == HAAS_MODEL_ID and compute_backend != "cpu":
-            raise ValueError("Haas 量化 ONNX 模型僅支援 CPU（Sherpa-ONNX）")
+        if model_id in PINNED_HF_DOWNLOADS and compute_backend != "cpu":
+            raise ValueError(f"{CPU_MODEL_NAMES.get(model_id, model_id)} 量化 ONNX 模型僅支援 CPU（Sherpa-ONNX）")
         if compute_backend == "cpu":
             if model_id not in SHERPA_CPU_BUNDLES:
                 raise ValueError(f"CPU / sherpa-onnx 不支援此模型: {model_id}")
@@ -279,11 +310,11 @@ class ModelDownloadManager:
         """建立下載任務並背景執行"""
         normalized_model_id = self._validate_model_id(engine, model_id, compute_backend)
         if (getattr(sys, "frozen", False) and compute_backend == "cpu"
-                and normalized_model_id == HAAS_MODEL_ID):
+                and normalized_model_id in PINNED_HF_DOWNLOADS):
             profile = get_packaged_runtime_profile()
             python = resolve_profile_python(profile, "cpu")
-            if python and not runtime_contains_model(Path(python).parent, HAAS_MODEL_ID):
-                raise ValueError(haas_runtime_update_message(profile))
+            if python and not runtime_contains_model(Path(python).parent, normalized_model_id):
+                raise ValueError(cpu_model_runtime_update_message(profile, normalized_model_id))
         task_id = str(uuid.uuid4())
         now = self._now()
 
@@ -356,7 +387,7 @@ class ModelDownloadManager:
     async def _run_download_task(self, task_id: str, engine: str, model_id: str, compute_backend: ModelComputeBackend, cancel_event: Event) -> None:
         """執行單一下載任務"""
         download_logger = configure_dedicated_file_logger("model.download", "model_download")
-        source = (SHERPA_RELEASE_ROOT if compute_backend == "cpu" and model_id not in SHERPA_HF_REPOS and model_id != HAAS_MODEL_ID
+        source = (SHERPA_RELEASE_ROOT if compute_backend == "cpu" and model_id not in SHERPA_HF_REPOS and model_id not in PINNED_HF_DOWNLOADS
                   else "Hugging Face" if compute_backend == "cpu" or engine != "sensevoice"
                   else "ModelScope")
         download_logger.info("Starting task=%s backend=%s engine=%s model=%s source=%s",
@@ -401,9 +432,10 @@ class ModelDownloadManager:
         bundle, required_paths = SHERPA_CPU_BUNDLES[model_id]
         model_root = ensure_model_storage() / "sherpa-onnx"
         target = (model_root / bundle).resolve()
-        if model_id == HAAS_MODEL_ID:
-            self._update_task(task_id, progress=0.15, message="正在從 Hugging Face 下載 Haas-ja MatMul INT8 高速版")
-            await asyncio.to_thread(self._download_haas_files, task_id, target, required_paths, cancel_event)
+        if model_id in PINNED_HF_DOWNLOADS:
+            label = "Haas-ja MatMul INT8 高速版" if model_id == HAAS_MODEL_ID else CPU_MODEL_NAMES.get(model_id, model_id)
+            self._update_task(task_id, progress=0.15, message=f"正在從 Hugging Face 下載 {label}")
+            await asyncio.to_thread(self._download_pinned_files, model_id, task_id, target, required_paths, cancel_event)
             self._update_task(task_id, progress=0.95, message=f"sherpa-onnx model ready: {target}")
             return
         archive = (model_root / f"{bundle}.tar.bz2").resolve()
@@ -483,34 +515,36 @@ class ModelDownloadManager:
         await asyncio.to_thread(blocking_download)
         self._update_task(task_id, progress=0.95, message=f"sherpa-onnx model ready: {target}")
 
-    def _download_haas_files(self, task_id: str, target: Path,
+    def _download_pinned_files(self, model_id: str, task_id: str, target: Path,
                              required_paths: tuple[str, ...], cancel_event: Event) -> None:
         self._check_cancelled(cancel_event)
+        repo, revision, files = PINNED_HF_DOWNLOADS[model_id]
+        label = CPU_MODEL_NAMES.get(model_id, model_id)
         # Bundle-specific tombstones are safe to retry without touching other models.
         # This worker owns the bundle; filesystem cleanup must stay outside the lock.
         for stale in target.parent.glob(f".deleted-{target.name}-*"):
-            self._cleanup_haas_tombstone(stale)
-        if self._has_required_paths(target, required_paths, model_id=HAAS_MODEL_ID):
+            self._cleanup_pinned_tombstone(stale, label)
+        if self._has_required_paths(target, required_paths, model_id=model_id):
             return
         # A stable revision-specific sibling preserves contiguous prefixes on retry.
         # Only the exact final bundle name is visible to list_downloaded_models.
-        staging = target.with_name(f".{target.name}.{HAAS_REVISION}.partial")
+        staging = target.with_name(f".{target.name}.{revision}.partial")
         staging.mkdir(parents=True, exist_ok=True)
-        total = sum(size for _, size, _ in HAAS_PINNED_FILES)
+        total = sum(size for _, size, _ in files)
         completed = 0
-        for name, size, expected in HAAS_PINNED_FILES:
+        for name, size, expected in files:
             self._check_cancelled(cancel_event)
             partial = staging / name
             HttpDownloader(
                 progress=lambda done, _total: self._update_byte_progress(
                     task_id, completed + min(done, size), total, "下載中"),
                 cancel_event=cancel_event,
-            ).download(f"https://huggingface.co/{HAAS_DOWNLOAD_REPO}/resolve/{HAAS_REVISION}/{name}", partial)
+            ).download(f"https://huggingface.co/{repo}/resolve/{revision}/{name}", partial)
             self._check_cancelled(cancel_event)
             actual_size = partial.stat().st_size
             if actual_size != size:
                 partial.unlink(missing_ok=True)
-                raise RuntimeError(f"Haas 檔案大小不符：{name}，預期 {size} 位元組，實際 {actual_size} 位元組")
+                raise RuntimeError(f"{label} 檔案大小不符：{name}，預期 {size} 位元組，實際 {actual_size} 位元組")
             digest = hashlib.sha256()
             with partial.open("rb") as source:
                 while True:
@@ -521,9 +555,11 @@ class ModelDownloadManager:
                     digest.update(block)
             if digest.hexdigest() != expected:
                 partial.unlink(missing_ok=True)
-                raise RuntimeError(f"Haas SHA-256 驗證失敗：{name}，請重新下載")
+                raise RuntimeError(f"{label} SHA-256 驗證失敗：{name}，請重新下載")
             completed += size
             self._update_byte_progress(task_id, completed, total, "下載中")
+        if not self._has_required_paths(staging, required_paths, model_id=model_id, allow_legacy_haas=False):
+            raise RuntimeError(f"{label} 暫存模型資料夾缺少必要檔案或無法存取，請重新下載")
         # Serialize publication with cancel() and the existing active-worker guard.
         tombstone = None
         with self._lock:
@@ -539,14 +575,14 @@ class ModelDownloadManager:
                 raise
         # Never restore a tombstone after cleanup starts: it may be incomplete.
         if tombstone is not None:
-            self._cleanup_haas_tombstone(tombstone)
+            self._cleanup_pinned_tombstone(tombstone, label)
 
     @staticmethod
-    def _cleanup_haas_tombstone(tombstone: Path) -> None:
+    def _cleanup_pinned_tombstone(tombstone: Path, label: str) -> None:
         try:
             shutil.rmtree(tombstone)
         except OSError:
-            logger.warning("無法清除 Haas 舊模型資料夾：%s", tombstone, exc_info=True)
+            logger.warning("無法清除 %s 舊模型資料夾：%s", label, tombstone, exc_info=True)
 
     async def _download_from_hf(self, task_id: str, repo_id: str, cancel_event: Event) -> None:
         """Download a Hugging Face model with byte-based progress."""
@@ -794,8 +830,8 @@ class ModelDownloadManager:
                 bundle, _ = SHERPA_CPU_BUNDLES[normalized_model_id]
                 cache_root = (get_model_storage_root() / "sherpa-onnx").resolve()
                 candidates = [cache_root / bundle]
-                if normalized_model_id == HAAS_MODEL_ID:
-                    candidates.append(cache_root / f".{bundle}.{HAAS_REVISION}.partial")
+                if normalized_model_id in PINNED_HF_DOWNLOADS:
+                    candidates.append(cache_root / f".{bundle}.{PINNED_HF_DOWNLOADS[normalized_model_id][1]}.partial")
             elif engine == "sensevoice":
                 cache_root = self._get_modelscope_cache_dir().resolve()
                 candidates = self._get_modelscope_model_dirs(normalized_model_id)

@@ -25,6 +25,8 @@ class SherpaModelSpec:
     def archive_name(self) -> str:
         if self.family == "haas_transducer":
             raise ValueError("Haas uses pinned individual Hugging Face files, not an archive")
+        if self.family == "cohere_transcribe":
+            raise ValueError("Cohere uses pinned individual Hugging Face files, not an archive")
         return f"{self.bundle}.tar.bz2"
 
     @property
@@ -50,6 +52,16 @@ SHERPA_CPU_MODELS: dict[str, SherpaModelSpec] = {
         family="haas_transducer",
         bundle="Haas-ja-v1.0-onnx-quantized",
         required_paths=("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"),
+    ),
+    "CohereLabs/cohere-transcribe-2.0": SherpaModelSpec(
+        model_id="CohereLabs/cohere-transcribe-2.0", family="cohere_transcribe",
+        bundle="cohere-transcribe-2.0-sherpa-onnx-int8",
+        required_paths=("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt"),
+    ),
+    "CohereLabs/cohere-transcribe-2.0-nano": SherpaModelSpec(
+        model_id="CohereLabs/cohere-transcribe-2.0-nano", family="cohere_transcribe",
+        bundle="sherpa-onnx-cohere-transcribe-2.0-nano-int8",
+        required_paths=("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt"),
     ),
     "FunAudioLLM/Fun-ASR-Nano-2512": SherpaModelSpec(
         model_id="FunAudioLLM/Fun-ASR-Nano-2512",
@@ -97,8 +109,8 @@ def resolve_sherpa_model_dir(model_id: str, root: Path | None = None) -> Path:
     spec = get_sherpa_model_spec(model_id)
     model_dir = (root or get_sherpa_model_root()) / spec.bundle
     required_paths = spec.required_paths
-    if spec.family == "haas_transducer":
-        if not (model_dir / "encoder.int8.onnx").is_file():
+    if spec.family in {"haas_transducer", "cohere_transcribe"}:
+        if spec.family == "haas_transducer" and not (model_dir / "encoder.int8.onnx").is_file():
             required_paths = ("encoder.quantized.onnx", "encoder.data", *required_paths[1:])
         missing = [name for name in required_paths if not (model_dir / name).is_file()]
     else:

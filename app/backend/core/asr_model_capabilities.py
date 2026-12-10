@@ -17,6 +17,9 @@ FUN_ASR_MLT_LANGUAGES = (
     "hu", "ga", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv",
 )
 
+COHERE_MODEL_IDS = ("CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano")
+COHERE_LANGUAGES = ("ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh")
+
 PARAKEET_V3_LANGUAGES = (
     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",
     "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk",
@@ -113,6 +116,12 @@ ASR_MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
         default_language="ja",
         emits_punctuation=False,
     ),
+    # Japanese stream clips contained 。、？ on 2026-12-10, so emits_punctuation=True
+    # skips the Japanese punctuation add-on and filler guard.
+    **{
+        model_id: _entry(model_id, "parakeet-ctc-ja", "limited", COHERE_LANGUAGES, default_language="ja")
+        for model_id in COHERE_MODEL_IDS
+    },
     "oboroge0/Haas-ja-v1.0-onnx-quantized": _entry(
         "oboroge0/Haas-ja-v1.0-onnx-quantized", "parakeet-ctc-ja", "fixed", ("ja",),
         default_language="ja", note="Japanese-only quantized Haas transducer; CPU sherpa-onnx only.",
@@ -181,6 +190,9 @@ def coerce_model_language(model_id: str, requested_language: str | None) -> str:
         # language, while the runtime still needs the original script choice
         # for deterministic OpenCC output normalization.
         return requested_raw
+    if model_id in COHERE_MODEL_IDS:
+        primary = requested.replace("_", "-").split("-", 1)[0]
+        return primary if primary in supported else "ja"
     if requested == "auto" or requested in supported:
         return requested
     return str(capability["default_language"])

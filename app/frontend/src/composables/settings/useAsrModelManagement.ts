@@ -1,3 +1,4 @@
+import { CPU_ONLY_PARAKEET_MODELS } from '../../utils/asrCapabilities';
 import { useStatusSync } from '../useStatusSync';
 import { ref, computed, type Ref } from 'vue';
 import { runtimeApi, type CpuAsrSidecarInstallStatus, type ModelComputeBackend, type ModelEngine } from '../../services/api';
@@ -11,11 +12,11 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
   const cpuQwenModels = ['Qwen/Qwen3-ASR-0.6B', 'Qwen/Qwen3-ASR-1.7B'];
   const cpuSenseVoiceModels = ['iic/SenseVoiceSmall'];
   const cpuFunAsrModels = ['FunAudioLLM/Fun-ASR-Nano-2512'];
-  const cpuParakeetModels = ['nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-0.6b-ja', 'oboroge0/Haas-ja-v1.0-onnx-quantized'];
+  const cpuParakeetModels = ['nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-0.6b-ja', ...CPU_ONLY_PARAKEET_MODELS];
   const gpuQwenModels = computed(() => runtimeStatus.value?.capabilities?.qwen3_asr_model_ids || allQwenModels);
   const gpuSenseVoiceModels = computed(() => runtimeStatus.value?.capabilities?.sensevoice_model_ids || allSenseVoiceModels);
   const gpuFunAsrModels = computed(() => runtimeStatus.value?.capabilities?.fun_asr_model_ids || allFunAsrModels);
-  const gpuParakeetModels = computed(() => (runtimeStatus.value?.capabilities?.parakeet_model_ids || allParakeetModels).filter(model => model !== 'oboroge0/Haas-ja-v1.0-onnx-quantized'));
+  const gpuParakeetModels = computed(() => (runtimeStatus.value?.capabilities?.parakeet_model_ids || allParakeetModels).filter(model => !CPU_ONLY_PARAKEET_MODELS.includes(model)));
   const gpuFasterWhisperModels = computed(() => runtimeStatus.value?.capabilities?.faster_whisper_model_ids || allFasterWhisperModels);
   const managedDownloadedModels = computed(() =>
     modelDownloadStore.downloadedModels.filter((item) => item.compute_backend === modelManagementBackend.value)

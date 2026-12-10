@@ -2,7 +2,7 @@ import { asrModelLabel } from '../../utils/asrModelLabels';
 import { computed, type Ref } from 'vue';
 import type { useTranslationStore } from '../../stores/translation';
 import type { UiSelectOption } from '../../components/UiSelect.vue';
-import { ASR_LANGUAGE_OPTIONS, HAAS_MODEL_ID, isModelLanguageCompatible, languageOptionsForModel } from '../../utils/asrCapabilities';
+import { ASR_LANGUAGE_OPTIONS, CPU_ONLY_PARAKEET_MODELS, COHERE_MODEL_IDS, coerceLanguageForModel, isModelLanguageCompatible, languageOptionsForModel } from '../../utils/asrCapabilities';
 
 export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnType<typeof useTranslationStore>) {
   const allQwenModels = ['Qwen/Qwen3-ASR-0.6B', 'Qwen/Qwen3-ASR-1.7B', 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame'];
@@ -14,7 +14,7 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
   const allParakeetModels = [
     'nvidia/parakeet-tdt-0.6b-v3',
     'nvidia/parakeet-tdt_ctc-0.6b-ja',
-    'oboroge0/Haas-ja-v1.0-onnx-quantized',
+    ...CPU_ONLY_PARAKEET_MODELS,
     'nvidia/parakeet-tdt_ctc-1.1b',
     'grider-transwithai/parakeet-ctc-1.1b-ja',
   ];
@@ -57,17 +57,14 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
       }))
   );
   const parakeetModelOptions = computed<UiSelectOption[]>(() => {
-    // Haas is CPU-sidecar only, so a GPU runtime leaves it out of the backend
-    // capability list.  Show it disabled with the reason instead of hiding it.
     const allowed = allowedParakeetModels.value;
-    const showHaasDisabled = allowed.length > 0
-      && !allowed.includes(HAAS_MODEL_ID)
+    const needsCpu = (model: string) => CPU_ONLY_PARAKEET_MODELS.includes(model)
+      && !allowed.includes(model) && allowed.length > 0
       && allowedLocalAsrEngines.value.includes('parakeet-ctc-ja');
     return allParakeetModels
-      .filter(model => allowed.includes(model)
-        || (showHaasDisabled && model === HAAS_MODEL_ID))
+      .filter(model => allowed.includes(model) || needsCpu(model))
       .map(model => {
-        const needsCpuBackend = showHaasDisabled && model === HAAS_MODEL_ID;
+        const needsCpuBackend = needsCpu(model);
         const baseLabel = asrModelLabel(model);
         return {
           value: model,
@@ -203,7 +200,7 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
   const allowedParakeetModels = computed<string[]>(() =>
     runtimeCapabilities.value?.parakeet_model_ids?.length
       ? runtimeCapabilities.value.parakeet_model_ids
-      : allParakeetModels.filter(model => isSherpaOnnxMode.value || model !== 'oboroge0/Haas-ja-v1.0-onnx-quantized')
+      : allParakeetModels.filter(model => isSherpaOnnxMode.value || !CPU_ONLY_PARAKEET_MODELS.includes(model))
   );
 
   const runtimeSelection = computed(() => runtimeStatus.value?.selection || null);
@@ -286,6 +283,10 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
       transcription.nemo_asr_model = allowedParakeetModels.value[0] || 'nvidia/parakeet-tdt_ctc-0.6b-ja';
     }
     if (transcription.use_nemo_asr && transcription.nemo_asr_model === 'oboroge0/Haas-ja-v1.0-onnx-quantized') transcription.language = 'ja';
+    if (transcription.use_nemo_asr && COHERE_MODEL_IDS.includes(transcription.nemo_asr_model)) {
+      transcription.language = coerceLanguageForModel(runtimeCapabilities.value?.asr_model_capabilities,
+        transcription.nemo_asr_model, transcription.language);
+    }
     normalizeAsrEngineSelection();
     if (
       !transcription.use_faster_whisper &&

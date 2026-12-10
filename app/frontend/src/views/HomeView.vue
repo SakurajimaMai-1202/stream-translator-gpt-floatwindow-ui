@@ -33,7 +33,7 @@ import { translationApi, configApi, readinessApi, restoreAudioSource, runtimeApi
 import { useAppSyncEvents } from '../composables/useAppSyncEvents';
 import type { JaPunctAddonStatus } from '../services/api';
 import {
-  coerceLanguageForModel,
+  coerceLanguageForModel, COHERE_MODEL_IDS, CPU_ONLY_PARAKEET_MODELS,
 } from '../utils/asrCapabilities';
 
 const router = useRouter();
@@ -238,13 +238,17 @@ const parakeetModels = [
   { value: 'nvidia/parakeet-tdt-0.6b-v3', label: asrModelLabel('nvidia/parakeet-tdt-0.6b-v3') },
   { value: 'nvidia/parakeet-tdt_ctc-0.6b-ja', label: asrModelLabel('nvidia/parakeet-tdt_ctc-0.6b-ja') },
   { value: 'oboroge0/Haas-ja-v1.0-onnx-quantized', label: asrModelLabel('oboroge0/Haas-ja-v1.0-onnx-quantized') },
+  ...COHERE_MODEL_IDS.map(value => ({ value, label: asrModelLabel(value) })),
   { value: 'nvidia/parakeet-tdt_ctc-1.1b', label: asrModelLabel('nvidia/parakeet-tdt_ctc-1.1b') },
   { value: 'grider-transwithai/parakeet-ctc-1.1b-ja', label: asrModelLabel('grider-transwithai/parakeet-ctc-1.1b-ja') }
 ];
-const parakeetLanguageForModel = (modelId: string) =>
-  modelId === 'oboroge0/Haas-ja-v1.0-onnx-quantized' ? 'ja' : modelId === 'nvidia/parakeet-tdt-0.6b-v3'
-    ? 'auto'
-    : modelId === 'nvidia/parakeet-tdt_ctc-1.1b' ? 'en' : 'ja';
+const parakeetLanguageForModel = (modelId: string) => {
+  if (COHERE_MODEL_IDS.includes(modelId)) {
+    return coerceLanguageForModel(runtimeCapabilities.value?.asr_model_capabilities, modelId, selectedInputLanguage.value);
+  }
+  if (modelId === 'nvidia/parakeet-tdt-0.6b-v3') return 'auto';
+  return modelId === 'nvidia/parakeet-tdt_ctc-1.1b' ? 'en' : 'ja';
+};
 const allFunAsrModelOptions: UiSelectOption[] = [
   { value: 'FunAudioLLM/Fun-ASR-Nano-2512', label: asrModelLabel('FunAudioLLM/Fun-ASR-Nano-2512') },
   { value: 'FunAudioLLM/Fun-ASR-MLT-Nano-2512', label: asrModelLabel('FunAudioLLM/Fun-ASR-MLT-Nano-2512') }
@@ -489,7 +493,7 @@ const allowedFunAsrModels = computed<string[]>(() =>
 const allowedParakeetModels = computed<string[]>(() =>
   runtimeCapabilities.value?.parakeet_model_ids?.length
     ? runtimeCapabilities.value.parakeet_model_ids
-    : parakeetModels.map((model) => model.value).filter(model => (selectedAsrComputeBackend.value === 'cpu' || store.runtimeStatus?.profile === 'cpu') || model !== 'oboroge0/Haas-ja-v1.0-onnx-quantized')
+    : parakeetModels.map((model) => model.value).filter(model => (selectedAsrComputeBackend.value === 'cpu' || store.runtimeStatus?.profile === 'cpu') || !CPU_ONLY_PARAKEET_MODELS.includes(model))
 );
 
 function coerceRuntimeLimitedSelections() {

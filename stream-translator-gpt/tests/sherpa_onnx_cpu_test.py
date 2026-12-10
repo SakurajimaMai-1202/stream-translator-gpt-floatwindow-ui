@@ -150,6 +150,27 @@ def test_cpu_transcriber_drops_foreign_output_only_for_japanese(
     assert transcriber.transcribe(np.zeros(1600, dtype=np.float32)) == expected
 
 
+@pytest.mark.parametrize(
+    "model_id", [m for m, spec in SHERPA_CPU_MODELS.items() if spec.family != "qwen3_asr"]
+)
+def test_cpu_transcriber_keeps_english_for_non_qwen3_models(tmp_path, monkeypatch, model_id):
+    english = "Thank you so much"
+    _materialize(tmp_path, model_id)
+    transcriber = SherpaOnnxTranscriber(
+        model=model_id, language="ja", model_root=tmp_path, num_threads=2,
+        sherpa_module=FAKE_SHERPA, transcription_filters="",
+    )
+    create_stream = transcriber.recognizer.create_stream
+
+    def create_english_stream():
+        stream = create_stream()
+        stream.result.text = english
+        return stream
+
+    monkeypatch.setattr(transcriber.recognizer, "create_stream", create_english_stream)
+    assert transcriber.transcribe(np.zeros(1600, dtype=np.float32)) == (english, [1, 2])
+
+
 def test_cpu_transcriber_preserves_fullwidth_output_for_japanese(tmp_path, monkeypatch):
     model_id = "Qwen/Qwen3-ASR-0.6B"
     _materialize(tmp_path, model_id)

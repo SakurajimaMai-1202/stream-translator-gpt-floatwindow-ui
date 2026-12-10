@@ -120,7 +120,13 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         text = str(getattr(result, "text", "") or "").strip()
         if self.spec.family == "qwen3_asr":
             text = strip_qwen3_asr_markers(text)
-        if self.language.split("-")[0].split("_")[0] == "ja" and is_foreign_for_japanese(text):
+        # Only Qwen3-ASR was measured inventing English/Chinese lyrics over singing;
+        # other families keep standalone English such as "Thank you!".
+        if (
+            self.spec.family == "qwen3_asr"
+            and self.language.split("-")[0].split("_")[0] == "ja"
+            and is_foreign_for_japanese(text)
+        ):
             logging.getLogger(__name__).debug("Dropped foreign output for Japanese: %s", text[:80])
             return "", None
         tokens = list(getattr(result, "tokens", []) or [])

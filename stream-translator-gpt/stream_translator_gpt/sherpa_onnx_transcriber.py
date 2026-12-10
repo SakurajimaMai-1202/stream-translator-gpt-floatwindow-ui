@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +15,23 @@ from .audio_transcriber import AudioTranscriber
 from .common import INFO, SAMPLE_RATE
 from .qwen3_asr_postprocess import strip_qwen3_asr_markers
 from .sherpa_onnx_models import get_sherpa_model_spec, resolve_sherpa_model_dir
+
+
+_SIMPLIFIED_CHINESE_ONLY = frozenset("们这么吗呢对说还过时为个样乌你确实别听见让给从啊哪谁觉现开关")
+
+
+def is_foreign_for_japanese(text: str) -> bool:
+    """Detect likely foreign output for a Japanese transcription hint."""
+    normalized = unicodedata.normalize("NFKC", text)
+    if any("\u3040" <= char <= "\u30ff" for char in normalized):
+        return False
+
+    latin = sum("A" <= char <= "Z" or "a" <= char <= "z" for char in normalized)
+    cjk = sum("\u4e00" <= char <= "\u9fff" for char in normalized)
+    return (
+        (latin >= 6 and latin >= cjk and len(re.findall(r"[A-Za-z]{2,}", normalized)) >= 2)
+        or any(char in _SIMPLIFIED_CHINESE_ONLY for char in normalized)
+    )
 
 
 def _thread_count() -> int:
@@ -47,7 +67,7 @@ class SherpaOnnxTranscriber(AudioTranscriber):
             except ImportError as exc:
                 raise RuntimeError(
                     "The CPU runtime requires sherpa-onnx. Install the CPU package or run "
-                    "pip install sherpa-onnx==1.13.4."
+                    "pip install sherpa-onnx==2.0.4."
                 ) from exc
         print(f"{INFO}Loading CPU sherpa-onnx model: {model} ({self.num_threads} threads)")
         self.recognizer = self._create_recognizer(sherpa_module)
@@ -100,5 +120,8 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         text = str(getattr(result, "text", "") or "").strip()
         if self.spec.family == "qwen3_asr":
             text = strip_qwen3_asr_markers(text)
+        if self.language.split("-")[0].split("_")[0] == "ja" and is_foreign_for_japanese(text):
+            logging.getLogger(__name__).debug("Dropped foreign output for Japanese: %s", text[:80])
+            return "", None
         tokens = list(getattr(result, "tokens", []) or [])
         return text, tokens or None

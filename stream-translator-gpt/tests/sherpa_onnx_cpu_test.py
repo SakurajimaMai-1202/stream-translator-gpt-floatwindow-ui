@@ -5,12 +5,15 @@ import numpy as np
 import pytest
 
 from stream_translator_gpt.sherpa_onnx_models import SHERPA_CPU_MODELS, resolve_sherpa_model_dir
-from stream_translator_gpt.sherpa_onnx_transcriber import SherpaOnnxTranscriber
+from stream_translator_gpt.sherpa_onnx_transcriber import (
+    SherpaOnnxTranscriber,
+    is_foreign_for_japanese,
+)
 
 
 class _FakeStream:
     def __init__(self):
-        self.result = SimpleNamespace(text=" CPU transcript ", tokens=[1, 2])
+        self.result = SimpleNamespace(text=" CPUの文字起こし ", tokens=[1, 2])
         self.waveform = None
 
     def accept_waveform(self, sample_rate, samples):
@@ -74,9 +77,95 @@ def test_all_cpu_models_build_and_transcribe_with_one_adapter(tmp_path, model_id
         sherpa_module=FAKE_SHERPA, transcription_filters="",
     )
     text, tokens = transcriber.transcribe(np.zeros(1600, dtype=np.float32))
-    assert text == "CPU transcript"
+    assert text == "CPUの文字起こし"
     assert tokens == [1, 2]
     assert transcriber.recognizer.stream.waveform[0] == 16000
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    # Real Japanese usage.
+    ("てかさ1個気になるんだけどさ", False),
+    ("YouTubeの配信", False),
+    ("熱。", False),
+    ("講義。", False),
+    ("OK", False),
+    ("4年半", False),
+    ("没収。", False),
+    ("郷里", False),
+    ("出没注意", False),
+    ("VTuber", False),
+    ("hololive", False),
+    ("YouTube配信開始", False),
+    ("wwwwww", False),
+    ("草wwwwww", False),
+    ("ホロライブ", False),
+    # Foreign hallucinations.
+    ("One single star, one single star.", True),
+    ("Let's go, let's go.", True),
+    ("I got it all to us.", True),
+    ("Thank you so much", True),
+    ("乌拉乌拉，只等你来！", True),
+    ("确实，你别", True),
+    ("对。", True),
+    # Guard boundaries.
+    ("", False),
+    ("ＡＢＣ ＤＥＦ", True),
+    ("ABC DEFｶ", False),
+    ("ABC DEF一二三四五六", True),
+    ("ABC DEF一二三四五六七", False),
+])
+def test_is_foreign_for_japanese(text, expected):
+    assert is_foreign_for_japanese(text) == expected
+
+
+@pytest.mark.parametrize(("language", "drops_lyrics"), [
+    ("ja", True),
+    ("japanese", True),
+    ("ja-JP", True),
+    ("ja_jp", True),
+    ("en", False),
+    ("", False),
+    (None, False),
+    ("auto", False),
+])
+def test_cpu_transcriber_drops_foreign_output_only_for_japanese(
+    tmp_path, monkeypatch, language, drops_lyrics
+):
+    model_id = "Qwen/Qwen3-ASR-0.6B"
+    lyrics = "One single star, one single star."
+    _materialize(tmp_path, model_id)
+    transcriber = SherpaOnnxTranscriber(
+        model=model_id, language=language, model_root=tmp_path, num_threads=2,
+        sherpa_module=FAKE_SHERPA, transcription_filters="",
+    )
+    create_stream = transcriber.recognizer.create_stream
+
+    def create_lyrics_stream():
+        stream = create_stream()
+        stream.result.text = lyrics
+        return stream
+
+    monkeypatch.setattr(transcriber.recognizer, "create_stream", create_lyrics_stream)
+    expected = ("", None) if drops_lyrics else (lyrics, [1, 2])
+    assert transcriber.transcribe(np.zeros(1600, dtype=np.float32)) == expected
+
+
+def test_cpu_transcriber_preserves_fullwidth_output_for_japanese(tmp_path, monkeypatch):
+    model_id = "Qwen/Qwen3-ASR-0.6B"
+    _materialize(tmp_path, model_id)
+    transcriber = SherpaOnnxTranscriber(
+        model=model_id, language="ja", model_root=tmp_path, num_threads=2,
+        sherpa_module=FAKE_SHERPA, transcription_filters="",
+    )
+    create_stream = transcriber.recognizer.create_stream
+
+    def create_fullwidth_stream():
+        stream = create_stream()
+        stream.result.text = "ＡＢＣのＤ"
+        return stream
+
+    monkeypatch.setattr(transcriber.recognizer, "create_stream", create_fullwidth_stream)
+    assert transcriber.transcribe(np.zeros(1600, dtype=np.float32)) == ("ＡＢＣのＤ", [1, 2])
 
 
 def test_missing_bundle_has_actionable_error(tmp_path):

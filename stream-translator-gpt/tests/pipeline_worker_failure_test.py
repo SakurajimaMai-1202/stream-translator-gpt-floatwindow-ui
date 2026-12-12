@@ -1,7 +1,9 @@
+from unittest.mock import Mock
+
 import pytest
 
-from stream_translator_gpt.common import PipelineWorkers
 from stream_translator_gpt import pipeline_runner
+from stream_translator_gpt.common import PipelineWorkers
 
 
 def test_worker_failure_reaches_owner_with_original_cause():
@@ -81,3 +83,21 @@ def test_pipeline_resets_translation_session_before_capture(monkeypatch):
         with pytest.raises(RuntimeError, match='stop before workers'):
             pipeline_runner.run_inprocess_pipeline(source, {}, SimpleNamespace())
     assert events == ['reset', 'capture', 'reset', 'capture']
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai"])
+def test_preload_translator_passes_glossary_audit_option(monkeypatch, provider):
+    from stream_translator_gpt import llm_translator
+
+    client_class = Mock(LLM_TYPE=llm_translator.LLMClient.LLM_TYPE)
+    monkeypatch.setattr(llm_translator, "LLMClient", client_class)
+    monkeypatch.setattr(llm_translator, "ParallelTranslator", Mock())
+
+    pipeline_runner.create_translator({
+        "translation_prompt": "Translate",
+        "translation_provider": provider,
+        "translation_glossary_audit_enabled": True,
+    })
+
+    client_class.assert_called_once()
+    assert client_class.call_args.kwargs["glossary_audit_enabled"] is True

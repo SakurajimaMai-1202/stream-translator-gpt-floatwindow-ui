@@ -69,6 +69,59 @@ def test_incomplete_fragments_wait_then_merge(text, boundary):
     assert first.raw_transcript == text + "次です"
 
 
+def test_assembler_wait_stats(monkeypatch, capsys):
+    from stream_translator_gpt import subtitle_segmenter
+
+    first = task("First fragment", "max_length")
+    first.latency_trace.assembler_received_at = 0.75
+    complete = task("Already complete.", start=2)
+    complete.latency_trace.assembler_received_at = 0.875
+    timed_out = task("Timed out", "max_length", start=3)
+    timed_out.latency_trace.assembler_received_at = 0.5
+    unfinished = task("End of stream", "max_length", start=4)
+    monkeypatch.setattr(subtitle_segmenter, "time", SimpleNamespace(perf_counter=lambda: 1.0))
+
+    segmenter = SubtitleSegmenter(emits_punctuation=False)
+    results, _ = run_loop(
+        segmenter, first, task("continues", "max_length", start=1),
+        task("ends", start=2), complete, timed_out, queue.Empty, unfinished,
+    )
+
+    assert results == [first, complete, timed_out, unfinished]
+    summary = segmenter.stats_summary()
+    assert "complete(count=2, total_wait_ms=375.0, max_wait_ms=250.0, successful_merges=2)" in summary
+    assert "timeout(count=1, total_wait_ms=500.0, max_wait_ms=500.0, successful_merges=0)" in summary
+    assert "end_of_stream(count=1, total_wait_ms=0.0, max_wait_ms=0.0, successful_merges=0)" in summary
+    captured = capsys.readouterr()
+    assert "[Assembler] wait summary" not in captured.out
+    summaries = [line for line in captured.err.splitlines() if "[Assembler] wait summary" in line]
+    assert summaries == [f"[INFO] {summary}"]
+
+
+def test_assembler_wait_summary_is_periodic_and_logged_on_failure(capsys):
+    segmenter = SubtitleSegmenter(emits_punctuation=False)
+    incoming = Mock()
+    incoming.get.side_effect = [
+        *(task(f"Complete number {index}.", start=index * 10) for index in range(301)),
+        RuntimeError("input failed"),
+    ]
+    outgoing = queue.SimpleQueue()
+
+    with pytest.raises(RuntimeError, match="input failed"):
+        segmenter.loop(incoming, outgoing)
+
+    assert outgoing.qsize() == 301
+    summaries = [
+        line for line in capsys.readouterr().err.splitlines()
+        if line.startswith("[INFO] [Assembler] wait summary")
+    ]
+    periodic, final = summaries
+    assert "complete(count=300," in periodic
+    assert periodic.endswith(" (periodic)")
+    assert final == f"[INFO] {segmenter.stats_summary()}"
+    assert "complete(count=301," in final
+
+
 def test_punctuator_restores_merged_fragments(capsys):
     restorer = Mock()
     restorer.restore.return_value = "今日は晴れなので、散歩しましょう。"

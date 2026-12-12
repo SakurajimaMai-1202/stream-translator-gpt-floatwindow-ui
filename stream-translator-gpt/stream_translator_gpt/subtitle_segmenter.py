@@ -5,6 +5,8 @@ import re
 import sys
 import time
 import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass
 
 from .common import LoopWorkerBase, TranslationTask, sec2str
 
@@ -81,6 +83,14 @@ def _join_text(left: str, right: str) -> str:
     return left + separator + right
 
 
+@dataclass
+class _EmitStats:
+    count: int = 0
+    total_wait_ms: float = 0.0
+    max_wait_ms: float = 0.0
+    successful_merges: int = 0
+
+
 class SubtitleSegmenter(LoopWorkerBase):
     def __init__(
         self,
@@ -96,6 +106,8 @@ class SubtitleSegmenter(LoopWorkerBase):
         filler_guard_enabled: bool = False,
         punctuator: object | None = None,
     ):
+        self._emit_count = 0
+        self._emit_stats: defaultdict[str, _EmitStats] = defaultdict(_EmitStats)
         self.emits_punctuation = emits_punctuation
         self.filler_guard_enabled = filler_guard_enabled
         self.punctuator = punctuator
@@ -200,11 +212,12 @@ class SubtitleSegmenter(LoopWorkerBase):
             punct_log = f" punct_ms={punct_ms:.1f}"
         task.latency_trace.assembler_emitted_at = time.perf_counter()
         waited = (task.latency_trace.assembler_emitted_at - task.latency_trace.assembler_received_at) * 1000
+        merged_count = len(task.latency_trace.merged_trace_ids)
         print(f'[Assembler] trace={task.latency_trace.trace_id} '
               f'at={task.latency_trace.assembler_emitted_at:.6f} '
               f'range={task.time_range[0]:.3f}:{task.time_range[1]:.3f} '
               f'boundary={getattr(task, "audio_boundary", None)} reason={reason} '
-              f'merged={len(task.latency_trace.merged_trace_ids)} wait_ms={waited:.1f}{punct_log}',
+              f'merged={merged_count} wait_ms={waited:.1f}{punct_log}',
               file=sys.stderr, flush=True)
         if task.translation_queued_at is None:
             task.translation_queued_at = task.latency_trace.assembler_emitted_at
@@ -216,6 +229,26 @@ class SubtitleSegmenter(LoopWorkerBase):
             else:
                 print(task.transcript, flush=True)
         output_queue.put(task)
+        stats = self._emit_stats[reason]
+        stats.count += 1
+        stats.total_wait_ms += waited
+        stats.max_wait_ms = max(stats.max_wait_ms, waited)
+        stats.successful_merges += merged_count
+        self._emit_count += 1
+        if self._emit_count % 300 == 0:
+            self._log_wait_summary(periodic=True)
+
+    def _log_wait_summary(self, *, periodic: bool = False):
+        suffix = " (periodic)" if periodic else ""
+        print(f"[INFO] {self.stats_summary()}{suffix}", file=sys.stderr, flush=True)
+
+    def stats_summary(self) -> str:
+        reasons = " ".join(
+            f"{reason}(count={stats.count}, total_wait_ms={stats.total_wait_ms:.1f}, "
+            f"max_wait_ms={stats.max_wait_ms:.1f}, successful_merges={stats.successful_merges})"
+            for reason, stats in sorted(self._emit_stats.items())
+        )
+        return f"[Assembler] wait summary {reasons or 'no emits'}"
 
     def loop(
         self,
@@ -223,56 +256,57 @@ class SubtitleSegmenter(LoopWorkerBase):
         output_queue: queue.SimpleQueue[TranslationTask],
     ):
         pending = None
-        input_complete = False
-        while not input_complete:
-            if pending is None:
-                task = input_queue.get()
-                if task is None:
-                    output_queue.put(None)
-                    break
-                pending = self._prepare(task)
+        try:
+            while True:
                 if pending is None:
+                    task = input_queue.get()
+                    if task is None:
+                        break
+                    pending = self._prepare(task)
+                    if pending is None:
+                        continue
+
+                if not self.assembler_enabled or self._is_task_complete(pending):
+                    self._emit(pending, output_queue, 'complete' if self.assembler_enabled else 'disabled')
+                    pending = None
                     continue
 
-            if not self.assembler_enabled or self._is_task_complete(pending):
-                self._emit(pending, output_queue, 'complete' if self.assembler_enabled else 'disabled')
-                pending = None
-                continue
+                # Future audio extends the span; at the cap there is no merge budget.
+                if pending.time_range[1] - pending.time_range[0] >= self.assembler_max_duration:
+                    self._emit(pending, output_queue, 'max_span')
+                    pending = None
+                    continue
 
-            # Future audio extends the span; at the cap there is no merge budget.
-            if pending.time_range[1] - pending.time_range[0] >= self.assembler_max_duration:
-                self._emit(pending, output_queue, 'max_span')
-                pending = None
-                continue
-
-            remaining = max(0.0, self.assembler_wait_seconds -
-                            (time.perf_counter() - pending.latency_trace.assembler_received_at))
-            wait_started = time.perf_counter()
-            try:
-                task = input_queue.get(timeout=remaining)
-            except queue.Empty:
-                self._emit(pending, output_queue, 'timeout')
-                pending = None
-                continue
-
-            if task is None:
-                input_complete = True
-                self._emit(pending, output_queue, 'end_of_stream')
-                output_queue.put(None)
-                break
-
-            task = self._prepare(task)
-            if task is None:
-                elapsed = time.perf_counter() - wait_started
-                if elapsed >= self.assembler_wait_seconds:
+                remaining = max(0.0, self.assembler_wait_seconds -
+                                (time.perf_counter() - pending.latency_trace.assembler_received_at))
+                wait_started = time.perf_counter()
+                try:
+                    task = input_queue.get(timeout=remaining)
+                except queue.Empty:
                     self._emit(pending, output_queue, 'timeout')
                     pending = None
-                continue
+                    continue
 
-            if self._can_merge(pending, task):
-                pending = self._merge(pending, task)
-            else:
-                reason = ('max_span' if task.time_range[1] - pending.time_range[0] > self.assembler_max_duration
-                          else 'gap')
-                self._emit(pending, output_queue, reason)
-                pending = task
+                if task is None:
+                    self._emit(pending, output_queue, 'end_of_stream')
+                    break
+
+                task = self._prepare(task)
+                if task is None:
+                    elapsed = time.perf_counter() - wait_started
+                    if elapsed >= self.assembler_wait_seconds:
+                        self._emit(pending, output_queue, 'timeout')
+                        pending = None
+                    continue
+
+                if self._can_merge(pending, task):
+                    pending = self._merge(pending, task)
+                else:
+                    reason = ('max_span' if task.time_range[1] - pending.time_range[0] > self.assembler_max_duration
+                              else 'gap')
+                    self._emit(pending, output_queue, reason)
+                    pending = task
+        finally:
+            self._log_wait_summary()
+
+        output_queue.put(None)

@@ -493,6 +493,9 @@ class LLMClient():
         candidates = getattr(task, "_family_kana_candidates", ())
         if set(reasons) <= kana_reasons:
             task._family_kana_candidates = candidates + (task.translation,)
+        if reasons == ("fixed_term_missing",) and (task.translation or "").strip():
+            task._family_term_candidate = task.translation
+            task._family_term_candidate_session = request.session_id
         final_attempt = (getattr(task, "_translation_attempts", 0) >= 2
                          or getattr(task, "_family_final_attempt", False))
         if (final_attempt and "untranslated_source" in reasons
@@ -798,6 +801,37 @@ class LLMClient():
             "ratio": output_length / source_length if source_length else None,
         })
 
+    def _restore_family_term_candidate(self, task: TranslationTask):
+        candidate = getattr(task, "_family_term_candidate", None)
+        failure_reasons = getattr(task, "_family_failure_reasons", ())
+        if (not task.translation_failed or task.translation or not candidate
+                # A context reset since the candidate was made: it belongs to the old context.
+                or getattr(task, "_family_term_candidate_session", None) != self._context_generation
+                or not (task._translation_attempts >= 2 or getattr(task, "_family_final_attempt", False))
+                or "stale_result" in failure_reasons
+                or getattr(task, "_translation_expired", False)
+                or (task.start_time is not None
+                    and _is_task_timeout(task, getattr(task, "_translation_timeout", 0)))):
+            return
+        try:
+            task.translation = normalize_translation_output(candidate, self.translation_target_language)
+        except TranslationOutputConversionError as exc:
+            self._record_translation_failure(task, exc)
+            return
+        task.translation_failed = False
+        task.translation_validation_rejected = False
+        task.translation_error = None
+        task._family_repair = False
+        task.translation_kana_fallback = False
+        task.translation_validation_reasons = tuple(dict.fromkeys(getattr(
+            task, "_family_failure_reasons",
+            ("fixed_term_missing",) + task.translation_validation_reasons,
+        )))
+        if not getattr(task, "_translation_expired", False):
+            self._append_history_message(task.transcript, task.translation)
+        if self.hy_mt2_debug:
+            print(f'[DEBUG] [FAMILY OPTIMIZER] FIXED_TERM_CANDIDATE={task.translation}', file=sys.stderr, flush=True)
+
     def translate(self, translation_task: TranslationTask):
         llm_started_at = time.perf_counter()
         first_attempt = translation_task._llm_first_started_at is None
@@ -835,6 +869,11 @@ class LLMClient():
             self._record_translation_failure(translation_task, exc)
             print(f'[ERROR] Translation pipeline: {exc}', flush=True)
         finally:
+            try:
+                self._restore_family_term_candidate(translation_task)
+            except Exception as restore_error:
+                # The bookkeeping below must always run, or the task stays in flight.
+                print(f'[WARNING] Fixed-term candidate restore failed: {restore_error}', flush=True)
             translation_task.latency_trace.translation_finished_at = time.perf_counter()
             translation_task.llm_latency_ms = (translation_task.latency_trace.translation_finished_at - translation_task._llm_first_started_at) * 1000
             retry_started_at = getattr(translation_task, "_llm_retry_started_at", None)

@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import numpy as np
 import pytest
 
@@ -217,6 +219,109 @@ def test_fixed_term_fallback_keeps_repost_translation():
     assert task.translation == "要不要發個轉發啊？"
     assert not task.translation_failed
     assert task.translation_validation_reasons == ("fixed_term_missing",)
+
+
+@pytest.fixture
+def repost_translation_client():
+    def create_client(first_reply, second_reply):
+        client = LLMClient("GPT", "HY-MT2", "custom", 0, None, False,
+            translation_target_language="zh-Hant-TW", model_family="hy_mt2",
+            hy_mt2_optimizer_enabled=True, glossary={"ポスト": "發文"})
+
+        class Provider:
+            def translate(self, client, task):
+                client._prepare_prompt(task)
+                reply = (first_reply, second_reply)[task._translation_attempts - 1]
+                if isinstance(reply, Exception):
+                    raise reply
+                task.translation, raw_reply = reply
+                client._validate_hy_mt2_output(task, raw_reply)
+                if task.translation and not getattr(task, "_translation_expired", False):
+                    client._append_history_message(task.transcript, task.translation)
+
+        client.provider_adapter = Provider()
+        return client
+
+    return create_client
+
+
+@pytest.mark.parametrize("second_reply,unavailable,reasons,expected", [
+    pytest.param(RuntimeError("provider error"), None,
+                 ("fixed_term_missing", "translation_request_failed", "empty_output"),
+                 "要不要發個轉發啊？", id="provider-error"),
+    pytest.param(("", ""), None, ("fixed_term_missing", "empty_output"),
+                 "要不要發個轉發啊？", id="empty-output"),
+    pytest.param(("要不要轉發啊？", "<think>"), None, ("fixed_term_missing", "prompt_leakage"),
+                 "要不要發個轉發啊？", id="prompt-leakage"),
+    pytest.param(("要不要發文？", None), None, (), "要不要發文？", id="valid-repair"),
+    pytest.param(("要轉發一下嗎？", None), None, ("fixed_term_missing",),
+                 "要轉發一下嗎？", id="final-term-fallback"),
+    pytest.param(RuntimeError("provider error"), "no-candidate",
+                 ("translation_request_failed", "empty_output"), "", id="no-candidate"),
+    pytest.param(RuntimeError("provider error"), "timeout",
+                 ("translation_request_failed", "empty_output"), "", id="timeout"),
+    pytest.param(RuntimeError("provider error"), "expired",
+                 ("translation_request_failed", "empty_output"), "", id="expired"),
+    pytest.param(RuntimeError("provider error"), "stale",
+                 ("translation_request_failed", "empty_output"), "", id="stale"),
+    pytest.param(RuntimeError("provider error"), "context-reset",
+                 ("translation_request_failed", "empty_output"), "", id="context-reset"),
+])
+def test_fixed_term_candidate(repost_translation_client, second_reply, unavailable, reasons, expected):
+    first_reply = (("要不要轉發啊？", "<think>") if unavailable == "no-candidate"
+                   else ("要不要發個轉發啊？", None))
+    client = repost_translation_client(first_reply, second_reply)
+    task = TranslationTask(np.zeros(0, dtype=np.float32), (0, 1))
+    task.transcript = "なんかリポストしとこうか?"
+    task._translation_attempts = 1
+
+    client.translate(task)
+
+    assert task.translation == ""
+    assert task.translation_failed
+    assert not task.translation_validation_rejected
+    assert task._family_repair
+    assert task.translation_validation_reasons == (
+        ("prompt_leakage", "fixed_term_missing") if unavailable == "no-candidate"
+        else ("fixed_term_missing",)
+    )
+    assert not client.history_pairs
+
+    task._translation_attempts = 2
+    task.translation_failed = False
+    task.translation_error = None
+    if unavailable == "timeout":
+        task.start_time = datetime.now(timezone.utc) - timedelta(seconds=10)
+        task._translation_timeout = 1
+    elif unavailable == "expired":
+        task._translation_expired = True
+    elif unavailable == "stale":
+        task._family_failure_reasons += ("stale_result",)
+    elif unavailable == "context-reset":
+        client.reset_context()
+
+    client.translate(task)
+
+    assert task.translation == task.translation_result.translation == expected
+    assert task.translation_validation_reasons == task.translation_result.validation_reasons == reasons
+    assert task.translation_failed is (not expected)
+    assert list(client.history_pairs) == ([(task.transcript, expected)] if expected else [])
+    if expected:
+        assert not task.translation_validation_rejected
+        assert task.translation_error is None
+        assert not task._family_repair
+        assert not task.translation_kana_fallback
+
+
+def test_preview_restores_fixed_term_candidate_after_provider_error(repost_translation_client):
+    candidate = "要不要發個轉發啊？"
+    client = repost_translation_client((candidate, None), RuntimeError("provider error"))
+
+    preview = client.translate_preview("なんかリポストしとこうか?")
+
+    assert preview["translation"] == candidate
+    assert preview["retry_count"] == 1
+    assert preview["error"] is None
 
 
 def test_auditor_converts_glossary_targets(tmp_path):

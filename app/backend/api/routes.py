@@ -35,10 +35,10 @@ def register_routes(app: FastAPI):
         from backend.core.cpu_asr_benchmark import benchmark
 
         token = admin_auth.get_admin_token()
-        if admin_auth.is_remote_client(request) or not (
+        if admin_auth.is_remote_client(request) or (token and not (
             admin_auth.token_matches(request.headers.get(admin_auth.TOKEN_HEADER), token)
             or admin_auth.token_matches(request.cookies.get(admin_auth.TOKEN_COOKIE), token)
-        ):
+        )):
             raise HTTPException(status_code=403)
         profile = get_config_manager().get_config().get("runtime", {}).get("profile")
         return benchmark(profile, refresh == 1)

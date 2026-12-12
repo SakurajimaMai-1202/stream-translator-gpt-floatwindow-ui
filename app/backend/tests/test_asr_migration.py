@@ -57,3 +57,22 @@ def test_unknown_model_uses_supported_fallback(tmp_path):
     manager = ConfigManager(tmp_path / "config.yaml")
     config = manager.update_config({"transcription": {"backend": "qwen3-asr", "qwen3_asr_model": "unknown"}})
     assert manager.to_main_args(config)["model"] in (SMALL, LARGE)
+
+
+@pytest.mark.parametrize("saved,expected", [
+    ({"backend": "qwen3-asr", "use_sensevoice_asr": True}, "sensevoice"),
+    ({"backend": "sensevoice", "use_openai_transcription_api": True}, "openai-api"),
+    ({"backend": "faster-whisper", "use_qwen3_asr": True, "qwen3_asr_model": SMALL}, "qwen3-asr"),
+    ({"backend": "faster-whisper", "use_qwen3_asr": True, "model": SMALL}, "qwen3-asr"),
+    ({"use_openai_transcription_api": True, "use_qwen3_asr": True}, "qwen3-asr"),
+    ({"transcription_engine": "sensevoice", "use_fun_asr": True}, "sensevoice"),
+])
+def test_saved_engine_priority(tmp_path, saved, expected):
+    manager = ConfigManager(tmp_path / "config.yaml")
+    config = manager.replace_config({"transcription": saved})
+    assert config["transcription"]["backend"] == expected
+    args = manager.to_main_args(config)
+    assert args[{"sensevoice": "use_sensevoice_asr", "openai-api": "use_openai_transcription_api",
+                 "qwen3-asr": "use_qwen3_asr"}[expected]]
+    if SMALL in saved.values():
+        assert args["model"] == SMALL

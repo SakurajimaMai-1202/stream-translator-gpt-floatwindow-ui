@@ -120,17 +120,22 @@ def _remove_obsolete_flags(tr):
 
 
 def _saved_engine(source):
-    engine = source.get('transcription_engine') or source.get('backend')
+    engine = source.get('transcription_engine')
     if engine:
         return str(engine).strip().replace('_', '-')
     for flag, name in (
-        ('use_openai_transcription_api', 'openai-api'), ('use_sensevoice_asr', 'sensevoice'),
-        ('use_nemo_asr', 'parakeet-ctc-ja'), ('use_fun_asr', 'fun-asr'),
-        ('use_faster_whisper', 'faster-whisper'), ('use_simul_streaming', 'simul-streaming'),
-        ('use_qwen3_asr', 'qwen3-asr'),
+        ('use_fun_asr', 'fun-asr'), ('use_sensevoice_asr', 'sensevoice'),
+        ('use_nemo_asr', 'parakeet-ctc-ja'), ('use_qwen3_asr', 'qwen3-asr'),
+        ('use_openai_transcription_api', 'openai-api'),
     ):
         if source.get(flag):
             return name
+    if source.get('use_simul_streaming'):
+        return 'faster-whisper-simul' if source.get('use_faster_whisper') else 'simul-streaming'
+    if source.get('use_faster_whisper'):
+        return 'faster-whisper'
+    if source.get('backend'):
+        return str(source['backend']).strip().replace('_', '-')
     if source.get('model') in OLD_NEMO or source.get('nemo_asr_model') in OLD_NEMO:
         return 'parakeet-ctc-ja'
     if source.get('model') in OLD_QWEN or source.get('qwen3_asr_model') in OLD_QWEN:
@@ -151,7 +156,7 @@ def migrate_asr(config, incoming=None):
     model = source.get('model')
     nemo = source.get('nemo_asr_model') or (model if model in OLD_NEMO else tr.get('nemo_asr_model'))
     qwen = None
-    normalize = engine and (incoming is not None or not tr.get('backend') or 'transcription_engine' in tr)
+    normalize = engine and (incoming is not None or engine != tr.get('backend') or 'transcription_engine' in tr)
     if selected in ('faster-whisper', 'simul-streaming', 'faster-whisper-simul'):
         qwen = QWEN_LARGE
     elif selected in ('fun-asr', 'fun-asr-nano') or (
@@ -165,8 +170,12 @@ def migrate_asr(config, incoming=None):
             engine = 'parakeet-ctc-ja'
             normalize = True
             tr.update(model=replacement, nemo_asr_model=replacement)
-    elif selected == 'qwen3-asr' and (model in OLD_QWEN or source.get('qwen3_asr_model') in OLD_QWEN):
-        qwen = QWEN_LARGE
+    elif selected == 'qwen3-asr':
+        saved_qwen = source.get('qwen3_asr_model') or model
+        if saved_qwen in OLD_QWEN:
+            qwen = QWEN_LARGE
+        elif saved_qwen == QWEN_SMALL and source.get('use_qwen3_asr') and normalize:
+            qwen = QWEN_SMALL
     if qwen:
         engine = 'qwen3-asr'
         normalize = True

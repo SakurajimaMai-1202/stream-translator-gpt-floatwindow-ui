@@ -13,7 +13,7 @@ from backend.core.model_download_manager import ModelDownloadManager
 
 def test_normalize_repo_id_for_qwen3_asr():
     manager = ModelDownloadManager()
-    repo_id = manager._normalize_repo_id("qwen3-asr", "Qwen/Qwen3-ASR-1.7B")
+    repo_id = manager._normalize_repo_id("Qwen/Qwen3-ASR-1.7B")
     assert repo_id == "Qwen/Qwen3-ASR-1.7B"
 
 

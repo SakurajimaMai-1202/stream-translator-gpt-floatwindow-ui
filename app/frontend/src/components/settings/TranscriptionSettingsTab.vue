@@ -5,7 +5,7 @@ import { useSettingsTabBindings } from '../../composables/settings/settingsConte
 import { asrEngineLabel } from '../../utils/asrModelLabels';
 const WhisperFilterSettings = defineAsyncComponent(() => import('../WhisperFilterSettings.vue'));
 const {
-  asrComputeBackendLocked, asrComputeBackendOptions, canUseOpenAiAsr, canUseParakeet, canUseQwen3Asr, canUseSenseVoice, cpuAsrRuntimeAvailable, effectiveAsrComputeBackend, effectiveAsrRuntimeLabel, ignoredRuntimeDevices, isAsrEngineSelected, isSherpaOnnxMode, isTranscriptionLanguageLocked, localConfig, packageProfileLabel, parakeetDecodingOptions, parakeetModelOptions, qwen3AsrModelOptions, qwen3DtypeOptions, runtimeCapabilities, runtimeDeviceLine, runtimeDevicePolicyOptions, runtimeDiagnosticNotice, runtimeSelection, runtimeStatus, runtimeStatusLabel, selectAsrEngine, selectedRuntimeDevice, senseVoiceModelOptions, store, testOpenAiAsrConnection, testingGpt, transcriptionLanguageOptions
+  asrComputeBackendLocked, asrComputeBackendOptions, canUseOpenAiAsr, canUseParakeet, canUseQwen3Asr, canUseSenseVoice, cpuAsrRuntimeAvailable, effectiveAsrComputeBackend, effectiveAsrRuntimeLabel, ignoredRuntimeDevices, isAsrEngineSelected, isSherpaOnnxMode, isTranscriptionLanguageLocked, localConfig, packageProfileLabel, parakeetModelOptions, qwen3AsrModelOptions, qwen3DtypeOptions, runtimeCapabilities, runtimeDeviceLine, runtimeDevicePolicyOptions, runtimeDiagnosticNotice, runtimeSelection, runtimeStatus, runtimeStatusLabel, selectAsrEngine, selectedRuntimeDevice, senseVoiceModelOptions, store, testOpenAiAsrConnection, testingGpt, transcriptionLanguageOptions
 } = useSettingsTabBindings();
 </script>
 
@@ -218,11 +218,6 @@ const {
                 <UiSelect v-else-if="localConfig.transcription.use_nemo_asr"
                   v-model="localConfig.transcription.nemo_asr_model"
                   :options="parakeetModelOptions" />
-                <div v-if="localConfig.transcription.use_nemo_asr && !isSherpaOnnxMode" class="mt-4">
-                  <label class="block text-white/70 font-semibold mb-2">解碼器</label>
-                  <UiSelect v-model="localConfig.transcription.nemo_asr_decoding" :options="parakeetDecodingOptions" />
-                  <p class="text-white/45 text-xs mt-2">Parakeet v3 預設使用 TDT 解碼。</p>
-                </div>
                 <!-- Qwen3-ASR 模型選擇 (下拉選單) -->
                 <UiSelect v-else-if="localConfig.transcription.use_qwen3_asr"
                   v-model="localConfig.transcription.qwen3_asr_model"

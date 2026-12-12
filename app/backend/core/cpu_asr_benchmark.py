@@ -1,12 +1,14 @@
-"""One CPU sidecar measurement per backend process, including failed attempts."""
+"""Cache successful CPU measurements per runtime profile."""
 import json
 import math
 import subprocess
+import sys
 import threading
+import time
 
 from backend.config import settings
-from backend.core.cpu_asr_runtime import resolve_profile_python
-from backend.core.translator import _build_source_python_command
+from backend.core.cpu_asr_runtime import resolve_profile_python, sidecar_engine_mismatch_message
+from backend.core.translator import _build_source_python_command, _validate_cpu_asr_runtime
 
 COHERE = "CohereLabs/cohere-transcribe-2.0"
 NANO = COHERE + "-nano"
@@ -14,7 +16,7 @@ NANO = COHERE + "-nano"
 RAM_NEED_2B_BYTES = int(3.5 * 1024**3)
 PREFIX = "__ST_CPU_BENCHMARK__ "
 _lock = threading.Lock()
-_cached = None
+_cached = {}
 
 
 def _unavailable(reason):
@@ -47,10 +49,21 @@ def _run(profile):
         python = resolve_profile_python(profile, "cpu")
         if not python:
             return _unavailable("尚未安裝 CPU 語音辨識執行環境。")
+        timeout = 20
+        if getattr(sys, "frozen", False):
+            mismatch = sidecar_engine_mismatch_message(profile, "cpu")
+            if mismatch:
+                return _unavailable(mismatch)
+            started = time.monotonic()
+            try:
+                _validate_cpu_asr_runtime(python, timeout=timeout)
+            except RuntimeError:
+                return _unavailable("CPU ASR sidecar 無法啟動；請在 ASR 模型管理重新安裝與目前版本相符的 sherpa-onnx CPU sidecar。")
+            timeout = max(0, timeout - (time.monotonic() - started))
         cwd = str(settings.BASE_DIR.parent)
         command = _build_source_python_command(python, cwd)
         result = subprocess.run(
-            [*command, "--cpu_asr_benchmark"], cwd=cwd, timeout=20, check=False,
+            [*command, "--cpu_asr_benchmark"], cwd=cwd, timeout=timeout, check=False,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -65,8 +78,12 @@ def _run(profile):
 
 
 def benchmark(profile, refresh=False):
-    global _cached
     with _lock:
-        if refresh or _cached is None:
-            _cached = _run(profile)
-        return _cached.copy()
+        if refresh:
+            _cached.pop(profile, None)
+        if profile in _cached:
+            return _cached[profile].copy()
+        result = _run(profile)
+        if result["available"]:
+            _cached[profile] = result.copy()
+        return result

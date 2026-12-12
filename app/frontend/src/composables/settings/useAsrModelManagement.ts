@@ -35,6 +35,9 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
     cpuAsrSidecarBusy.value && cpuAsrSidecarStatus.value?.status !== 'installing'
   );
   const sidecarSync = useStatusSync('cpu_asr_sidecar.status', async () => ({ data: await runtimeApi.getCpuAsrSidecarStatus() }), async (payload) => {
+    if (cpuAsrSidecarStatus.value?.status !== 'completed' && payload.data.status === 'completed') {
+      runtimeApi.invalidateCpuAsrBenchmark();
+    }
     cpuAsrSidecarStatus.value = payload.data;
     if (!cpuAsrSidecarBusy.value && payload.data.installed) await store.loadRuntimeStatus();
   });

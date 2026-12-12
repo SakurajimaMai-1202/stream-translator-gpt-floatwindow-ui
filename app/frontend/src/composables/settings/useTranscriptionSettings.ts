@@ -57,10 +57,6 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
         };
       });
   });
-  const parakeetDecodingOptions: UiSelectOption[] = [
-    { value: 'tdt', label: 'TDT（建議）' },
-    { value: 'ctc', label: 'CTC' },
-  ];
   const qwen3DtypeOptions: UiSelectOption[] = [
     { value: 'bfloat16', label: 'BF16（建議，速度快、顯存較低）' },
     { value: 'float32', label: 'FP32（相容性高、顯存約兩倍）' },
@@ -266,7 +262,6 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
     qwen3AsrModelOptions,
     senseVoiceModelOptions,
     parakeetModelOptions,
-    parakeetDecodingOptions,
     qwen3DtypeOptions,
     asrComputeBackendOptions,
     runtimeDevicePolicyOptions,

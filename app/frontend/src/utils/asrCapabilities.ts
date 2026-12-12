@@ -22,10 +22,20 @@ export const ASR_ENGINE_FLAGS = {
 export type AsrEngine = keyof typeof ASR_ENGINE_FLAGS;
 const ASR_ENGINE_IDS = Object.keys(ASR_ENGINE_FLAGS) as AsrEngine[];
 
+function savedAsrEngine(saved: Record<string, unknown>): string {
+  const normalize = (value: unknown) => String(value ?? '').trim().toLowerCase().replace(/_/g, '-');
+  if (saved.transcription_engine) return normalize(saved.transcription_engine);
+  if (saved.use_fun_asr === true) return 'fun-asr';
+  const current = ASR_ENGINE_IDS.find(engine => saved[ASR_ENGINE_FLAGS[engine]] === true);
+  if (current) return current;
+  if (saved.use_simul_streaming === true) return saved.use_faster_whisper === true ? 'faster-whisper-simul' : 'simul-streaming';
+  if (saved.use_faster_whisper === true) return 'faster-whisper';
+  return normalize(saved.backend);
+}
+
 export function getAsrEngine(transcription: Record<string, unknown>): AsrEngine {
-  return ASR_ENGINE_IDS.find(engine => transcription[ASR_ENGINE_FLAGS[engine]] === true)
-    ?? ASR_ENGINE_IDS.find(engine => engine === transcription.backend)
-    ?? 'qwen3-asr';
+  const selected = savedAsrEngine(transcription);
+  return ASR_ENGINE_IDS.find(engine => engine === selected) ?? 'qwen3-asr';
 }
 
 export function migrateAsrSettings(
@@ -34,15 +44,19 @@ export function migrateAsrSettings(
   gpuParakeetModels: readonly string[] = [],
 ) {
   const migrated = { ...saved };
-  const legacyEngine = String(saved.backend ?? '').toLowerCase().replace(/_/g, '-');
-  const savedEngine = ASR_ENGINE_IDS.find(engine => saved[ASR_ENGINE_FLAGS[engine]] === true)
-    ?? ASR_ENGINE_IDS.find(engine => engine === legacyEngine);
-  const hasCurrentEngine = savedEngine !== undefined;
-  if (savedEngine) migrated[ASR_ENGINE_FLAGS[savedEngine]] = true;
-  const legacyFunAsr = saved.use_fun_asr === true || (!hasCurrentEngine && ['fun-asr', 'fun-asr-nano', 'funasr', 'funasr-nano'].includes(legacyEngine));
-  const legacyWhisper = saved.use_faster_whisper === true || saved.use_simul_streaming === true
-    || (!hasCurrentEngine && ['faster-whisper', 'simul-streaming', 'faster-whisper-simul', 'simul-whisper'].includes(legacyEngine));
+  const legacyEngine = savedAsrEngine(saved);
+  const savedEngine = ASR_ENGINE_IDS.find(engine => engine === legacyEngine);
+  delete migrated.transcription_engine;
+  if (savedEngine) {
+    migrated.backend = savedEngine;
+    for (const engine of ASR_ENGINE_IDS) migrated[ASR_ENGINE_FLAGS[engine]] = engine === savedEngine;
+  }
+  const legacyFunAsr = ['fun-asr', 'fun-asr-nano', 'funasr', 'funasr-nano'].includes(legacyEngine);
+  const legacyWhisper = ['faster-whisper', 'simul-streaming', 'faster-whisper-simul', 'simul-whisper'].includes(legacyEngine);
   const qwenModel = saved.qwen3_asr_model ?? (savedEngine === 'qwen3-asr' ? saved.model : undefined);
+  if (savedEngine === 'qwen3-asr' && saved.use_qwen3_asr && qwenModel === QWEN_ASR_MODELS[1]) {
+    migrated.qwen3_asr_model = qwenModel;
+  }
   if (qwenModel === 'neosophie/Qwen3-ASR-1.7B-JA' || qwenModel === 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame') {
     migrated.qwen3_asr_model = QWEN_ASR_MODELS[0];
   }
@@ -57,7 +71,7 @@ export function migrateAsrSettings(
       migrated.asr_compute_backend = 'cpu';
     }
   }
-  const switchToQwen = legacyFunAsr || (!hasCurrentEngine && legacyWhisper)
+  const switchToQwen = legacyFunAsr || legacyWhisper
     || (legacyJapaneseParakeet && savedEngine === 'parakeet-ctc-ja' && computeBackend === 'gpu');
   if (switchToQwen) {
     for (const engine of ASR_ENGINE_IDS) migrated[ASR_ENGINE_FLAGS[engine]] = engine === 'qwen3-asr';

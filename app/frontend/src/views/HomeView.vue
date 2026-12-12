@@ -904,30 +904,20 @@ watch(runtimeCapabilities, () => {
   coerceRuntimeLimitedSelections();
 });
 
-type CohereChoice = typeof COHERE_2B_MODEL_ID | typeof COHERE_NANO_MODEL_ID;
-const cohereChoiceKey = 'fw.simple.cohereModel';
-const cohereChoice = ref<CohereChoice | null>(null);
-try {
-  const saved = localStorage.getItem(cohereChoiceKey);
-  if (saved === COHERE_2B_MODEL_ID || saved === COHERE_NANO_MODEL_ID) cohereChoice.value = saved;
-} catch { /* Storage may be unavailable. */ }
-
 const simpleCpuBenchmarkPending = ref(false);
 const simpleCpuBenchmark = ref<CpuAsrBenchmarkResult | null>(null);
-let simpleCpuBenchmarkAttempted = false;
 const simpleUsesCohere = computed(() => interfaceMode.isSimple
   && selectedAsrComputeBackend.value === 'cpu'
   && simpleAsrModel(selectedInputLanguage.value) === COHERE_2B_MODEL_ID);
 const simpleCpuBenchmarkChecking = computed(() => simpleUsesCohere.value && simpleCpuBenchmarkPending.value);
 const simpleNanoRecommendation = computed(() => {
   const result = simpleCpuBenchmark.value;
-  return simpleUsesCohere.value && !store.isRunning && !isLoading.value && !isPreparingAsrModel.value && !cohereChoice.value
+  return simpleUsesCohere.value && !store.isRunning && !isLoading.value && !isPreparingAsrModel.value && !interfaceMode.cohereChoice
     && result?.available && result.recommended_model === COHERE_NANO_MODEL_ID ? result.explanation : '';
 });
 
 watch([simpleUsesCohere, () => store.isRunning], async ([usesCohere, running]) => {
-  if (!usesCohere || running || cohereChoice.value || simpleCpuBenchmarkAttempted) return;
-  simpleCpuBenchmarkAttempted = true;
+  if (!usesCohere || running || interfaceMode.cohereChoice) return;
   simpleCpuBenchmarkPending.value = true;
   try {
     simpleCpuBenchmark.value = await runtimeApi.benchmarkCpuAsr();
@@ -940,8 +930,7 @@ watch([simpleUsesCohere, () => store.isRunning], async ([usesCohere, running]) =
 
 function rememberSimpleCohereChoice(choice: 'nano' | '2b') {
   if (!simpleNanoRecommendation.value) return;
-  cohereChoice.value = choice === 'nano' ? COHERE_NANO_MODEL_ID : COHERE_2B_MODEL_ID;
-  try { localStorage.setItem(cohereChoiceKey, cohereChoice.value); } catch { /* Keep the in-memory choice. */ }
+  interfaceMode.rememberCohereChoice(choice === 'nano' ? COHERE_NANO_MODEL_ID : COHERE_2B_MODEL_ID);
   applySimpleAsr();
 }
 
@@ -954,7 +943,7 @@ function applySimpleAsr() {
     selectedSenseVoiceModel.value = model;
   } else {
     selectedTranscriptionEngine.value = 'parakeet-ctc-ja';
-    selectedParakeetModel.value = (model === COHERE_2B_MODEL_ID ? cohereChoice.value ?? model : model)
+    selectedParakeetModel.value = (model === COHERE_2B_MODEL_ID ? interfaceMode.cohereChoice ?? model : model)
       ?? PARAKEET_V3_MODEL_ID;
   }
 }
@@ -1111,7 +1100,7 @@ async function handleStart() {
   }
   if (interfaceMode.isSimple) {
     if (!simpleAsrModel(selectedInputLanguage.value)) {
-      store.errorMessage = '請選擇簡單模式支援的輸入語言；韓文等未列出的語言請使用進階模式。';
+      store.errorMessage = '請選擇簡單模式支援的輸入語言；未列出的語言請使用進階模式。';
       return;
     }
     applySimpleAsr();

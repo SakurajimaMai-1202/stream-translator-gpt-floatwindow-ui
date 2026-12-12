@@ -216,7 +216,8 @@ class ModelDownloadManager:
                 key=task_id, state=task.status, force=force,
             )
 
-    def _normalize_repo_id(self, engine: str, model_id: str) -> str:
+    @staticmethod
+    def _normalize_repo_id(model_id: str) -> str:
         return model_id
 
     def _validate_model_id(self, engine: str, model_id: str, compute_backend: ModelComputeBackend = "gpu") -> str:
@@ -270,7 +271,7 @@ class ModelDownloadManager:
             updated_at=now,
         )
 
-        model_key = (compute_backend, self._normalize_repo_id(engine, normalized_model_id))
+        model_key = (compute_backend, self._normalize_repo_id(normalized_model_id))
         with self._lock:
             old_task_id = self._model_workers.get(model_key)
             old_task = self._tasks.get(old_task_id)
@@ -341,7 +342,7 @@ class ModelDownloadManager:
             elif engine == "sensevoice":
                 await self._download_sensevoice_from_modelscope(task_id, model_id, cancel_event)
             else:
-                repo_id = self._normalize_repo_id(engine, model_id)
+                repo_id = self._normalize_repo_id(model_id)
                 await self._download_from_hf(task_id, repo_id, cancel_event)
             if cancel_event.is_set():
                 raise asyncio.CancelledError
@@ -364,7 +365,7 @@ class ModelDownloadManager:
             with self._lock:
                 self._workers.pop(task_id, None)
                 self._cancel_events.pop(task_id, None)
-                model_key = (compute_backend, self._normalize_repo_id(engine, model_id))
+                model_key = (compute_backend, self._normalize_repo_id(model_id))
                 if self._model_workers.get(model_key) == task_id:
                     self._model_workers.pop(model_key)
 
@@ -759,7 +760,7 @@ class ModelDownloadManager:
 
     def delete_model(self, engine: str, model_id: str, compute_backend: ModelComputeBackend = "gpu") -> Path:
         normalized_model_id = self._validate_model_id(engine, model_id, compute_backend)
-        model_key = (compute_backend, self._normalize_repo_id(engine, normalized_model_id))
+        model_key = (compute_backend, self._normalize_repo_id(normalized_model_id))
         tombstones = []
         # Serialize the active-worker check and renames with start_download's claim.
         # Cleanup can run outside the lock: new downloads use the original paths.
@@ -776,7 +777,7 @@ class ModelDownloadManager:
                 cache_root = self._get_modelscope_cache_dir().resolve()
                 candidates = self._get_modelscope_model_dirs(normalized_model_id)
             else:
-                repo_id = self._normalize_repo_id(engine, normalized_model_id)
+                repo_id = self._normalize_repo_id(normalized_model_id)
                 cache_root = self._get_hf_cache_dir().resolve()
                 candidates = [cache_root / f"models--{repo_id.replace('/', '--')}"]
 

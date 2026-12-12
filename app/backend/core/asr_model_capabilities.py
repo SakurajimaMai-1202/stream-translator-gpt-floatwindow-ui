@@ -20,10 +20,6 @@ PARAKEET_V3_LANGUAGES = (
     "sl", "es", "sv", "ru", "uk",
 )
 
-SUPPORTED_UI_LANGUAGES = tuple(
-    dict.fromkeys((*QWEN3_LANGUAGES, *PARAKEET_V3_LANGUAGES))
-)
-
 
 def _entry(
     model_id: str,

@@ -48,6 +48,21 @@ assert.ok(CPU_ONLY_PARAKEET_MODELS.includes(nano));
 assert.equal(asrModelLabel(nano), 'Cohere Nano（多語・CPU 快速）');
 assert.deepEqual(languageOptionsForModel(undefined, nano), languageOptionsForModel(undefined, cohere2b));
 
+for (const [saved, expected] of [
+  [{ backend: 'qwen3-asr', use_sensevoice_asr: true }, 'sensevoice'],
+  [{ backend: 'sensevoice', use_openai_transcription_api: true }, 'openai-api'],
+  [{ backend: 'faster-whisper', use_qwen3_asr: true, qwen3_asr_model: qwen06 }, 'qwen3-asr'],
+  [{ backend: 'faster-whisper', use_qwen3_asr: true, model: qwen06 }, 'qwen3-asr'],
+  [{ use_openai_transcription_api: true, use_qwen3_asr: true }, 'qwen3-asr'],
+  [{ transcription_engine: 'sensevoice', use_fun_asr: true }, 'sensevoice'],
+]) {
+  assert.equal(getAsrEngine(saved), expected);
+  const migrated = migrateAsrSettings(saved, 'cpu');
+  assert.equal(migrated.backend, expected);
+  assert.equal(getAsrEngine(migrated), expected);
+  if (saved.qwen3_asr_model || saved.model) assert.equal(migrated.qwen3_asr_model, qwen06);
+}
+
 for (const [legacy, expected] of [
   [{ backend: 'faster-whisper' }, qwen17],
   [{ backend: 'simul_streaming' }, qwen17],

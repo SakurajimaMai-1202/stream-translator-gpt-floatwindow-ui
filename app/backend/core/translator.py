@@ -307,7 +307,7 @@ def _engine_stderr_level(line: str) -> str:
     return 'error'
 
 
-def _validate_cpu_asr_runtime(python_exe: str) -> None:
+def _validate_cpu_asr_runtime(python_exe: str, *, timeout: float = 30) -> None:
     """Fail early when a portable sidecar has been overwritten by another Python."""
     key = _probe_key(python_exe)
     if _cached_probe(key) is True:
@@ -329,7 +329,7 @@ def _validate_cpu_asr_runtime(python_exe: str) -> None:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=30,
+            timeout=timeout,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except Exception as exc:
@@ -586,7 +586,10 @@ class TranslationContext:
 
     def _notify_slow(self, p95):
         model = self.config.get('nemo_asr_model') or self.config.get('model')
-        if (self._slow_sent or self.config.get('asr_compute_backend') != 'cpu'
+        from backend.core.runtime_profiles import effective_asr_compute_backend
+        backend = effective_asr_compute_backend(
+            self.config.get('asr_compute_backend'), self.config.get('runtime_profile'))
+        if (self._slow_sent or backend != 'cpu'
                 or not self.config.get('use_nemo_asr')
                 or model not in ('CohereLabs/cohere-transcribe-2.0', 'oboroge0/Haas-ja-v1.0-onnx-quantized')):
             return

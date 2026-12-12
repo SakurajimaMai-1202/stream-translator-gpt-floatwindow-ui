@@ -4,11 +4,15 @@ import { defineStore } from 'pinia';
 import { configApi, type AudioSource, modelApi, runtimeApi, translationApi, type CpuAsrSidecarInstallStatus } from '../services/api';
 import { useModelDownloadStore } from './modelDownload';
 import { llamaApi, type TranslationModelRecommendationInfo } from '../services/llamaApi';
-import { normalizeAsrLanguage } from '../utils/asrCapabilities';
+import { COHERE_2B_MODEL_ID, COHERE_NANO_MODEL_ID, normalizeAsrLanguage } from '../utils/asrCapabilities';
 import { simpleAsrModel } from '../utils/simpleAsr';
 
-function starterModel(language: string) {
-  const id = simpleAsrModel(language);
+type CohereChoice = typeof COHERE_2B_MODEL_ID | typeof COHERE_NANO_MODEL_ID;
+const cohereChoiceKey = 'fw.simple.cohereModel';
+
+function starterModel(language: string, choice: CohereChoice | null) {
+  const model = simpleAsrModel(language);
+  const id = model === COHERE_2B_MODEL_ID ? choice ?? model : model;
   if (!id) return null;
   return id === 'iic/SenseVoiceSmall'
     ? { engine: 'sensevoice' as const, id, label: '中文語音辨識' }
@@ -84,7 +88,18 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
   const existingLlamaServerExe = ref('');
   const existingLlamaModelPath = ref('');
   const offlineCpuAsrArchive = ref('');
-  const selectedStarterModel = computed(() => starterModel(selectedLanguage.value));
+  const cohereChoice = ref<CohereChoice | null>(null);
+  try {
+    const saved = localStorage.getItem(cohereChoiceKey);
+    if (saved === COHERE_2B_MODEL_ID || saved === COHERE_NANO_MODEL_ID) cohereChoice.value = saved;
+  } catch { /* Storage may be unavailable. */ }
+
+  function rememberCohereChoice(model: CohereChoice) {
+    cohereChoice.value = model;
+    try { localStorage.setItem(cohereChoiceKey, model); } catch { /* Keep the in-memory choice. */ }
+  }
+
+  const selectedStarterModel = computed(() => starterModel(selectedLanguage.value, cohereChoice.value));
   const modelProgress = computed(() => selectedStarterModel.value ? [selectedStarterModel.value].map(model => {
     const task = downloads.getTask(model.engine, model.id, 'cpu');
     const ready = downloads.isDownloaded(model.engine, model.id, 'cpu');
@@ -92,6 +107,13 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
   }) : []);
 
   async function prepareModels() {
+    if (selectedStarterModel.value?.id === COHERE_2B_MODEL_ID && !cohereChoice.value) {
+      setupMessage.value = '正在檢測電腦速度…';
+      const result = await runtimeApi.benchmarkCpuAsr().catch(() => null);
+      if (result?.available && result.recommended_model === COHERE_NANO_MODEL_ID && !cohereChoice.value) {
+        rememberCohereChoice(COHERE_NANO_MODEL_ID);
+      }
+    }
     preparingModels.value = true;
     const model = selectedStarterModel.value;
     if (!model) throw new Error('這個語言沒有簡單模式的 CPU 辨識模型，請改用進階模式。');
@@ -122,7 +144,10 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
     setupMessage.value = '正在準備 CPU 語音辨識環境，請保持程式開啟…';
     while (true) {
       sidecarStatus.value = status;
-      if (status.healthy && !active.includes(status.status)) return;
+      if (status.healthy && !active.includes(status.status)) {
+        runtimeApi.invalidateCpuAsrBenchmark();
+        return;
+      }
       if (!active.includes(status.status)) throw new Error(status.error || status.health_error || 'CPU 語音辨識環境未準備完成，請重試。');
       await new Promise(resolve => setTimeout(resolve, 1000));
       status = await runtimeApi.getCpuAsrSidecarStatus();
@@ -355,7 +380,7 @@ export const useInterfaceModeStore = defineStore('interfaceMode', () => {
   }
 
   return { mode, loaded, busy, localJobBusy, localTranslationJobBusy, localViewJobBusy, error, isSimple, pendingMode, setupMessage, sidecarStatus, preparingModels,
-    modelProgress, onboardingStep, selectedSource, selectedLanguage, selectedStarterModel,
+    cohereChoice, rememberCohereChoice, modelProgress, onboardingStep, selectedSource, selectedLanguage, selectedStarterModel,
     translationChoice, googleApiKey, hardware, selectedLocalOptionKey, selectedLocalOption, runtimeInstallStatus,
     localModelInstallStatus, existingAsrStoragePath, existingLlamaServerExe, existingLlamaModelPath,
     offlineCpuAsrArchive, load, select, continueFromPurpose, configureCloud, configureLocal, configureTranscriptOnly, cancelPreparation, backToModeChoice,

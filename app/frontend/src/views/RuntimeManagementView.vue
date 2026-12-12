@@ -80,6 +80,7 @@ const cpuSync = useStatusSync('cpu_asr_sidecar.status', async () => {
   const previous = cpuStatus.value;
   cpuStatus.value = data;
   if (previous && previous.status !== 'completed' && data.status === 'completed') {
+    runtimeApi.invalidateCpuAsrBenchmark();
     try {
       await refreshCpuRuntime(true);
     } catch (error) {

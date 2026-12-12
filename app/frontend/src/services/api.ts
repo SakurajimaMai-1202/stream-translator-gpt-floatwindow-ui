@@ -305,14 +305,31 @@ export interface CpuAsrBenchmarkResult {
   explanation: string;
 }
 
+let refreshCpuBenchmark = false;
 let cpuAsrBenchmarkRequest: Promise<CpuAsrBenchmarkResult> | undefined;
 
 export const runtimeApi = {
+  invalidateCpuAsrBenchmark() {
+    cpuAsrBenchmarkRequest = undefined;
+    refreshCpuBenchmark = true;
+  },
   benchmarkCpuAsr(): Promise<CpuAsrBenchmarkResult> {
-    cpuAsrBenchmarkRequest ??= axios.post<CpuAsrBenchmarkResult | { data: CpuAsrBenchmarkResult }>(
-      `${API_BASE}/asr/cpu-benchmark`, undefined, { timeout: 25_000 },
+    if (cpuAsrBenchmarkRequest) return cpuAsrBenchmarkRequest;
+    const request = axios.post<CpuAsrBenchmarkResult | { data: CpuAsrBenchmarkResult }>(
+      `${API_BASE}/asr/cpu-benchmark`, undefined, {
+        timeout: 25_000, params: refreshCpuBenchmark ? { refresh: 1 } : undefined,
+      },
     ).then(({ data }) => 'data' in data ? data.data : data);
-    return cpuAsrBenchmarkRequest;
+    cpuAsrBenchmarkRequest = request;
+    const discard = () => {
+      if (cpuAsrBenchmarkRequest === request) cpuAsrBenchmarkRequest = undefined;
+    };
+    void request.then(result => {
+      if (cpuAsrBenchmarkRequest !== request) return;
+      refreshCpuBenchmark = false;
+      if (!result.available) discard();
+    }, discard);
+    return request;
   },
   async getJaPunctAddonStatus(): Promise<JaPunctAddonStatus> {
     const response = await axios.get(`${API_BASE}/runtime/ja-punct-addon`);
@@ -336,7 +353,9 @@ export const runtimeApi = {
   },
   async installCpuAsrSidecar(): Promise<CpuAsrSidecarInstallStatus> {
     const response = await axios.post(`${API_BASE}/runtime/cpu-asr-sidecar/install`, {});
-    return response.data.data || response.data;
+    const status = response.data.data || response.data;
+    if (status.status === 'completed') runtimeApi.invalidateCpuAsrBenchmark();
+    return status;
   },
   async cancelCpuAsrSidecarInstall(): Promise<CpuAsrSidecarInstallStatus> {
     const response = await axios.post(`${API_BASE}/runtime/cpu-asr-sidecar/cancel`, {});
@@ -344,7 +363,9 @@ export const runtimeApi = {
   },
   async importCpuAsrSidecar(archivePath: string): Promise<CpuAsrSidecarInstallStatus> {
     const response = await axios.post(`${API_BASE}/runtime/cpu-asr-sidecar/import`, { archive_path: archivePath });
-    return response.data.data || response.data;
+    const status = response.data.data || response.data;
+    if (status.status === 'completed') runtimeApi.invalidateCpuAsrBenchmark();
+    return status;
   },
   async getDiagnostics(): Promise<Record<string, any>> {
     const response = await axios.get(`${API_BASE}/runtime/diagnostics`);

@@ -44,7 +44,7 @@ WORKER_STOP_TIMEOUT_SECONDS = 15
 
 SHERPA_CPU_BUNDLES = {
     "CohereLabs/cohere-transcribe-2.0": ("cohere-transcribe-2.0-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
-    "CohereLabs/cohere-transcribe-2.0-nano": ("sherpa-onnx-cohere-transcribe-2.0-nano-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
+    "CohereLabs/cohere-transcribe-2.0-nano": ("cohere-transcribe-2.0-nano-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
     "oboroge0/Haas-ja-v1.0-onnx-quantized": ("Haas-ja-v1.0-onnx-quantized", ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")),
     "nvidia/parakeet-tdt-0.6b-v3": ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
     "iic/SenseVoiceSmall": ("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17", ("model.int8.onnx", "tokens.txt")),
@@ -90,7 +90,7 @@ PINNED_HF_DOWNLOADS = {
         ),
     ),
     "CohereLabs/cohere-transcribe-2.0-nano": (
-        "Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8", "9bff1a1247b6d156ed361deecbebbc644faeba79",
+        "sakurasui/cohere-transcribe-2.0-nano-sherpa-onnx-int8", "dcb590770d0faacdd54782ad0d9737e4995a01bf",
         (
             ("encoder.onnx", 2434985, "c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c"),
             ("encoder.onnx.data", 371791872, "3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece"),
@@ -98,7 +98,7 @@ PINNED_HF_DOWNLOADS = {
             ("decoder.onnx.data", 143052800, "edcf36a57a2e885e1c1b0af3748481a068bc768226ec23b06d9307e14482a866"),
             ("tokens.txt", 207432, "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"),
             ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
-            ("NOTICE.md", 749, "032d6b7202b96d6f708662346551715ecb09d52557b560efaf6a09ece9ff9701"),
+            ("NOTICE.md", 1004, "39ee809e5734289eec584a73d6fbf11dcc115ca823fefa6e9f8125fd1b970579"),
         ),
     ),
 }

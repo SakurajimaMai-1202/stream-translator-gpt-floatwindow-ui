@@ -54,7 +54,7 @@ SHERPA_CPU_MODELS: dict[str, SherpaModelSpec] = {
     ),
     "CohereLabs/cohere-transcribe-2.0-nano": SherpaModelSpec(
         model_id="CohereLabs/cohere-transcribe-2.0-nano", family="cohere_transcribe",
-        bundle="sherpa-onnx-cohere-transcribe-2.0-nano-int8",
+        bundle="cohere-transcribe-2.0-nano-sherpa-onnx-int8",
         required_paths=("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt"),
     ),
     "iic/SenseVoiceSmall": SherpaModelSpec(

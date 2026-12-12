@@ -367,8 +367,10 @@ class AudioSlicer(LoopWorkerBase):
         concatenate_buffer = self.prefix_audio_buffer + self.audio_buffer
         concatenate_audio = np.concatenate(concatenate_buffer)
         self.audio_buffer = []
-        retention_count = (self._native_prefix_frames
-                           if self.slicing_mode == 'omnivad_native' else self.prefix_retention_count)
+        retention_count = self.prefix_retention_count
+        if self.slicing_mode == 'omnivad_native':
+            # Standby frames supply pre-roll for a new utterance. Only a hard cut needs overlap.
+            retention_count = self._native_prefix_frames if self.last_slice_boundary == 'max_length' else 0
         if retention_count > 0:
             self.prefix_audio_buffer = concatenate_buffer[-retention_count:]
         else:

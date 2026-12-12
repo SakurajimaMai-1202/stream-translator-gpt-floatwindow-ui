@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import tempfile
 import subprocess
 import sys
@@ -41,6 +42,56 @@ from backend.core.portable_paths import (
 logger = logging.getLogger(__name__)
 
 WORKER_STOP_TIMEOUT_SECONDS = 15
+
+LEGACY_HF = {
+    **{f"Systran/faster-whisper-{name}": f"Faster Whisper {name}"
+       for name in ("tiny", "base", "small", "medium", "large-v2", "large-v3")},
+    "mobiuslabsgmbh/faster-whisper-large-v3-turbo": "Faster Whisper large-v3-turbo",
+    "FunAudioLLM/Fun-ASR-Nano-2512": "Fun-ASR Nano 2512",
+    "FunAudioLLM/Fun-ASR-MLT-Nano-2512": "Fun-ASR MLT Nano 2512（多語言）",
+    "nvidia/parakeet-tdt_ctc-0.6b-ja": "Parakeet 0.6B（日文）",
+    "nvidia/parakeet-tdt_ctc-1.1b": "Parakeet 1.1B（英文）",
+    "grider-transwithai/parakeet-ctc-1.1b-ja": "Parakeet 1.1B（日文）",
+    "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame": "Qwen3-ASR 1.7B（日文動畫與 Galgame）",
+    "neosophie/Qwen3-ASR-1.7B-JA": "Qwen3-ASR 1.7B（日文舊版，neosophie）",
+}
+LEGACY_SHERPA = {
+    "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8": "Parakeet 0.6B（日文，CPU）",
+    "sherpa-onnx-funasr-nano-int8-2025-12-30": "Fun-ASR Nano（CPU）",
+}
+
+
+class LegacyDownloadActiveError(RuntimeError):
+    pass
+
+
+def _is_link(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _legacy_targets():
+    # Snapshot storage once for the batch. The app's HF hub is always storage/hub.
+    storage = get_model_storage_root()
+    return {
+        **{f"hf:{repo}": ("hf", label, storage / "hub" / ("models--" + repo.replace("/", "--")))
+           for repo, label in LEGACY_HF.items()},
+        **{f"sherpa:{bundle}": ("sherpa", label, storage / "sherpa-onnx" / bundle)
+           for bundle, label in LEGACY_SHERPA.items()},
+    }
+
+
+def _check_legacy_directory(path: Path) -> None:
+    storage = path.parent.parent
+    if storage.resolve().is_relative_to((Path.home() / ".cache").resolve()):
+        raise ValueError("不可清理使用者快取")
+    for part in (storage, path.parent, path):
+        info = os.lstat(part)
+        if os.path.islink(part) or _is_link(info) or not stat.S_ISDIR(info.st_mode):
+            raise ValueError("拒絕處理連結、重新分析點或非目錄項目")
+    path.resolve(strict=True).relative_to(path.parent.resolve(strict=True))
+
 
 SHERPA_CPU_BUNDLES = {
     "CohereLabs/cohere-transcribe-2.0": ("cohere-transcribe-2.0-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
@@ -728,17 +779,73 @@ class ModelDownloadManager:
 
     def _directory_size(self, path: Path) -> int:
         size_bytes = 0
-        try:
-            for root, _, files in os.walk(path):
-                for file_name in files:
-                    fp = Path(root) / file_name
-                    try:
-                        size_bytes += fp.stat().st_size
-                    except OSError:
-                        continue
-        except OSError:
-            pass
+        pending = [path]
+        while pending:
+            directory = pending.pop()
+            try:
+                if _is_link(os.lstat(directory)):
+                    continue
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if _is_link(info):
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            pending.append(entry.path)
+                        elif stat.S_ISREG(info.st_mode):
+                            size_bytes += info.st_size
+            except OSError:
+                continue
         return size_bytes
+
+    def list_legacy_models(self) -> List[dict]:
+        models = []
+        for key, (kind, label, path) in _legacy_targets().items():
+            try:
+                _check_legacy_directory(path)
+            except (OSError, ValueError, RuntimeError):
+                continue
+            models.append(dict(id=key, kind=kind, label=label, path=str(path),
+                               size_bytes=self._directory_size(path)))
+        return models
+
+    def delete_legacy_models(self, ids: List[str]) -> List[dict]:
+        targets = _legacy_targets()
+        results = []
+        pending = []
+        with self._lock:
+            if self._model_workers:
+                raise LegacyDownloadActiveError("模型下載中，請等待下載結束後再刪除舊模型。")
+            for key in ids:
+                result = {"id": key, "status": "error"}
+                results.append(result)
+                if key not in targets:
+                    result["message"] = "不允許刪除此模型"
+                    continue
+                path = targets[key][2]
+                try:
+                    _check_legacy_directory(path)
+                    tombstone = path.with_name(f".deleted-{uuid.uuid4().hex}")
+                    path.rename(tombstone)
+                    pending.append((result, tombstone))
+                except FileNotFoundError:
+                    result["status"] = "not_found"
+                except (OSError, ValueError, RuntimeError):
+                    result["message"] = "目錄不安全或無法移除，請檢查連結與存取權限。"
+
+        for result, tombstone in pending:
+            try:
+                # Recheck after detaching. rmtree unlinks HF snapshot links and
+                # removes Windows junctions without descending into their targets.
+                _check_legacy_directory(tombstone)
+                shutil.rmtree(tombstone)
+                result["status"] = "deleted"
+            except (OSError, ValueError, RuntimeError):
+                result["message"] = f"未能完全清除，請檢查 {tombstone}"
+        return results
 
     def get_storage_info(self) -> dict:
         root = ensure_model_storage()

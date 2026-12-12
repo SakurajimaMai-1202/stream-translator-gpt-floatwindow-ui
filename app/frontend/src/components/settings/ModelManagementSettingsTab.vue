@@ -1,11 +1,66 @@
 <script setup lang="ts">
 import { asrEngineLabel, asrModelLabel } from '../../utils/asrModelLabels';
-import { defineAsyncComponent } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { isAxiosError } from 'axios';
+import { modelApi, type LegacyModel } from '../../services/api';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
 const AsrModelGroup = defineAsyncComponent(() => import('../AsrModelGroup.vue'));
 const {
   applyModelStoragePath, cpuParakeetModels, cpuQwenModels, cpuSenseVoiceModels, deleteDownloadedModel, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend
 } = useSettingsTabBindings();
+
+const legacyModels = ref<LegacyModel[]>([]);
+const legacySize = computed(() =>
+  (legacyModels.value.reduce((sum, item) => sum + item.size_bytes, 0) / 1024 ** 3).toFixed(2)
+);
+const deleting = ref(false);
+const downloadActive = computed(() => modelDownloadStore.activeTasks.length > 0);
+const deleteErrors = ref<string[]>([]);
+const loadError = ref('');
+let loadVersion = 0;
+
+async function loadLegacyModels() {
+  const version = ++loadVersion;
+  loadError.value = '';
+  try {
+    const models = await modelApi.getLegacyModels();
+    if (version === loadVersion) legacyModels.value = models;
+  } catch {
+    if (version === loadVersion) loadError.value = '無法讀取舊模型，請重新整理。';
+  }
+}
+
+watch(() => modelDownloadStore.storageInfo?.storage_path, () => {
+  legacyModels.value = [];
+  deleteErrors.value = [];
+  void loadLegacyModels();
+}, { immediate: true });
+
+async function refreshModels() {
+  await Promise.all([modelDownloadStore.refreshAll(), loadLegacyModels()]);
+}
+
+async function deleteLegacy(items: LegacyModel[]) {
+  if (deleting.value || downloadActive.value || !items.length) return;
+  const target = items.length === 1 ? `「${items[0].label}」` : `全部 ${items.length} 個舊模型`;
+  if (!confirm(`確定要刪除${target}嗎？刪除後無法復原。`)) return;
+  deleting.value = true;
+  deleteErrors.value = [];
+  try {
+    const results = await modelApi.deleteLegacyModels(items.map(item => item.id));
+    for (const result of results) {
+      if (result.status !== 'error') continue;
+      const label = items.find(item => item.id === result.id)?.label ?? result.id;
+      deleteErrors.value.push(`${label}：${result.message || '刪除失敗'}`);
+    }
+  } catch (error) {
+    deleteErrors.value = [isAxiosError(error) && error.response?.status === 409
+      ? '模型下載中，請等待下載結束後再刪除舊模型。' : '舊模型刪除失敗，請稍後再試。'];
+  } finally {
+    await refreshModels();
+    deleting.value = false;
+  }
+}
 </script>
 
 <template>
@@ -82,7 +137,7 @@ const {
               <div class="flex items-center justify-between mb-3">
                 <h3 class="text-lg font-semibold text-blue-300">已下載模型</h3>
                 <button
-                  @click="modelDownloadStore.refreshAll()"
+                  @click="refreshModels"
                   class="px-3 py-1.5 rounded-lg text-sm bg-white/10 hover:bg-white/20 text-white transition"
                 >
                   重新整理
@@ -113,6 +168,34 @@ const {
                 </div>
               </div>
             </div>
+            <div v-if="loadError || deleteErrors.length" role="alert" class="text-red-300 text-sm break-all">
+              <p v-if="loadError">{{ loadError }}</p>
+              <p v-for="message in deleteErrors" :key="message">{{ message }}</p>
+            </div>
+            <section v-if="legacyModels.length" class="bg-white/5 rounded-xl p-5 border border-white/10 space-y-3" :aria-busy="deleting">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 class="text-lg font-semibold text-blue-300">已不再支援的舊模型</h3>
+                  <p class="text-sm text-white/70">共 {{ legacyModels.length }} 個，佔 {{ legacySize }} GB</p>
+                </div>
+                <button type="button" :disabled="deleting || downloadActive" @click="deleteLegacy(legacyModels)"
+                  class="px-3 py-1.5 rounded-lg text-sm bg-red-500/20 hover:bg-red-500/30 text-red-200 disabled:opacity-50">
+                  全部刪除
+                </button>
+              </div>
+              <p class="text-sm text-white/70">這些模型已從程式移除，不會再被使用，刪除可釋放硬碟空間。</p>
+              <p v-if="deleting || downloadActive" role="status" class="text-sm text-blue-300">
+                {{ deleting ? '正在刪除舊模型…' : '請等待模型下載結束後再刪除。' }}
+              </p>
+              <div v-for="item in legacyModels" :key="item.id" class="flex items-center gap-3 p-3 rounded-lg bg-black/20 border border-white/10">
+                <span class="flex-1 break-words">{{ item.label }}</span>
+                <span class="text-sm text-white/70">{{ modelDownloadStore.formatSize(item.size_bytes) }}</span>
+                <button type="button" :disabled="deleting || downloadActive" @click="deleteLegacy([item])"
+                  class="px-3 py-1.5 rounded-lg text-sm bg-red-500/20 hover:bg-red-500/30 text-red-200 disabled:opacity-50">
+                  刪除
+                </button>
+              </div>
+            </section>
           </div>
 </template>
 

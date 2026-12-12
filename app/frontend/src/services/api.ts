@@ -602,6 +602,20 @@ export interface DownloadedModelInfo {
   cache_path: string;
 }
 
+export interface LegacyModel {
+  id: string;
+  label: string;
+  kind: 'hf' | 'sherpa' | 'modelscope';
+  size_bytes: number;
+  path: string;
+}
+
+export interface LegacyDeleteResult {
+  id: string;
+  status: 'deleted' | 'not_found' | 'error';
+  message?: string;
+}
+
 export interface ModelStorageInfo {
   storage_path: string;
   hub_cache_path: string;
@@ -669,6 +683,16 @@ export const translationApi = {
 };
 
 export const modelApi = {
+  async getLegacyModels(): Promise<LegacyModel[]> {
+    const response = await axios.get<{ models: LegacyModel[] }>(`${API_BASE}/models/legacy`);
+    return response.data.models;
+  },
+
+  async deleteLegacyModels(ids: string[]): Promise<LegacyDeleteResult[]> {
+    const response = await axios.post<{ results: LegacyDeleteResult[] }>(`${API_BASE}/models/legacy/delete`, { ids });
+    return response.data.results;
+  },
+
   async startDownload(request: StartModelDownloadRequest): Promise<{ success: boolean; task_id: string; message: string }> {
     const response = await axios.post(`${API_BASE}/models/download`, request);
     return response.data;

@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from pathlib import Path
 import os
 
-from backend.core.model_download_manager import get_model_download_manager
+from backend.core.model_download_manager import LegacyDownloadActiveError, get_model_download_manager
 from backend.core.runtime_profiles import get_asr_capabilities
 from backend.api.config import get_config_manager
 from backend.core.portable_paths import get_app_root
@@ -85,6 +85,25 @@ async def list_downloaded_models():
     manager = get_model_download_manager()
     models = await asyncio.to_thread(manager.list_downloaded_models)
     return DownloadedModelListResponse(success=True, models=models)
+
+
+class LegacyDeleteRequest(BaseModel):
+    ids: list[str]
+
+
+@router.get("/legacy")
+async def list_legacy_models():
+    models = await asyncio.to_thread(get_model_download_manager().list_legacy_models)
+    return {"models": models}
+
+
+@router.post("/legacy/delete")
+async def delete_legacy_models(request: LegacyDeleteRequest):
+    try:
+        results = await asyncio.to_thread(get_model_download_manager().delete_legacy_models, request.ids)
+    except LegacyDownloadActiveError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"results": results}
 
 
 @router.get("/storage", response_model=ModelStorageInfoResponse)

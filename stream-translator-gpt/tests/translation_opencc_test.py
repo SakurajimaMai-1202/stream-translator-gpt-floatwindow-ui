@@ -169,6 +169,56 @@ def test_optimizer_checks_raw_leaks_and_converted_glossary(output, reason):
         assert not task.translation_failed
 
 
+@pytest.mark.parametrize("attempts,final_attempt,raw_translation,prior_reasons,kept", [
+    pytest.param(2, False, None, ("fixed_term_missing",), True, id="second-attempt"),
+    pytest.param(1, True, None, (), True, id="retry-disabled"),
+    pytest.param(1, False, None, (), False, id="repair-needed"),
+    pytest.param(2, False, "<think>", (), False, id="prompt-leakage"),
+    pytest.param(2, False, None, ("stale_result",), False, id="prior-stale-result"),
+])
+def test_fixed_term_fallback(attempts, final_attempt, raw_translation, prior_reasons, kept):
+    client = LLMClient("GPT", "HY-MT2", "custom", 0, None, False,
+        translation_target_language="zh-Hant-TW", model_family="hy_mt2",
+        hy_mt2_optimizer_enabled=True, glossary={"software": "軟件"})
+    task = TranslationTask(np.zeros(0, dtype=np.float32), (0, 1))
+    task.transcript = "software"
+    task.translation = "程式"
+    task._translation_attempts = attempts
+    task._family_final_attempt = final_attempt
+    task._family_failure_reasons = prior_reasons
+    task.translation_failed = True
+    task.translation_validation_rejected = True
+    task.translation_error = "fixed_term_missing"
+    task._family_repair = True
+
+    reason = client._validate_hy_mt2_output(task, raw_translation=raw_translation)
+
+    expected_reasons = ("prompt_leakage", "fixed_term_missing") if raw_translation else ("fixed_term_missing",)
+    assert reason == expected_reasons[0]
+    assert task._attempt_validation == expected_reasons
+    assert task.translation_validation_reasons == expected_reasons
+    assert task.translation == ("程式" if kept else "")
+    assert task.translation_failed is not kept
+    assert task._family_repair is not kept
+    assert task.translation_validation_rejected is (not kept and attempts == 2)
+    assert task.translation_error == (None if kept else reason)
+
+
+def test_fixed_term_fallback_keeps_repost_translation():
+    client = LLMClient("GPT", "HY-MT2", "custom", 0, None, False,
+        translation_target_language="zh-Hant-TW", model_family="hy_mt2",
+        hy_mt2_optimizer_enabled=True, glossary={"ポスト": "發文"})
+    task = TranslationTask(np.zeros(0, dtype=np.float32), (0, 1))
+    task.transcript = "なんかリポストしとこうか?"
+    task.translation = "要不要發個轉發啊？"
+    task._translation_attempts = 2
+
+    assert client._validate_hy_mt2_output(task) == "fixed_term_missing"
+    assert task.translation == "要不要發個轉發啊？"
+    assert not task.translation_failed
+    assert task.translation_validation_reasons == ("fixed_term_missing",)
+
+
 def test_auditor_converts_glossary_targets(tmp_path):
     from types import SimpleNamespace
     from stream_translator_gpt.translation_glossary_auditor import TranslationGlossaryAuditor

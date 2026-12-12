@@ -528,6 +528,18 @@ class LLMClient():
             if self.hy_mt2_debug:
                 print(f'[DEBUG] [FAMILY OPTIMIZER] KANA_FALLBACK={task.translation}', file=sys.stderr, flush=True)
             return reasons[0]
+        if (final_attempt and reasons == ("fixed_term_missing",)
+                and "stale_result" not in task._family_failure_reasons
+                and (task.translation or "").strip()):
+            task.translation_failed = False
+            task.translation_validation_rejected = False
+            task.translation_error = None
+            task.translation_validation_reasons = tuple(dict.fromkeys(task._family_failure_reasons))
+            task.translation_kana_fallback = False
+            task._family_repair = False
+            if self.hy_mt2_debug:
+                print(f'[DEBUG] [FAMILY OPTIMIZER] FIXED_TERM_FALLBACK={task.translation}', file=sys.stderr, flush=True)
+            return reasons[0]
         task.translation = ""
         task.translation_failed = True
         task._family_repair = reasons != ("stale_result",)

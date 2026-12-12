@@ -199,6 +199,44 @@ def test_native_subtitle_clamps_legacy_package_height_and_keeps_history():
         app.processEvents()
 
 
+def test_native_typing_effect_off_shows_both_texts_immediately():
+    app = QApplication.instance() or QApplication([])
+    window = NativeSubtitleWindow(_LegacySubtitleConfig())
+    try:
+        window.update_settings_json('{"typingEffect": false}')
+        window.update_subtitle_json('{"original": "原文", "translated": "譯文"}')
+
+        line = window._lines[-1]
+        assert line["_display_original"] == "原文"
+        assert line["_display_translated"] == "譯文"
+        assert not window._typing_timer.isActive()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_native_disabling_typing_effect_flushes_a_revealing_line():
+    app = QApplication.instance() or QApplication([])
+    window = NativeSubtitleWindow(_LegacySubtitleConfig())
+    try:
+        window.update_settings_json('{"typingEffect": true}')
+        window.update_subtitle_json('{"original": "第二行原文", "translated": "第二行譯文"}')
+        window._advance_typing()
+
+        line = window._lines[-1]
+        assert line["_display_original"] == "第"
+        assert line["_display_translated"] == "第"
+        assert window._typing_timer.isActive()
+
+        window.update_settings_json('{"typingEffect": false}')
+        assert line["_display_original"] == "第二行原文"
+        assert line["_display_translated"] == "第二行譯文"
+        assert not window._typing_timer.isActive()
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def test_minimum_window_height_keeps_two_complete_subtitles_at_smallest_font():
     app = QApplication.instance() or QApplication([])
     window = NativeSubtitleWindow(_LegacySubtitleConfig())

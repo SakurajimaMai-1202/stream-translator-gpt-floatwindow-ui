@@ -5,6 +5,24 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
+const watchers = new WeakMap();
+function ref(initial) {
+  let value = initial;
+  return {
+    get value() { return value; },
+    set value(next) {
+      if (Object.is(value, next)) return;
+      const previous = value;
+      value = next;
+      watchers.get(this)?.(next, previous);
+    },
+  };
+}
+
+function watch(source, callback) {
+  watchers.set(source, callback);
+}
+
 function harness(overrides = {}) {
   const timers = new Map(), intervals = new Map(), sources = [], channels = [];
   let id = 0, task = null, scrolls = 0;
@@ -32,7 +50,7 @@ function harness(overrides = {}) {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     vm.runInNewContext(code, { ...globals, exports, require(name) {
-      if (name === 'vue') return { ref: value => ({ value }) };
+      if (name === 'vue') return { ref, watch };
       if (name === './subtitleStreamLogic') return load('subtitleStreamLogic');
       throw new Error(`Unexpected import: ${name}`);
     } });
@@ -90,6 +108,30 @@ function harness(overrides = {}) {
   h.stream.dispose();
   assert.equal(h.timers.size, 0);
   assert.equal(h.intervals.size, 0);
+
+  const typingEffect = ref(false);
+  const toggle = harness({ typingEffect });
+  toggle.setTask('typing-effect');
+  await toggle.stream.connect();
+  const toggleSource = toggle.sources[0];
+  toggleSource.emit('subtitle', { original: '原文', translated: '譯文' });
+  const immediate = toggle.stream.subtitles.value[0];
+  assert.equal(immediate.displayOriginal, '原文');
+  assert.equal(immediate.displayTranslated, '譯文');
+  assert.equal(toggle.intervals.size, 0);
+
+  typingEffect.value = true;
+  toggleSource.emit('subtitle', { original: '第二行原文', translated: '第二行譯文' });
+  const revealing = toggle.stream.subtitles.value[1];
+  [...toggle.intervals.values()][0].fn();
+  assert.equal(revealing.displayOriginal, '第');
+  assert.equal(revealing.displayTranslated, '第');
+  typingEffect.value = false;
+  assert.equal(revealing.displayOriginal, '第二行原文');
+  assert.equal(revealing.displayTranslated, '第二行譯文');
+  assert.equal(toggle.stream.typingItemIds.value.length, 0);
+  assert.equal(toggle.intervals.size, 0);
+  toggle.stream.dispose();
 
   const mobile = harness({ queueLatency: false, trimBeforeTyping: true, scrollDuringTyping: false });
   mobile.setTask('mobile'); await mobile.stream.connect();

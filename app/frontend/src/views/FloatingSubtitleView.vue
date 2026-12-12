@@ -15,6 +15,7 @@ const showTimestamp = ref(true);
 const showLatency = ref(true);
 const position = ref<'top' | 'bottom'>('bottom');
 const autoScroll = ref(true);
+const typingEffect = ref(true);
 const maxDisplayCount = ref(5);
 const mousePassthrough = ref(false);
 
@@ -46,7 +47,7 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 // 字幕歷史
 const { subtitles: subtitleHistory, typingItemIds, connect: initSubtitleChannel, dispose, clearAllTypingTimers } = useSubtitleStream({
-  transport: 'broadcast', maxItems: () => 50, queueLatency: true,
+  transport: 'broadcast', maxItems: () => 50, queueLatency: true, typingEffect,
   trimAll: true, scrollOnReplacement: true, scrollDuringTyping: true,
   shouldScroll: () => autoScroll.value && !isUserScrolling.value, scrollToBottom,
 });
@@ -139,6 +140,7 @@ function applySettings(settings: any, external = false) {
   showLatency.value = settings.showLatency ?? showLatency.value;
   position.value = settings.position ?? position.value;
   autoScroll.value = settings.autoScroll ?? autoScroll.value;
+  typingEffect.value = settings.typingEffect ?? typingEffect.value;
   maxDisplayCount.value = settings.maxDisplayCount ?? maxDisplayCount.value;
   mousePassthrough.value = settings.mousePassthrough ?? mousePassthrough.value;
   window.bridge?.setMousePassthrough?.(mousePassthrough.value);
@@ -243,6 +245,7 @@ function buildSettings() {
     showLatency: showLatency.value,
     position: position.value,
     autoScroll: autoScroll.value,
+    typingEffect: typingEffect.value,
     maxDisplayCount: maxDisplayCount.value,
     mousePassthrough: mousePassthrough.value,
     textColor: textColor.value,
@@ -265,6 +268,7 @@ async function saveSettings() {
     showLatency: showLatency.value,
     position: position.value,
     autoScroll: autoScroll.value,
+    typingEffect: typingEffect.value,
     maxDisplayCount: maxDisplayCount.value,
     textColor: textColor.value,
     translatedColor: translatedColor.value,
@@ -339,6 +343,7 @@ onMounted(async () => {
         showLatency.value = settings.showLatency ?? showLatency.value;
         position.value = settings.position ?? position.value;
         autoScroll.value = settings.autoScroll ?? autoScroll.value;
+        typingEffect.value = settings.typingEffect ?? typingEffect.value;
         maxDisplayCount.value = settings.maxDisplayCount ?? maxDisplayCount.value;
         textColor.value = settings.textColor ?? textColor.value;
         translatedColor.value = settings.translatedColor ?? translatedColor.value;
@@ -422,7 +427,7 @@ function handleStorageChange(e: StorageEvent) {
 }
 
 // 自動儲存設定（初始化完成後才觸發）
-watch([fontSize, fontWeight, opacity, showOriginal, showTranslated, showTimestamp, showLatency, position, autoScroll, maxDisplayCount, mousePassthrough, textColor, translatedColor, timestampColor, latencyColor, backgroundColor, backgroundOpacity], () => {
+watch([fontSize, fontWeight, opacity, showOriginal, showTranslated, showTimestamp, showLatency, position, autoScroll, typingEffect, maxDisplayCount, mousePassthrough, textColor, translatedColor, timestampColor, latencyColor, backgroundColor, backgroundOpacity], () => {
   if (!isInitializing.value && !isApplyingExternalSettings.value) {
     scheduleSaveSettings();
   }
@@ -723,6 +728,10 @@ async function stopTranslation() {
           <label class="flex items-center gap-2 cursor-pointer">
             <input v-model="autoScroll" type="checkbox" class="w-4 h-4 accent-blue-500" />
             <span class="text-white text-sm">自動捲動</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input v-model="typingEffect" type="checkbox" class="w-4 h-4 accent-blue-500" />
+            <span class="text-white text-sm">逐字顯示效果</span>
           </label>
         </div>
       </div>

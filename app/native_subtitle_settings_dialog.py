@@ -122,6 +122,7 @@ class NativeSubtitleSettingsDialog(QDialog):
             ("showTimestamp", "顯示時間戳"),
             ("showLatency", "顯示處理延遲"),
             ("autoScroll", "自動捲動"),
+            ("typingEffect", "逐字顯示效果"),
             ("mousePassthrough", "滑鼠穿透"),
         )):
             check = _ToggleCard(label)

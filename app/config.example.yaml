@@ -209,6 +209,7 @@ subtitle_settings:
   showLatency: true
   position: bottom
   autoScroll: true
+  typingEffect: true
   maxDisplayCount: 30
   textColor: '#55FFFF'
   translatedColor: '#FFDD00'

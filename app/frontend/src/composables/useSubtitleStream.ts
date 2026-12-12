@@ -1,9 +1,10 @@
-import { ref } from 'vue';
+import { ref, watch, type Ref } from 'vue';
 import { updateLine, trimLines, type SubtitleLine } from './subtitleStreamLogic';
 export interface SubtitleStreamOptions {
   transport: 'sse' | 'broadcast';
   maxItems: () => number;
   queueLatency: boolean;
+  typingEffect?: Ref<boolean>;
   trimAll?: boolean;
   trimBeforeTyping?: boolean;
   scrollOnReplacement?: boolean;
@@ -36,6 +37,20 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
     typingItemIds.value = [];
   }
 
+  function showFullText(item: SubtitleLine) {
+    item.displayOriginal = item.original;
+    item.displayTranslated = item.translated;
+  }
+
+  if (options.typingEffect) {
+    watch(options.typingEffect, enabled => {
+      if (enabled) return;
+      clearAllTypingTimers();
+      subtitles.value.forEach(showFullText);
+      if (options.shouldScroll()) scrollToBottom();
+    }, { flush: 'sync' });
+  }
+
   function reconcileRenderedText(rendered: string, target: string): string {
     const renderedChars = Array.from(rendered);
     const targetChars = Array.from(target);
@@ -54,6 +69,10 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
     const item = subtitles.value.find(sub => sub.id === itemId);
     if (!item) return;
     stopTyping(itemId);
+    if (options.typingEffect?.value === false) {
+      showFullText(item);
+      return;
+    }
     item.displayOriginal = reconcileRenderedText(item.displayOriginal, item.original);
     item.displayTranslated = reconcileRenderedText(item.displayTranslated, item.translated);
     const remaining = (Array.from(item.original).length - Array.from(item.displayOriginal).length)

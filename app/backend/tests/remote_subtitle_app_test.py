@@ -338,6 +338,32 @@ def test_tray_passthrough_sync(tmp_path, monkeypatch):
         controller.deleteLater()
 
 
+def test_typing_effect_checkbox_applies_and_persists(tmp_path, monkeypatch):
+    import remote_subtitle_app as remote
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(NativeSubtitleSseClient, "start", lambda self: None)
+    path = tmp_path / "settings.json"
+    controller = remote.RemoteSubtitleApp(app, SettingsStore(path), "http://host")
+    try:
+        controller.dialog.refresh()
+        checkbox = controller.dialog.fields["typingEffect"]
+        assert checkbox.isChecked()
+        checkbox.setChecked(False)
+        controller.dialog.apply()
+        assert controller.window.settings["typingEffect"] is False
+        loaded = SettingsStore(path)
+        assert loaded.get_config()["subtitle_settings"]["typingEffect"] is False
+        checkbox.setChecked(True)
+        controller.dialog.refresh()
+        assert not checkbox.isChecked()
+    finally:
+        controller.shutdown()
+        controller.window.removeEventFilter(controller)
+        controller.window.close()
+        controller.dialog.close()
+        app.processEvents()
+
+
 def test_reconnect_reports_state():
     app = QApplication.instance() or QApplication([])
     client = NativeSubtitleSseClient("http://host", token="")

@@ -11,6 +11,7 @@ const fontSize = ref(Number(localStorage.getItem('mfw_fontSize') || 28));
 const showOriginal = ref(localStorage.getItem('mfw_showOriginal') !== 'false');
 const showTranslated = ref(localStorage.getItem('mfw_showTranslated') !== 'false');
 const showLatency = ref(localStorage.getItem('mfw_showLatency') !== 'false');
+const typingEffect = ref(localStorage.getItem('mfw_typingEffect') !== 'false');
 const showPanel = ref(false);
 const maxItems = ref(Number(localStorage.getItem('mfw_maxItems') || 100));
 const theme = ref<'auto' | 'dark' | 'light'>((localStorage.getItem('mfw_theme') as any) || 'auto');
@@ -46,7 +47,7 @@ function scrollToBottom(smooth = false) {
 // ─── 打字動畫 ───────────────────────────────────────────
 // 使用 Map 存 timer（非響應式，只用於清理）
 const { subtitles, status, statusText, typingItemIds, hasPendingText, connect, dispose, clearAllTypingTimers } = useSubtitleStream({
-  transport: 'sse', maxItems: () => maxItems.value,
+  transport: 'sse', maxItems: () => maxItems.value, typingEffect,
   queueLatency: false, trimBeforeTyping: true, scrollDuringTyping: false,
   shouldScroll: () => isAutoScroll.value, scrollToBottom,
 });
@@ -78,6 +79,7 @@ function saveSettings() {
   localStorage.setItem('mfw_showOriginal', String(showOriginal.value));
   localStorage.setItem('mfw_showTranslated', String(showTranslated.value));
   localStorage.setItem('mfw_showLatency', String(showLatency.value));
+  localStorage.setItem('mfw_typingEffect', String(typingEffect.value));
   localStorage.setItem('mfw_maxItems', String(maxItems.value));
   localStorage.setItem('mfw_theme', theme.value);
 }
@@ -147,6 +149,10 @@ onUnmounted(() => {
         <label class="setting-toggle">
           <input type="checkbox" v-model="showLatency" @change="saveSettings" />
           <span>顯示 ASR／翻譯處理時間</span>
+        </label>
+        <label class="setting-toggle">
+          <input type="checkbox" v-model="typingEffect" @change="saveSettings" />
+          <span>逐字顯示效果</span>
         </label>
 
         <div class="theme-group">

@@ -14,6 +14,7 @@ const fontSize = ref(Number(localStorage.getItem('dfw_fontSize') || 32));
 const showOriginal = ref(localStorage.getItem('dfw_showOriginal') !== 'false');
 const showTranslated = ref(localStorage.getItem('dfw_showTranslated') !== 'false');
 const showLatency = ref(localStorage.getItem('dfw_showLatency') !== 'false');
+const typingEffect = ref(localStorage.getItem('dfw_typingEffect') !== 'false');
 const latencyColor = ref(localStorage.getItem('dfw_latencyColor') || '#7DD3FC');
 const maxItems = ref(Number(localStorage.getItem('dfw_maxItems') || 100));
 const layout = ref<'bottom' | 'top' | 'side'>(
@@ -52,7 +53,7 @@ function scrollToBottom(smooth = false) {
 
 // ─── SSE 連線 ────────────────────────────────────────────
 const { subtitles, status, statusText, typingItemIds, hasPendingText, connect, dispose, clearAllTypingTimers } = useSubtitleStream({
-  transport: 'sse', maxItems: () => maxItems.value,
+  transport: 'sse', maxItems: () => maxItems.value, typingEffect,
   queueLatency: true, trimBeforeTyping: false, scrollDuringTyping: true,
   shouldScroll: () => isAutoScroll.value, scrollToBottom,
 });
@@ -62,6 +63,7 @@ function saveSettings() {
   localStorage.setItem('dfw_showOriginal', String(showOriginal.value));
   localStorage.setItem('dfw_showTranslated', String(showTranslated.value));
   localStorage.setItem('dfw_showLatency', String(showLatency.value));
+  localStorage.setItem('dfw_typingEffect', String(typingEffect.value));
   localStorage.setItem('dfw_latencyColor', latencyColor.value);
   localStorage.setItem('dfw_maxItems', String(maxItems.value));
   localStorage.setItem('dfw_layout', layout.value);
@@ -185,6 +187,10 @@ function latencyLabel(sub: DesktopSubtitle): string {
           <label class="toggle-row">
             <input type="checkbox" v-model="showLatency" @change="saveSettings" />
             顯示處理延遲
+          </label>
+          <label class="toggle-row">
+            <input type="checkbox" v-model="typingEffect" @change="saveSettings" />
+            逐字顯示效果
           </label>
           <label class="setting-color-row">
             <span>延遲文字顏色</span>

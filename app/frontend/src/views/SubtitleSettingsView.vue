@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue';
+import { ref, onMounted, onUnmounted, watch, computed } from 'vue';
 import { useRoute } from 'vue-router';
 
 const route = useRoute();
@@ -15,6 +15,7 @@ const showTimestamp = ref(true);
 const showLatency = ref(true);
 const position = ref<'top' | 'bottom'>('bottom');
 const autoScroll = ref(true);
+const typingEffect = ref(true);
 const maxDisplayCount = ref(5);
 const mousePassthrough = ref(false);
 
@@ -30,9 +31,16 @@ const backgroundOpacity = ref(5);
 let settingsChannel: BroadcastChannel | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let isHydratingSettings = true;
+let isApplyingNativePassthrough = false;
+let pendingSettings: Partial<ReturnType<typeof buildSettings>> = {};
 
 function onNativePassthroughChanged(event: Event) {
-  mousePassthrough.value = Boolean((event as CustomEvent<boolean>).detail);
+  const enabled = Boolean((event as CustomEvent<boolean>).detail);
+  if (enabled === mousePassthrough.value) return;
+  delete pendingSettings.mousePassthrough;
+  isApplyingNativePassthrough = true;
+  mousePassthrough.value = enabled;
+  isApplyingNativePassthrough = false;
 }
 
 function buildSettings() {
@@ -45,6 +53,7 @@ function buildSettings() {
     showLatency: showLatency.value,
     position: position.value,
     autoScroll: autoScroll.value,
+    typingEffect: typingEffect.value,
     maxDisplayCount: maxDisplayCount.value,
     mousePassthrough: mousePassthrough.value,
     textColor: textColor.value,
@@ -57,14 +66,15 @@ function buildSettings() {
 }
 
 async function saveSettings() {
-  const settings = buildSettings();
-  localStorage.setItem('subtitleSettings', JSON.stringify(settings));
+  if (Object.keys(pendingSettings).length === 0) return;
+  const changes = pendingSettings;
+  pendingSettings = {};
 
   try {
     const response = await fetch('/api/config/subtitle_settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings)
+      body: JSON.stringify(changes)
     });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
@@ -75,15 +85,18 @@ async function saveSettings() {
   }
 }
 
-function scheduleSaveSettings() {
-  const settings = buildSettings();
+function scheduleSaveSettings(
+  settings: ReturnType<typeof buildSettings>,
+  changes: Partial<ReturnType<typeof buildSettings>>,
+) {
+  Object.assign(pendingSettings, changes);
   localStorage.setItem('subtitleSettings', JSON.stringify(settings));
 
   if (settingsChannel) {
     settingsChannel.postMessage(settings);
     console.log('設定已廣播到字幕視窗');
   }
-  (window as any).pyqt?.updateNativeSubtitleSettings?.(JSON.stringify(settings));
+  (window as any).pyqt?.updateNativeSubtitleSettings?.(JSON.stringify(changes));
 
   if (saveTimer !== null) {
     clearTimeout(saveTimer);
@@ -121,6 +134,7 @@ async function loadSettingsFromBackend() {
     showLatency.value = settings.showLatency ?? showLatency.value;
     position.value = settings.position ?? position.value;
     autoScroll.value = settings.autoScroll ?? autoScroll.value;
+    typingEffect.value = settings.typingEffect ?? typingEffect.value;
     maxDisplayCount.value = settings.maxDisplayCount ?? maxDisplayCount.value;
     mousePassthrough.value = settings.mousePassthrough ?? mousePassthrough.value;
     textColor.value = settings.textColor ?? textColor.value;
@@ -160,6 +174,7 @@ onMounted(async () => {
         showLatency.value = settings.showLatency ?? showLatency.value;
         position.value = settings.position ?? position.value;
         autoScroll.value = settings.autoScroll ?? autoScroll.value;
+        typingEffect.value = settings.typingEffect ?? typingEffect.value;
         maxDisplayCount.value = settings.maxDisplayCount ?? maxDisplayCount.value;
         mousePassthrough.value = settings.mousePassthrough ?? mousePassthrough.value;
         textColor.value = settings.textColor ?? textColor.value;
@@ -173,7 +188,6 @@ onMounted(async () => {
       }
     }
   }
-  await nextTick();
   isHydratingSettings = false;
   settingsReady.value = true;
 });
@@ -190,10 +204,15 @@ onUnmounted(() => {
   }
 });
 
-watch([fontSize, fontWeight, showOriginal, showTranslated, showTimestamp, showLatency, position, autoScroll, maxDisplayCount, mousePassthrough, textColor, translatedColor, timestampColor, latencyColor, backgroundColor, backgroundOpacity], () => {
-  if (isHydratingSettings) return;
-  scheduleSaveSettings();
-});
+watch(buildSettings, (settings, previousSettings) => {
+  if (isHydratingSettings || isApplyingNativePassthrough) return;
+  const changes = Object.fromEntries(
+    (Object.keys(settings) as (keyof typeof settings)[])
+      .filter(key => settings[key] !== previousSettings[key])
+      .map(key => [key, settings[key]]),
+  );
+  if (Object.keys(changes).length > 0) scheduleSaveSettings(settings, changes);
+}, { flush: 'sync' });
 
 const activeTab = ref<'display' | 'color'>('display');
 </script>
@@ -309,6 +328,10 @@ const activeTab = ref<'display' | 'color'>('display');
           <label class="flex items-center gap-3 cursor-pointer group">
             <input v-model="autoScroll" type="checkbox" class="w-5 h-5 accent-blue-500" />
             <span class="text-white text-sm group-hover:text-blue-300 transition">自動捲動</span>
+          </label>
+          <label class="flex items-center gap-3 cursor-pointer group">
+            <input v-model="typingEffect" type="checkbox" class="w-5 h-5 accent-blue-500" />
+            <span class="text-white text-sm group-hover:text-blue-300 transition">逐字顯示效果</span>
           </label>
         </div>
       </div>

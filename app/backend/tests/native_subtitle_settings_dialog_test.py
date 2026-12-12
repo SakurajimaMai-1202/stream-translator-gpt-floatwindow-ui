@@ -75,6 +75,25 @@ def test_changes_emit_immediately_and_close_flushes(dialog, config_manager):
     assert saved["showOriginal"] is False
 
 
+def test_typing_effect_checkbox_emits_and_persists_off(dialog, config_manager):
+    spy = QtTest.QSignalSpy(dialog.settingsChanged)
+    checkbox = dialog.findChild(QtWidgets.QCheckBox, "typingEffect")
+    assert checkbox.text() == "逐字顯示效果"
+    assert checkbox.isChecked()
+
+    checkbox.setChecked(False)
+    assert len(spy) == 1
+    assert json.loads(spy[0][0]) == {"typingEffect": False}
+
+    dialog.close()
+    saved = ConfigManager(config_manager.config_path).get_config()["subtitle_settings"]
+    assert saved["typingEffect"] is False
+
+    dialog.reload_from_config()
+    assert not checkbox.isChecked()
+    assert len(spy) == 1
+
+
 def test_reset_emits_defaults_and_persists_after_debounce(dialog, config_manager):
     config_manager.update_section(
         "subtitle_settings", {"fontSize": 48, "backgroundOpacity": 80, "showOriginal": False}

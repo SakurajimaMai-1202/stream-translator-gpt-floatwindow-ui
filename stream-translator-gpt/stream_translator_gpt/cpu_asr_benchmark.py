@@ -8,10 +8,13 @@ import time
 
 BENCH_MODEL_B64 = "CAgSC2Zsb2F0d2luZG93Om4KGAoBQQoBQhIBWSINTWF0TXVsSW50ZWdlchINY3B1X2Fzcl9iZW5jaFoVCgFBEhAKDggCEgoKAxIBTQoDEgFLWhUKAUISEAoOCAMSCgoDEgFLCgMSAU5iFQoBWRIQCg4IBhIKCgMSAU0KAxIBTkIECgAQDQ=="
 
-# Placeholders to be calibrated on the owner's PC, see calibration note.
-REF_BENCH_MEDIAN_MS = {1: 32, 2: 16, 4: 8}
-REF_2B_P95_MS = {1: 2400, 2: 1200, 4: 600}
-REF_NANO_P95_MS = {1: 960, 2: 480, 4: 240}
+# Calibrated 2026-12-12 on the owner's PC (32 logical cores) with the CPU sidecar runtime
+# (sherpa-onnx 2.0.4, onnxruntime 1.27): 120 Japanese stream segments cut by the app's VAD
+# (6 s max), p95 of per-segment decode time. Bench values are the mean of the three runs at
+# each thread count. ASR time does not scale linearly with threads, so keep one row per count.
+REF_BENCH_MEDIAN_MS = {1: 2.458, 2: 1.246, 4: 0.690}
+REF_2B_P95_MS = {1: 603, 2: 407, 4: 326}
+REF_NANO_P95_MS = {1: 269, 2: 182, 4: 153}
 
 
 def _thread_count():

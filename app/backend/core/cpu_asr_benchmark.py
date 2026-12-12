@@ -10,7 +10,8 @@ from backend.core.translator import _build_source_python_command
 
 COHERE = "CohereLabs/cohere-transcribe-2.0"
 NANO = COHERE + "-nano"
-RAM_NEED_2B_BYTES = 4 * 1024**3  # Placeholder pending calibration.
+# Cohere 2B int8 peaked at 2.4 GB working set / 3.2 GB commit in the 2026-12-12 calibration.
+RAM_NEED_2B_BYTES = int(3.5 * 1024**3)
 PREFIX = "__ST_CPU_BENCHMARK__ "
 _lock = threading.Lock()
 _cached = None

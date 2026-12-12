@@ -2,6 +2,7 @@ import json
 import queue
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -484,3 +485,174 @@ def test_cjk_overlap_inside_previous_segment_is_kept():
     assert segmenter._prepare(first) is first
     assert segmenter._prepare(second) is second
     assert second.transcript == "新しいゲームを始めます"
+
+
+def test_fixed_term_normalization_shadow_preserves_raw_rejection():
+    from stream_translator_gpt.translation_policy import validate_translation
+
+    request = TranslationRequest(segment_id=1, source_text="Alice is here",
+                                 glossary={"Alice": "ALICE"}, target_language="English")
+    output = "Ａlice is here now"
+    baseline = validate_translation(request, output)
+    events = []
+
+    assert validate_translation(request, output, shadow_events=events) == baseline
+    assert "fixed_term_missing" in [issue.code for issue in baseline]
+    assert events == [{"event": "fixed_term_normalization_mismatch", "term": "ALICE"}]
+    events.clear()
+    validate_translation(request, "ALICE is here now", shadow_events=events)
+    validate_translation(request, "Bob is here now", shadow_events=events)
+    assert events == []
+
+
+def test_attempt_logs_length_and_long_repetition_without_changing_output(
+        monkeypatch, tmp_path, capsys):
+    normal_output = "abcdefg" * 2
+    repeated_output = "abcdefg" * 3
+    responses = iter([(repeated_output, "length"), (normal_output, "stop")])
+
+    def create(**kwargs):
+        content, reason = next(responses)
+        choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=reason)
+        return SimpleNamespace(choices=[choice])
+
+    fake_client = SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: fake_client)
+    monkeypatch.setattr("httpx.Client", lambda **kwargs: None)
+    monkeypatch.setenv("STREAM_TRANSLATOR_REQUEST_LOG", "1")
+    monkeypatch.setenv("STREAM_TRANSLATOR_LOG_DIR", str(tmp_path))
+    client = LLMClient("GPT", "custom", "Translate", 0, None, False,
+                       provider="openai_compatible", api_key="test-key", output_format="text")
+    task = _task(1)
+
+    client.translate(task)
+    assert task.translation == repeated_output
+    assert not task.translation_failed
+    client.translate(task)
+    assert task.translation == normal_output
+    client.close()
+
+    log = (tmp_path / "translation_requests.jsonl").read_text(encoding="utf-8")
+    first, second = map(json.loads, log.splitlines())
+    assert first["shadow_events"] == [
+        {"event": "finish_reason_length", "source_length": 8, "output_length": 21, "ratio": 21 / 8},
+        {"event": "long_repetition_shadow"},
+    ]
+    assert "shadow_events" not in second
+    assert first["validation"] == []
+    assert "test-key" not in log and repeated_output not in log
+    captured = capsys.readouterr()
+    assert "Translation shadow diagnostics" not in captured.out
+    assert captured.err.splitlines() == [_shadow_summary(length=1, repetition=1)]
+
+
+def test_llm_client_reuses_and_closes_gemini_client(monkeypatch):
+    from google import genai
+
+    created = []
+    closed = []
+
+    def make_client(**kwargs):
+        created.append(kwargs)
+        return SimpleNamespace(
+            models=SimpleNamespace(generate_content=lambda **kwargs: SimpleNamespace(
+                text="Hello",
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="MAX_TOKENS"))],
+            )),
+            close=lambda: closed.append(True),
+        )
+
+    monkeypatch.setattr(genai, "Client", make_client)
+    monkeypatch.setattr("stream_translator_gpt.llm_translator.ApiKeyPool.use_google_api", lambda: None)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    client = LLMClient("Gemini", "gemini-2.5-flash", "Translate", 0, None, False,
+                       gemini_base_url="https://example.test", output_format="text")
+
+    for segment_id, api_key in enumerate(("test-key", "test-key", "", ""), start=1):
+        monkeypatch.setenv("GOOGLE_API_KEY", api_key)
+        task = _task(segment_id)
+        client.translate(task)
+        assert task.translation == "Hello"
+        assert not task.translation_failed
+        assert task._attempt_finish_reason == "MAX_TOKENS"
+        assert task._attempt_shadow_events == [
+            {"event": "finish_reason_length", "source_length": 8, "output_length": 5, "ratio": 5 / 8},
+        ]
+
+    http_options = {"base_url": "https://example.test", "timeout": 30000}
+    assert created == [{"api_key": "test-key", "http_options": http_options},
+                       {"api_key": "", "http_options": http_options}]
+    client.close()
+    assert closed == [True, True]
+    assert not client._gemini_clients
+
+
+def _shadow_summary(length=0, repetition=0):
+    return ("[INFO] Translation shadow diagnostics fixed_term_normalization_mismatch=0 "
+            f"finish_reason_length={length} long_repetition_shadow={repetition}")
+
+
+def test_shadow_summary_is_cumulative_and_precedes_end_of_stream(monkeypatch, capsys):
+    client = LLMClient("GPT", "custom", "Translate", 0, None, False,
+                       provider="openai_compatible", api_key="test-key", output_format="text")
+
+    def translate(client, task):
+        task.translation = "Hello"
+        task._attempt_shadow_events.append({"event": "finish_reason_length"})
+
+    def unexpected_close():
+        raise AssertionError("The live translator must leave the client open")
+
+    monkeypatch.setattr(client, "provider_adapter", SimpleNamespace(translate=translate))
+    monkeypatch.setattr(client, "close", unexpected_close)
+    monkeypatch.setattr("stream_translator_gpt.llm_translator.request_log.log_attempt", lambda *args: None)
+
+    for segment_id in range(1, 402):
+        client.translate(_task(segment_id))
+    captured = capsys.readouterr()
+    assert "Translation shadow diagnostics" not in captured.out
+    assert captured.err.splitlines() == [_shadow_summary(length=200), _shadow_summary(length=400)]
+
+    class OutputQueue(queue.SimpleQueue):
+        def put(self, task):
+            if task is None:
+                captured = capsys.readouterr()
+                assert "Translation shadow diagnostics" not in captured.out
+                assert captured.err.splitlines() == [_shadow_summary(length=401)]
+            super().put(task)
+
+    incoming = queue.SimpleQueue()
+    outgoing = OutputQueue()
+    incoming.put(None)
+    ParallelTranslator(client, timeout=0, retry_if_translation_fails=False).loop(incoming, outgoing)
+    assert outgoing.get_nowait() is None
+
+
+def test_long_repetition_ignores_units_without_letters():
+    from stream_translator_gpt.translation_policy import has_long_repetition
+
+    assert not has_long_repetition("♪" * 24)
+    assert not has_long_repetition("─" * 30)
+    assert not has_long_repetition("0123 !_" * 4)
+    assert has_long_repetition("─" * 30 + "abcdefg" * 3)
+
+
+def test_fixed_term_shadow_preserves_short_circuit_with_malformed_target(monkeypatch):
+    from stream_translator_gpt import translation_policy
+
+    # Inject the malformed match here because earlier validation uses str.replace.
+    monkeypatch.setattr(translation_policy, "_matching_glossary",
+                        lambda *args: {"Alice": "ALICE", "Bob": ["BOB"]})
+    request = TranslationRequest(segment_id=1, source_text="Alice met Bob",
+                                 glossary={"Alice": "ALICE", "Bob": "BOB"},
+                                 target_language="English")
+    validate_translation = translation_policy.validate_translation
+    output = "Ａlice is here now"
+    baseline = validate_translation(request, output)
+    events = []
+
+    assert validate_translation(request, output, shadow_events=events) == baseline
+    assert "fixed_term_missing" in [issue.code for issue in baseline]
+    assert events == [{"event": "fixed_term_normalization_mismatch", "term": "ALICE"}]

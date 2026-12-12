@@ -6,6 +6,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from .translation_glossary_auditor import _normalize as _normalize_glossary_text
+
 
 @dataclass(frozen=True)
 class TranslationCapabilities:
@@ -592,9 +594,20 @@ def max_run(text: str) -> int:
     return longest
 
 
+_LONG_REPETITION_PATTERNS = tuple(
+    re.compile(r"(?![\W\d_]{%d})(.{%d})\1{2}" % (size, size), re.DOTALL)
+    for size in range(7, 31)
+)
+
+
+def has_long_repetition(translation: str) -> bool:
+    return any(pattern.search(translation) for pattern in _LONG_REPETITION_PATTERNS)
+
+
 def validate_translation(request: TranslationRequest, translation: str,
                          history: tuple[tuple[str, str], ...] = (),
-                         normalize_output=None, raw_translation=None) -> tuple[ValidationIssue, ...]:
+                         normalize_output=None, raw_translation=None, *,
+                         shadow_events=None) -> tuple[ValidationIssue, ...]:
     from .hy_mt2_output_validation import repeats_previous_translation
     issues = []
     if not str(translation or "").strip():
@@ -703,8 +716,20 @@ def validate_translation(request: TranslationRequest, translation: str,
                     for marker in ("／", " / "))):
         if not any(issue.code == "context_echo_rejected" for issue in issues):
             issues.append(ValidationIssue("context_echo_rejected"))
-    if any(target not in translation for target in _matching_glossary(request.source_text, request.glossary or {}, len(request.glossary or {})).values() if target):
+    glossary = request.glossary or {}
+    targets = _matching_glossary(request.source_text, glossary, len(glossary)).values()
+    if any(target not in translation for target in targets if target):
         issues.append(ValidationIssue("fixed_term_missing"))
+        if shadow_events is not None:
+            normalized_translation = _normalize_glossary_text(translation)
+            missing_strings = (
+                target for target in targets
+                if isinstance(target, str) and target and target not in translation
+            )
+            for target in dict.fromkeys(missing_strings):
+                normalized_target = _normalize_glossary_text(target)
+                if normalized_target and normalized_target in normalized_translation:
+                    shadow_events.append({"event": "fixed_term_normalization_mismatch", "term": target})
     elements = [element for element in request.preserve_elements if element and element in request.source_text]
     if any(translation.count(e) != request.source_text.count(e) for e in elements):
         issues.append(ValidationIssue("preserve_element_changed"))

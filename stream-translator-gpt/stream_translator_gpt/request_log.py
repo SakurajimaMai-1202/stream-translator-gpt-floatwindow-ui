@@ -135,6 +135,9 @@ def log_attempt(client, task, attempt_ms):
                       finish_reason=task._attempt_finish_reason, validation=validation,
                       failed=bool(task.translation_failed),
                       error=validation[0] if validation else getattr(task, "_attempt_error", None))
+        shadow_events = getattr(task, "_attempt_shadow_events", ())
+        if shadow_events:
+            record["shadow_events"] = shadow_events
         if validation:
             record["source"] = str(task.transcript or "")[:300]
             raw_output = _loggable_raw_output(client, task, validation, str(task._attempt_raw_output or ""))

@@ -5,7 +5,7 @@ import queue
 import threading
 import time
 
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 
 from .common import TranslationTask, LoopWorkerBase, ApiKeyPool, INFO
@@ -18,6 +18,7 @@ from .translation_policy import (
     resolve_model_family,
     resolve_output_format,
     validate_translation,
+    has_long_repetition,
     residual_kana_runs,
     residual_kana_share,
     localize_residual_kana,
@@ -244,7 +245,11 @@ class LLMClient():
         self.history_pairs = deque(maxlen=max(3 if self.family_optimizer_enabled else 0, history_size))
         self._history_lock = threading.Lock()
         self._openai_clients = {}
-        self._openai_clients_lock = threading.Lock()
+        self._gemini_clients = {}
+        self._clients_lock = threading.Lock()
+        self._shadow_counts = Counter()
+        self._shadow_counts_lock = threading.RLock()
+        self._shadow_attempts = 0
         print(
             f"{INFO}Translation policy: provider={provider}, family={self.model_family}, "
             f"format={self.output_format}, max_tokens={self.max_output_tokens}"
@@ -318,11 +323,22 @@ class LLMClient():
 
     def close(self):
         """Close this client's cached transports after its owner has finished."""
-        with self._openai_clients_lock:
-            clients = tuple(self._openai_clients.values())
+        with self._clients_lock:
+            clients = (*self._openai_clients.values(), *self._gemini_clients.values())
             self._openai_clients.clear()
+            self._gemini_clients.clear()
+        self.print_shadow_summary()
         for client in clients:
-            client.close()
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
+
+    def print_shadow_summary(self):
+        with self._shadow_counts_lock:
+            counts = " ".join(f"{event}={self._shadow_counts[event]}" for event in (
+                "fixed_term_normalization_mismatch", "finish_reason_length", "long_repetition_shadow",
+            ))
+            print(f"[INFO] Translation shadow diagnostics {counts}", file=sys.stderr, flush=True)
 
     def translate_preview(self, text: str, context=None, diagnostic_glossary=None):
         import re
@@ -431,6 +447,9 @@ class LLMClient():
     def _validate_hy_mt2_output(self, task: TranslationTask, raw_translation=None) -> str | None:
         # Preserve the pre-validation token cleanup without converting leak markers.
         task.translation = strip_unknown_token(task.translation)
+        shadow_events = getattr(task, "_attempt_shadow_events", None)
+        if shadow_events is not None and has_long_repetition(task.translation or ""):
+            shadow_events.append({"event": "long_repetition_shadow"})
         if not self.family_optimizer_enabled:
             if not (task.translation or "").strip():
                 task._attempt_validation = ("empty_output",)
@@ -448,7 +467,7 @@ class LLMClient():
                 history = tuple(self.history_pairs)
             reasons = tuple(issue.code for issue in validate_translation(request, task.translation, history,
                 normalize_output=lambda text: normalize_translation_output(text, self.translation_target_language),
-                raw_translation=raw_translation))
+                raw_translation=raw_translation, shadow_events=shadow_events))
         task._attempt_validation = reasons
         task.translation_validation_reasons = reasons
         if not reasons:
@@ -522,7 +541,7 @@ class LLMClient():
             ApiKeyPool.use_openai_api()
         api_key = self.api_key if self.api_key is not None else os.environ.get("OPENAI_API_KEY")
         client_key = api_key or ""
-        with self._openai_clients_lock:
+        with self._clients_lock:
             client = self._openai_clients.get(client_key)
             if client is None:
                 client = OpenAI(
@@ -588,6 +607,7 @@ class LLMClient():
             finish_reason = getattr(completion.choices[0], 'finish_reason', None)
             usage = getattr(completion, 'usage', None)
             translation_task._attempt_finish_reason = finish_reason
+            self._record_truncation_shadow(translation_task, raw_content)
             translation_task.translation_prompt_tokens = getattr(usage, 'prompt_tokens', None)
             translation_task.translation_completion_tokens = getattr(usage, 'completion_tokens', None)
             message = completion.choices[0].message
@@ -699,7 +719,13 @@ class LLMClient():
         if self.gemini_base_url:
             http_options['base_url'] = self.gemini_base_url
 
-        client = genai.Client(api_key=os.environ.get("GOOGLE_API_KEY"), http_options=http_options)
+        api_key = os.environ.get("GOOGLE_API_KEY")
+        client_key = (api_key, self.gemini_base_url, http_options["timeout"], self.proxy)
+        with self._clients_lock:
+            client = self._gemini_clients.get(client_key)
+            if client is None:
+                client = genai.Client(api_key=api_key, http_options=http_options)
+                self._gemini_clients[client_key] = client
 
         prepared = self._prepare_prompt(translation_task)
         messages = [{'role': 'user', 'parts': [{'text': prepared.user_content}]}]
@@ -729,6 +755,7 @@ class LLMClient():
             translation_task.translation_prompt_tokens = getattr(usage, "prompt_token_count", None)
             translation_task.translation_completion_tokens = getattr(usage, "candidates_token_count", None)
             translation_task._attempt_raw_output = response.text
+            self._record_truncation_shadow(translation_task, translation_task._attempt_raw_output)
             translation_task.translation = parse_translation_output(response.text, prepared.output_format)
             self._validate_hy_mt2_output(translation_task, response.text)
             translation_task.translation = normalize_translation_output(
@@ -741,6 +768,20 @@ class LLMClient():
         if not getattr(translation_task, "_translation_expired", False):
             self._append_history_message(translation_task.transcript, translation_task.translation)
 
+    @staticmethod
+    def _record_truncation_shadow(task: TranslationTask, raw_output):
+        shadow_events = getattr(task, "_attempt_shadow_events", None)
+        if shadow_events is None or task._attempt_finish_reason not in ("length", "MAX_TOKENS"):
+            return
+        source_length = len(task.transcript or "")
+        output_length = len(raw_output) if isinstance(raw_output, str) else 0
+        shadow_events.append({
+            "event": "finish_reason_length",
+            "source_length": source_length,
+            "output_length": output_length,
+            "ratio": output_length / source_length if source_length else None,
+        })
+
     def translate(self, translation_task: TranslationTask):
         llm_started_at = time.perf_counter()
         first_attempt = translation_task._llm_first_started_at is None
@@ -752,6 +793,7 @@ class LLMClient():
             if getattr(translation_task, "_llm_retry_started_at", None) is None:
                 translation_task._llm_retry_started_at = llm_started_at
         translation_task._attempt_validation = ()
+        translation_task._attempt_shadow_events = []
         translation_task._attempt_raw_output = None
         translation_task._attempt_prompt_text = ""
         translation_task._attempt_finish_reason = None
@@ -782,6 +824,11 @@ class LLMClient():
             retry_started_at = getattr(translation_task, "_llm_retry_started_at", None)
             if retry_started_at is not None:
                 translation_task.translation_retry_ms = (translation_task.latency_trace.translation_finished_at - retry_started_at) * 1000
+            with self._shadow_counts_lock:
+                self._shadow_counts.update(event["event"] for event in translation_task._attempt_shadow_events)
+                self._shadow_attempts += 1
+                if self._shadow_attempts % 200 == 0:
+                    self.print_shadow_summary()
             try:
                 request_log.log_attempt(self, translation_task, (translation_task.latency_trace.translation_finished_at - llm_started_at) * 1000)
             except Exception:
@@ -950,6 +997,9 @@ class ParallelTranslator(LoopWorkerBase):
                 active_count += 1
 
             if input_complete and not pending_input and not self.processing_queue:
+                print_summary = getattr(self.llm_client, "print_shadow_summary", None)
+                if print_summary is not None:
+                    print_summary()
                 output_queue.put(None)
                 break
 

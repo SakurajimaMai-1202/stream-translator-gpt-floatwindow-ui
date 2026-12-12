@@ -833,6 +833,7 @@ class ModelDownloadManager:
     @staticmethod
     def _legacy_directory_size(path: Path, *, reject_links=False) -> int:
         size = 0
+        root = path.resolve(strict=True) if reject_links else None
         pending = [path]
         while pending:
             directory = pending.pop()
@@ -842,7 +843,17 @@ class ModelDownloadManager:
                 for entry in entries:
                     info = entry.stat(follow_symlinks=False)
                     if _is_link(info):
-                        if reject_links:
+                        # HF snapshots reference blobs already counted as regular files.
+                        if root is None:
+                            continue
+                        if (not stat.S_ISLNK(info.st_mode)
+                                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_DIRECTORY):
+                            raise _LegacyLinkError
+                        try:
+                            target = Path(os.path.realpath(entry.path, strict=True))
+                        except OSError as exc:
+                            raise _LegacyLinkError from exc
+                        if not target.is_relative_to(root) or not target.is_file():
                             raise _LegacyLinkError
                     elif stat.S_ISDIR(info.st_mode):
                         pending.append(Path(entry.path))
@@ -911,6 +922,7 @@ class ModelDownloadManager:
             try:
                 _check_legacy_directory(storage, tombstone)
                 self._legacy_directory_size(tombstone, reject_links=True)
+                # rmtree unlinks snapshot symlinks without following them to their targets.
                 shutil.rmtree(tombstone)
                 result["status"] = "deleted"
             except (OSError, ValueError, RuntimeError):

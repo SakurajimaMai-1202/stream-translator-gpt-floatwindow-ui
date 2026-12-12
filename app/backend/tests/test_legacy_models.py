@@ -80,6 +80,45 @@ def test_refuse_linked_model_or_cache(manager, tmp_path, name):
     assert link.is_dir()
 
 
+def snapshot_link(model, target):
+    snapshot = model / "snapshots" / "x"
+    snapshot.mkdir(parents=True)
+    try:
+        os.symlink(target, snapshot / "model.bin")
+    except PermissionError as exc:
+        pytest.skip(str(exc))
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip(str(exc))
+        raise
+
+
+def test_hf_snapshot_counts_blob_once_and_deletes(manager, tmp_path):
+    model = tmp_path / HF_PATH
+    (model / "blobs").mkdir(parents=True)
+    (model / "blobs" / "abc").write_bytes(b"123")
+    snapshot_link(model, os.path.join("..", "..", "blobs", "abc"))
+
+    item, = manager.list_legacy_models()
+    assert item["id"] == HF
+    assert item["size_bytes"] == 3
+    assert not item["manual_only"]
+    assert manager.delete_legacy_models([HF])[0]["status"] == "deleted"
+    assert not list(model.parent.iterdir())
+
+
+def test_refuse_snapshot_link_outside_model(manager, tmp_path):
+    model = tmp_path / HF_PATH
+    outside = model.with_name(model.name + "-extra") / "weights"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"keep")
+    snapshot_link(model, outside)
+
+    assert manager.delete_legacy_models([HF])[0]["status"] == "error"
+    assert (model / "snapshots" / "x" / "model.bin").is_symlink()
+    assert outside.read_bytes() == b"keep"
+
+
 def test_size_skips_nested_links(manager, tmp_path):
     model = tmp_path / HF_PATH
     model.mkdir(parents=True)

@@ -5,7 +5,7 @@ import { useSettingsTabBindings } from '../../composables/settings/settingsConte
 import { asrEngineLabel } from '../../utils/asrModelLabels';
 const WhisperFilterSettings = defineAsyncComponent(() => import('../WhisperFilterSettings.vue'));
 const {
-  asrComputeBackendLocked, asrComputeBackendOptions, canUseFasterWhisper, canUseFasterWhisperSimul, canUseFunAsr, canUseOpenAiAsr, canUseParakeet, canUseQwen3Asr, canUseSenseVoice, canUseSimulStreaming, cpuAsrRuntimeAvailable, effectiveAsrComputeBackend, effectiveAsrRuntimeLabel, funAsrModelOptions, ignoredRuntimeDevices, isAsrEngineSelected, isSherpaOnnxMode, isTranscriptionLanguageLocked, localConfig, packageProfileLabel, parakeetDecodingOptions, parakeetModelOptions, qwen3AsrModelOptions, qwen3DtypeOptions, runtimeCapabilities, runtimeDeviceLine, runtimeDevicePolicyOptions, runtimeDiagnosticNotice, runtimeSelection, runtimeStatus, runtimeStatusLabel, selectAsrEngine, selectedRuntimeDevice, senseVoiceModelOptions, store, testOpenAiAsrConnection, testingGpt, transcriptionLanguageOptions, whisperModelSelectOptions
+  asrComputeBackendLocked, asrComputeBackendOptions, canUseOpenAiAsr, canUseParakeet, canUseQwen3Asr, canUseSenseVoice, cpuAsrRuntimeAvailable, effectiveAsrComputeBackend, effectiveAsrRuntimeLabel, ignoredRuntimeDevices, isAsrEngineSelected, isSherpaOnnxMode, isTranscriptionLanguageLocked, localConfig, packageProfileLabel, parakeetDecodingOptions, parakeetModelOptions, qwen3AsrModelOptions, qwen3DtypeOptions, runtimeCapabilities, runtimeDeviceLine, runtimeDevicePolicyOptions, runtimeDiagnosticNotice, runtimeSelection, runtimeStatus, runtimeStatusLabel, selectAsrEngine, selectedRuntimeDevice, senseVoiceModelOptions, store, testOpenAiAsrConnection, testingGpt, transcriptionLanguageOptions
 } = useSettingsTabBindings();
 </script>
 
@@ -100,7 +100,6 @@ const {
                     </template>
                     <template v-else>
                       <div class="text-white/80">Qwen3 dtype: <span class="text-cyan-200">{{ runtimeCapabilities?.qwen3_default_dtype || '-' }}</span></div>
-                      <div class="text-white/80">{{ asrEngineLabel('faster-whisper') }}: <span class="text-cyan-200">{{ runtimeCapabilities?.faster_whisper_status || '-' }}</span></div>
                       <div class="text-white/80">{{ asrEngineLabel('sensevoice') }}: <span class="text-cyan-200">{{ runtimeCapabilities?.sensevoice_status || '-' }}</span></div>
                       <div class="text-white/80">{{ asrEngineLabel('parakeet-ctc-ja') }}: <span class="text-cyan-200">{{ runtimeCapabilities?.parakeet_status || '-' }}</span></div>
                     </template>
@@ -122,47 +121,21 @@ const {
               </div>
             </div>
 
-            <!-- Whisper 引擎模式選擇 (移到最上面) -->
+            <!-- 轉錄引擎選擇 -->
             <div class="bg-white/5 rounded-xl p-4 border border-white/10">
               <h3 class="text-lg font-semibold text-blue-300 mb-4">🎯 轉錄引擎</h3>
               <p class="text-white/60 text-sm mb-4">
                 <template v-if="isSherpaOnnxMode">目前為 Sherpa-ONNX CPU 模式；下列引擎會載入各自的 INT8 ONNX bundle，GPU 專屬選項會停用。</template>
-                <template v-else>GPU 原生模式會依套件能力提供引擎；Faster-Whisper 可搭配 SimulStreaming 使用。</template>
+                <template v-else>GPU 原生模式會依套件能力提供引擎。</template>
               </p>
               <div class="space-y-3">
-                <label
-                  @click.prevent="canUseFasterWhisper && selectAsrEngine('faster_whisper')"
-                  :class="['flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/10 transition', canUseFasterWhisper ? 'cursor-pointer hover:bg-white/10' : 'opacity-45 cursor-not-allowed']"
-                >
-                  <input :checked="isAsrEngineSelected('faster_whisper')" :disabled="!canUseFasterWhisper" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
-                  <div class="flex-1">
-                    <span class="text-white font-medium">使用 {{ asrEngineLabel('faster-whisper') }}</span>
-                    <p class="text-white/50 text-sm mt-1">
-                      使用優化過的 Faster-Whisper 引擎,提升轉錄速度。
-                      <br />✨ 與 SimulStreaming 組合:作為編碼器提供更高效能
-                    </p>
-                  </div>
-                </label>
+
 
                 <label
-                  @click.prevent="(canUseSimulStreaming || canUseFasterWhisperSimul) && selectAsrEngine('simul_streaming')"
-                  :class="['flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/10 transition', (canUseSimulStreaming || canUseFasterWhisperSimul) ? 'cursor-pointer hover:bg-white/10' : 'opacity-45 cursor-not-allowed']"
-                >
-                  <input :checked="isAsrEngineSelected('simul_streaming')" :disabled="!canUseSimulStreaming && !canUseFasterWhisperSimul" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
-                  <div class="flex-1">
-                    <span class="text-white font-medium">使用 {{ asrEngineLabel('simul-streaming') }}</span>
-                    <p class="text-white/50 text-sm mt-1">
-                      使用 SimulStreaming 進行即時串流轉錄,降低延遲。
-                      <br />✨ 與 Faster-Whisper 組合:使用 Faster-Whisper 作為編碼器
-                    </p>
-                  </div>
-                </label>
-
-                <label
-                  @click.prevent="canUseOpenAiAsr && selectAsrEngine('openai')"
+                  @click.prevent="canUseOpenAiAsr && selectAsrEngine('openai-api')"
                   :class="['flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/10 transition', canUseOpenAiAsr ? 'cursor-pointer hover:bg-white/10' : 'opacity-45 cursor-not-allowed']"
                 >
-                  <input :checked="isAsrEngineSelected('openai')" :disabled="!canUseOpenAiAsr" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
+                  <input :checked="isAsrEngineSelected('openai-api')" :disabled="!canUseOpenAiAsr" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
                   <div class="flex-1">
                     <span class="text-white font-medium">使用 {{ asrEngineLabel('openai-api') }}</span>
                     <p class="text-white/50 text-sm mt-1">
@@ -173,10 +146,10 @@ const {
                 </label>
 
                 <label
-                  @click.prevent="canUseQwen3Asr && selectAsrEngine('qwen3')"
+                  @click.prevent="canUseQwen3Asr && selectAsrEngine('qwen3-asr')"
                   :class="['flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/10 transition', canUseQwen3Asr ? 'cursor-pointer hover:bg-white/10' : 'opacity-45 cursor-not-allowed']"
                 >
-                  <input :checked="isAsrEngineSelected('qwen3')" :disabled="!canUseQwen3Asr" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
+                  <input :checked="isAsrEngineSelected('qwen3-asr')" :disabled="!canUseQwen3Asr" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
                   <div class="flex-1">
                     <span class="text-white font-medium">使用 {{ asrEngineLabel('qwen3-asr') }}</span>
                     <p class="text-white/50 text-sm mt-1">
@@ -200,29 +173,16 @@ const {
                   </div>
                 </label>
 
-                <label
-                  @click.prevent="canUseFunAsr && selectAsrEngine('fun_asr')"
-                  :class="['flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/10 transition', canUseFunAsr ? 'cursor-pointer hover:bg-white/10' : 'opacity-45 cursor-not-allowed']"
-                >
-                  <input :checked="isAsrEngineSelected('fun_asr')" :disabled="!canUseFunAsr" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
-                  <div class="flex-1">
-                    <span class="text-white font-medium">使用 {{ asrEngineLabel('fun-asr-nano') }}</span>
-                    <p class="text-white/50 text-sm mt-1">
-                      <template v-if="isSherpaOnnxMode">Sherpa-ONNX INT8 CPU bundle，支援中英日與中文方言；目前不提供時間戳。</template>
-                      <template v-else>可選中英日／中文方言版或 31 語言 MLT 版；目前採分段轉錄且不提供時間戳。</template>
-                    </p>
-                  </div>
-                </label>
 
                 <label
-                  @click.prevent="canUseParakeet && selectAsrEngine('parakeet')"
+                  @click.prevent="canUseParakeet && selectAsrEngine('parakeet-ctc-ja')"
                   :class="['flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/10 transition', canUseParakeet ? 'cursor-pointer hover:bg-white/10' : 'opacity-45 cursor-not-allowed']"
                 >
-                  <input :checked="isAsrEngineSelected('parakeet')" :disabled="!canUseParakeet" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
+                  <input :checked="isAsrEngineSelected('parakeet-ctc-ja')" :disabled="!canUseParakeet" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
                   <div class="flex-1">
                     <span class="text-white font-medium">使用 {{ asrEngineLabel('parakeet-ctc-ja') }}</span>
                     <p class="text-white/50 text-sm mt-1">
-                      <template v-if="isSherpaOnnxMode">用 CPU 執行，不需要 NVIDIA 顯示卡。可選 Parakeet 25 語言版、日文版，或日文較準確的 Haas。</template>
+                      <template v-if="isSherpaOnnxMode">用 CPU 執行，不需要 NVIDIA 顯示卡。可選 Parakeet 25 語言版、Haas 日文模型，或多語 Cohere 2B／Nano。</template>
                       <template v-else>CUDA 實驗性離線 ASR；官方模型透過 NVIDIA NeMo 執行。</template>
                     </p>
                   </div>
@@ -234,10 +194,6 @@ const {
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div>
                 <label class="block text-white/70 font-semibold mb-2">轉錄模型</label>
-                <!-- Whisper 模型選擇 -->
-                <UiSelect v-if="!localConfig.transcription.use_qwen3_asr && !localConfig.transcription.use_openai_transcription_api && !localConfig.transcription.use_sensevoice_asr && !localConfig.transcription.use_fun_asr && !localConfig.transcription.use_nemo_asr"
-                  v-model="localConfig.transcription.model"
-                  :options="whisperModelSelectOptions" />
                 <div v-if="localConfig.transcription.use_openai_transcription_api" class="md:col-span-2 bg-gradient-to-br from-emerald-500/10 to-blue-500/10 rounded-xl p-5 border border-emerald-500/20">
                   <h3 class="text-lg font-semibold text-emerald-300 mb-2">OpenAI 雲端語音轉錄</h3>
                   <p class="text-white/60 text-sm mb-4">音訊會上傳至 OpenAI Transcription API 進行語音辨識。這組金鑰只供 ASR 使用，不會提供給 GPT 或 Gemini 翻譯；雲端轉錄可能產生 API 費用。</p>
@@ -251,7 +207,7 @@ const {
                   <p class="text-white/45 text-xs mt-2">若同時使用 OpenAI GPT 翻譯，請到「翻譯選項」另外輸入翻譯金鑰。</p>
                 </div>
                 <!-- OpenAI 模型選擇 -->
-                <input v-else-if="localConfig.transcription.use_openai_transcription_api" 
+                <input v-else-if="localConfig.transcription.use_openai_transcription_api"
                   v-model="localConfig.transcription.openai_transcription_model" 
                   type="text" 
                   placeholder="whisper-1"
@@ -259,16 +215,13 @@ const {
                 <UiSelect v-else-if="localConfig.transcription.use_sensevoice_asr"
                   v-model="localConfig.transcription.sensevoice_model"
                   :options="senseVoiceModelOptions" />
-                <UiSelect v-else-if="localConfig.transcription.use_fun_asr"
-                  v-model="localConfig.transcription.fun_asr_model"
-                  :options="funAsrModelOptions" />
                 <UiSelect v-else-if="localConfig.transcription.use_nemo_asr"
                   v-model="localConfig.transcription.nemo_asr_model"
                   :options="parakeetModelOptions" />
                 <div v-if="localConfig.transcription.use_nemo_asr && !isSherpaOnnxMode" class="mt-4">
                   <label class="block text-white/70 font-semibold mb-2">解碼器</label>
                   <UiSelect v-model="localConfig.transcription.nemo_asr_decoding" :options="parakeetDecodingOptions" />
-                  <p class="text-white/45 text-xs mt-2">TDT 為官方預設；CTC 保留作相容或比較用途。模型語言會依英文／日文模型自動綁定。</p>
+                  <p class="text-white/45 text-xs mt-2">Parakeet v3 預設使用 TDT 解碼。</p>
                 </div>
                 <!-- Qwen3-ASR 模型選擇 (下拉選單) -->
                 <UiSelect v-else-if="localConfig.transcription.use_qwen3_asr"
@@ -307,7 +260,6 @@ const {
                 <p class="text-white/40 text-xs mt-2">
                   <span v-if="localConfig.transcription.use_qwen3_asr">1.7B 模型準確度更高,0.6B 模型速度更快</span>
                   <span v-else-if="localConfig.transcription.use_openai_transcription_api">OpenAI 轉錄模型</span>
-                  <span v-else>Whisper 本地模型</span>
                 </p>
               </div>
 

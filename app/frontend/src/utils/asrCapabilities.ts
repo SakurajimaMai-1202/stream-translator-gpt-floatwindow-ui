@@ -3,8 +3,72 @@ import type { UiSelectOption } from '../components/UiSelect.vue';
 
 export const HAAS_MODEL_ID = 'oboroge0/Haas-ja-v1.0-onnx-quantized';
 
-export const COHERE_MODEL_IDS = ['CohereLabs/cohere-transcribe-2.0'];
+export const COHERE_2B_MODEL_ID = 'CohereLabs/cohere-transcribe-2.0';
+export const COHERE_NANO_MODEL_ID = 'CohereLabs/cohere-transcribe-2.0-nano';
+export const COHERE_MODEL_IDS = [COHERE_2B_MODEL_ID, COHERE_NANO_MODEL_ID];
+
+export const QWEN_ASR_MODELS = ['Qwen/Qwen3-ASR-1.7B', 'Qwen/Qwen3-ASR-0.6B'];
+export const SENSEVOICE_MODEL_ID = 'iic/SenseVoiceSmall';
+export const PARAKEET_V3_MODEL_ID = 'nvidia/parakeet-tdt-0.6b-v3';
+export const LOCAL_ASR_ENGINES = ['qwen3-asr', 'sensevoice', 'parakeet-ctc-ja'];
 export const CPU_ONLY_PARAKEET_MODELS = [HAAS_MODEL_ID, ...COHERE_MODEL_IDS];
+
+export const ASR_ENGINE_FLAGS = {
+  'sensevoice': 'use_sensevoice_asr',
+  'parakeet-ctc-ja': 'use_nemo_asr',
+  'qwen3-asr': 'use_qwen3_asr',
+  'openai-api': 'use_openai_transcription_api',
+} as const;
+export type AsrEngine = keyof typeof ASR_ENGINE_FLAGS;
+const ASR_ENGINE_IDS = Object.keys(ASR_ENGINE_FLAGS) as AsrEngine[];
+
+export function getAsrEngine(transcription: Record<string, unknown>): AsrEngine {
+  return ASR_ENGINE_IDS.find(engine => transcription[ASR_ENGINE_FLAGS[engine]] === true)
+    ?? ASR_ENGINE_IDS.find(engine => engine === transcription.backend)
+    ?? 'qwen3-asr';
+}
+
+export function migrateAsrSettings(
+  saved: Record<string, unknown>,
+  computeBackend: 'cpu' | 'gpu',
+  gpuParakeetModels: readonly string[] = [],
+) {
+  const migrated = { ...saved };
+  const legacyEngine = String(saved.backend ?? '').toLowerCase().replace(/_/g, '-');
+  const savedEngine = ASR_ENGINE_IDS.find(engine => saved[ASR_ENGINE_FLAGS[engine]] === true)
+    ?? ASR_ENGINE_IDS.find(engine => engine === legacyEngine);
+  const hasCurrentEngine = savedEngine !== undefined;
+  if (savedEngine) migrated[ASR_ENGINE_FLAGS[savedEngine]] = true;
+  const legacyFunAsr = saved.use_fun_asr === true || (!hasCurrentEngine && ['fun-asr', 'fun-asr-nano', 'funasr', 'funasr-nano'].includes(legacyEngine));
+  const legacyWhisper = saved.use_faster_whisper === true || saved.use_simul_streaming === true
+    || (!hasCurrentEngine && ['faster-whisper', 'simul-streaming', 'faster-whisper-simul', 'simul-whisper'].includes(legacyEngine));
+  const qwenModel = saved.qwen3_asr_model ?? (savedEngine === 'qwen3-asr' ? saved.model : undefined);
+  if (qwenModel === 'neosophie/Qwen3-ASR-1.7B-JA' || qwenModel === 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame') {
+    migrated.qwen3_asr_model = QWEN_ASR_MODELS[0];
+  }
+  const nemoModel = saved.nemo_asr_model ?? (savedEngine === 'parakeet-ctc-ja' ? saved.model : undefined);
+  const legacyJapaneseParakeet = nemoModel === 'nvidia/parakeet-tdt_ctc-0.6b-ja' || nemoModel === 'grider-transwithai/parakeet-ctc-1.1b-ja';
+  if (legacyJapaneseParakeet) {
+    migrated.nemo_asr_model = computeBackend === 'cpu' ? HAAS_MODEL_ID : PARAKEET_V3_MODEL_ID;
+    if (savedEngine === 'parakeet-ctc-ja' && computeBackend === 'cpu') migrated.language = 'ja';
+  } else if (nemoModel === 'nvidia/parakeet-tdt_ctc-1.1b') {
+    migrated.nemo_asr_model = PARAKEET_V3_MODEL_ID;
+    if (savedEngine === 'parakeet-ctc-ja' && computeBackend === 'gpu' && !gpuParakeetModels.includes(PARAKEET_V3_MODEL_ID)) {
+      migrated.asr_compute_backend = 'cpu';
+    }
+  }
+  const switchToQwen = legacyFunAsr || (!hasCurrentEngine && legacyWhisper)
+    || (legacyJapaneseParakeet && savedEngine === 'parakeet-ctc-ja' && computeBackend === 'gpu');
+  if (switchToQwen) {
+    for (const engine of ASR_ENGINE_IDS) migrated[ASR_ENGINE_FLAGS[engine]] = engine === 'qwen3-asr';
+    migrated.backend = 'qwen3-asr';
+    migrated.qwen3_asr_model = legacyFunAsr ? QWEN_ASR_MODELS[1] : QWEN_ASR_MODELS[0];
+  }
+  for (const flag of ['use_faster_whisper', 'use_simul_streaming', 'use_fun_asr']) {
+    if (flag in migrated) migrated[flag] = false;
+  }
+  return migrated;
+}
 
 const COHERE_LANGUAGES = ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'];
 

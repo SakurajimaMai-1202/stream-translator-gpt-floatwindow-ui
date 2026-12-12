@@ -36,13 +36,11 @@ function categoryCount(id: string) {
 const asrPromptSupport = computed(() => {
   const t = localConfig.value.transcription || {};
   const backends = {
-    'fun-asr-nano': { engineId: 'fun-asr-nano', prompted: true },
     sensevoice: { engineId: 'sensevoice', prompted: false },
     'parakeet-ctc-ja': { engineId: 'parakeet-ctc-ja', prompted: false },
     'qwen3-asr': { engineId: 'qwen3-asr', prompted: false },
     'openai-api': { engineId: 'openai-api', prompted: true },
   } as const;
-  if (t.use_fun_asr) return backends['fun-asr-nano'];
   if (t.use_sensevoice_asr) return backends.sensevoice;
   if (t.use_nemo_asr) return backends['parakeet-ctc-ja'];
   if (t.use_qwen3_asr) return backends['qwen3-asr'];
@@ -50,7 +48,7 @@ const asrPromptSupport = computed(() => {
   const backend = String(t.backend || '').toLowerCase();
   if (Object.prototype.hasOwnProperty.call(backends, backend)) return backends[backend as keyof typeof backends];
   const model = String(t.model || '').toLowerCase();
-  for (const [key, backend] of [['sensevoice', 'sensevoice'], ['parakeet', 'parakeet-ctc-ja'], ['fun-asr', 'fun-asr-nano'], ['qwen3-asr', 'qwen3-asr']] as const) {
+  for (const [key, backend] of [['sensevoice', 'sensevoice'], ['parakeet', 'parakeet-ctc-ja'], ['qwen3-asr', 'qwen3-asr']] as const) {
     if (model.includes(key)) return backends[backend];
   }
   return { engineId: 'Whisper', prompted: true };
@@ -195,7 +193,7 @@ const asrPromptSupport = computed(() => {
         <label><input v-model="localConfig.transcription.asr_corrections_enabled" type="checkbox" />語音辨識修正</label>
         <p>將誤辨改成正確寫法。需啟用語音辨識修正。</p>
         <label><input v-model="localConfig.terminology.glossary_to_asr_prompt" type="checkbox" />把正確寫法加入 ASR 提示詞</label>
-        <p>支援 Whisper、{{ asrEngineLabel('faster-whisper') }}、{{ asrEngineLabel('simul-streaming') }}、{{ asrEngineLabel('openai-api') }}、{{ asrEngineLabel('fun-asr-nano') }}。預設關閉：Whisper 遇到 BGM 或靜音時可能把提示詞當成字幕輸出。</p>
+        <p>支援 Whisper、{{ asrEngineLabel('openai-api') }}。預設關閉：Whisper 遇到 BGM 或靜音時可能把提示詞當成字幕輸出。</p>
         <p>目前的 ASR：{{ asrEngineLabel(asrPromptSupport.engineId) }} — {{ asrPromptSupport.prompted ? '支援提示詞；開啟後才會送出。' : asrPromptSupport.engineId === 'qwen3-asr' ? '不送提示詞，避免雜音或唱歌時誤輸出；可套用誤辨修正。' : '不支援提示詞；可套用誤辨修正。' }}</p>
         <label><input v-model="localConfig.transcription.asr_corrections_case_sensitive" type="checkbox" />英文區分大小寫</label>
         <label><input v-model="localConfig.transcription.asr_correction_log_enabled" type="checkbox" />記錄修正 log</label>

@@ -18,7 +18,7 @@ import UiSelect from '../components/UiSelect.vue';
 import { useNativePicker } from '../composables/useNativePicker';
 import { readinessApi, translationApi, type Config } from '../services/api';
 import { asrEngineLabel, asrModelLabel } from '../utils/asrModelLabels';
-import { CPU_ONLY_PARAKEET_MODELS, HAAS_MODEL_ID, coerceLanguageForModel, findAsrCapability, languageOptionsForModel } from '../utils/asrCapabilities';
+import { CPU_ONLY_PARAKEET_MODELS, HAAS_MODEL_ID, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, getAsrEngine, migrateAsrSettings, coerceLanguageForModel, findAsrCapability, languageOptionsForModel } from '../utils/asrCapabilities';
 import { useTranslationStore } from '../stores/translation';
 
 const store = useTranslationStore();
@@ -42,16 +42,14 @@ const settingsDisabled = computed(() => fieldsLocked.value || !config.value);
 const preview = computed(() => conversion.phase === 'running' ? store.subtitles.slice(-12) : conversion.preview);
 
 const asrEngines = {
-  'faster-whisper': { label: asrEngineLabel('faster-whisper'), key: 'model', flags: 'use_faster_whisper', models: ['base', 'tiny', 'small', 'medium', 'large-v2', 'large-v3', 'large-v3-turbo'] },
-  'qwen3-asr': { label: asrEngineLabel('qwen3-asr'), key: 'qwen3_asr_model', flags: 'use_qwen3_asr', models: ['Qwen/Qwen3-ASR-1.7B', 'Qwen/Qwen3-ASR-0.6B', 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame'] },
-  sensevoice: { label: asrEngineLabel('sensevoice'), key: 'sensevoice_model', flags: 'use_sensevoice_asr', models: ['iic/SenseVoiceSmall'] },
-  'fun-asr-nano': { label: asrEngineLabel('fun-asr-nano'), key: 'fun_asr_model', flags: 'use_fun_asr', models: ['FunAudioLLM/Fun-ASR-Nano-2512', 'FunAudioLLM/Fun-ASR-MLT-Nano-2512'] },
-  'parakeet-ctc-ja': { label: asrEngineLabel('parakeet-ctc-ja'), key: 'nemo_asr_model', flags: 'use_nemo_asr', models: ['nvidia/parakeet-tdt_ctc-0.6b-ja', ...CPU_ONLY_PARAKEET_MODELS, 'nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-1.1b', 'grider-transwithai/parakeet-ctc-1.1b-ja'] },
-  'openai-api': { label: asrEngineLabel('openai-api'), key: 'openai_transcription_model', flags: 'use_openai_transcription_api', models: ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'] },
+  'qwen3-asr': { label: asrEngineLabel('qwen3-asr'), key: 'qwen3_asr_model', models: QWEN_ASR_MODELS },
+  sensevoice: { label: asrEngineLabel('sensevoice'), key: 'sensevoice_model', models: ['iic/SenseVoiceSmall'] },
+  'parakeet-ctc-ja': { label: asrEngineLabel('parakeet-ctc-ja'), key: 'nemo_asr_model', models: [PARAKEET_V3_MODEL_ID, ...CPU_ONLY_PARAKEET_MODELS] },
+  'openai-api': { label: asrEngineLabel('openai-api'), key: 'openai_transcription_model', models: ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'] },
 } as const;
 type AsrEngine = keyof typeof asrEngines;
 const engineIds = Object.keys(asrEngines) as AsrEngine[];
-const engine = ref<AsrEngine>('faster-whisper');
+const engine = ref<AsrEngine>('qwen3-asr');
 const models = reactive<Partial<Record<AsrEngine, string>>>({});
 const asrModel = computed({
   get: () => models[engine.value] || '',
@@ -62,11 +60,10 @@ const inputLanguage = ref('auto');
 const runtime = computed(() => store.runtimeStatus);
 const gpuCapabilities = computed(() => runtime.value?.capabilities);
 const canUseGpu = computed(() => !!runtime.value && runtime.value.profile !== 'cpu');
-const cpuEngineOptions: AsrEngine[] = ['qwen3-asr', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja', 'openai-api'];
+const cpuEngineOptions: AsrEngine[] = ['qwen3-asr', 'sensevoice', 'parakeet-ctc-ja', 'openai-api'];
 const cpuModels: Partial<Record<AsrEngine, string[]>> = {
-  'parakeet-ctc-ja': ['nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-0.6b-ja', ...CPU_ONLY_PARAKEET_MODELS],
+  'parakeet-ctc-ja': ['nvidia/parakeet-tdt-0.6b-v3', ...CPU_ONLY_PARAKEET_MODELS],
   'qwen3-asr': ['Qwen/Qwen3-ASR-0.6B', 'Qwen/Qwen3-ASR-1.7B'],
-  'fun-asr-nano': ['FunAudioLLM/Fun-ASR-Nano-2512'],
 };
 const engineOptions = computed(() => {
   if (computeBackend.value === 'cpu') return cpuEngineOptions;
@@ -77,14 +74,14 @@ const engineOptions = computed(() => {
 });
 const modelOptions = computed(() => {
   const gpuModels: Partial<Record<AsrEngine, string[]>> = {
-    'faster-whisper': gpuCapabilities.value?.faster_whisper_model_ids,
     'qwen3-asr': gpuCapabilities.value?.qwen3_asr_model_ids,
     sensevoice: gpuCapabilities.value?.sensevoice_model_ids,
-    'fun-asr-nano': gpuCapabilities.value?.fun_asr_model_ids,
     'parakeet-ctc-ja': gpuCapabilities.value?.parakeet_model_ids,
   };
   const available = (computeBackend.value === 'cpu' ? cpuModels : gpuModels)[engine.value];
-  const options = [...(available?.length ? available : asrEngines[engine.value].models)];
+  const knownModels: readonly string[] = asrEngines[engine.value].models;
+  const supportedModels = available?.filter(id => knownModels.includes(id));
+  const options = [...(available ? supportedModels ?? [] : knownModels)];
   if (engine.value === 'openai-api') {
     const saved = config.value?.transcription?.openai_transcription_model;
     if (saved && !options.includes(saved)) options.push(saved);
@@ -98,8 +95,7 @@ const fixedLanguage = computed(() => {
   const model = asrModel.value;
   const capability = findAsrCapability(modelCapabilities.value, model);
   if (capability?.language_mode === 'fixed') return capability.default_language;
-  if ([HAAS_MODEL_ID, 'nvidia/parakeet-tdt_ctc-0.6b-ja', 'grider-transwithai/parakeet-ctc-1.1b-ja'].includes(model)) return 'ja';
-  if (model === 'nvidia/parakeet-tdt_ctc-1.1b') return 'en';
+  if (model === HAAS_MODEL_ID) return 'ja';
   return '';
 });
 const inputLanguageOptions = computed(() => languageOptionsForModel(modelCapabilities.value, asrModel.value)
@@ -179,9 +175,13 @@ onMounted(async () => {
     computeBackend.value = canUseGpu.value &&
       (settings?.asr_compute_backend === 'gpu' || (settings?.asr_compute_backend !== 'cpu' && runtime.value?.effective_asr_compute_backend === 'gpu'))
       ? 'gpu' : 'cpu';
-    engine.value = engineIds.slice(1).find(id => settings?.[asrEngines[id].flags]) ?? 'faster-whisper';
-    for (const id of engineIds) models[id] = settings?.[asrEngines[id].key] || asrEngines[id].models[0];
-    if (models['qwen3-asr'] === 'neosophie/Qwen3-ASR-1.7B-JA') models['qwen3-asr'] = 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame';
+    const migrated = migrateAsrSettings(settings ?? {}, computeBackend.value, gpuCapabilities.value?.parakeet_model_ids);
+    if (migrated.asr_compute_backend === 'cpu') computeBackend.value = 'cpu';
+    engine.value = getAsrEngine(migrated);
+    for (const id of engineIds) {
+      const savedModel = migrated[asrEngines[id].key];
+      models[id] = typeof savedModel === 'string' && savedModel ? savedModel : asrEngines[id].models[0];
+    }
     const language = String(settings?.language || 'auto').toLowerCase();
     inputLanguage.value = ({ zh: 'zh-tw', 'zh-hant': 'zh-tw', 'zh-hans': 'zh-cn', tl: 'fil' } as Record<string, string>)[language] || language;
 
@@ -299,13 +299,10 @@ async function startConversion() {
           backend: engine.value,
           asr_compute_backend: computeBackend.value,
           language,
-          use_faster_whisper: engine.value === 'faster-whisper',
           use_qwen3_asr: engine.value === 'qwen3-asr',
           use_sensevoice_asr: engine.value === 'sensevoice',
-          use_fun_asr: engine.value === 'fun-asr-nano',
           use_nemo_asr: engine.value === 'parakeet-ctc-ja',
           use_openai_transcription_api: engine.value === 'openai-api',
-          use_simul_streaming: false,
           [asrEngines[engine.value].key]: asrModel.value,
         },
         translation: {
@@ -535,6 +532,7 @@ async function stopConversion() {
         <span class="file-srt-muted tabular-nums">已產生 {{ conversion.count }} 句字幕</span>
       </div>
       <p v-if="inputError" role="alert" class="text-sm text-red-200">{{ inputError }}</p>
+      <p v-if="store.asrSlowNotice && fileTaskRunning" role="status" class="text-sm text-amber-200">{{ store.asrSlowNotice }}</p>
       <p v-if="conversion.phase === 'error'" role="alert" class="text-sm text-red-200">{{ conversion.message }}</p>
       <p v-if="conversion.phase === 'stopped'" role="status" class="text-sm file-srt-muted">轉檔已停止。已產生 {{ conversion.count }} 句字幕。</p>
       <div v-if="conversion.phase === 'completed'" role="status" class="rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-100">

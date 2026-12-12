@@ -4,7 +4,6 @@ import type { useTranslationStore } from '../../stores/translation';
 import type { useLlamaStore } from '../../stores/llama';
 import type { useInterfaceModeStore } from '../../stores/interfaceMode';
 import type { useModelDownloadStore } from '../../stores/modelDownload';
-import type { UiSelectOption } from '../../components/UiSelect.vue';
 import type { AppUpdateStatus, AudioSource, AudioDevice, ProcessAudioTarget, SourceCheckResult, ModelEngine, ModelComputeBackend } from '../../services/api';
 
 interface PyQtClipboardBridge {
@@ -60,19 +59,18 @@ export interface HomeContext {
   addLog: (message: string) => void;
   loadDevices: () => Promise<void>;
   onAudioSourceChange: () => Promise<void>;
-  whisperModels: string[];
   qwen3AsrModels: { value: string; label: string }[];
   parakeetModels: { value: string; label: string }[];
-  allFunAsrModelOptions: UiSelectOption[];
   selectedAsrModelId: ComputedRef<string>;
   selectedAsrCapability: ComputedRef<NonNullable<NonNullable<HomeContext['runtimeCapabilities']['value']>['asr_model_capabilities']>[number] | undefined>;
   selectedTranscriptionEngine: Ref<string>;
   selectedAsrComputeBackend: Ref<string>;
-  selectedWhisperModel: Ref<string>;
   selectedQwen3AsrModel: Ref<string>;
   selectedSenseVoiceModel: Ref<string>;
-  selectedFunAsrModel: Ref<string>;
   selectedParakeetModel: Ref<string>;
+  simpleCpuBenchmarkChecking: ComputedRef<boolean>;
+  simpleNanoRecommendation: ComputedRef<string>;
+  rememberSimpleCohereChoice: (choice: 'nano' | '2b') => void;
   selectedOpenAiTranscriptionModel: Ref<string>;
   selectedInputLanguage: Ref<string>;
   selectedOutputLanguage: Ref<string>;
@@ -81,7 +79,6 @@ export interface HomeContext {
   sameLanguageSelected: ComputedRef<boolean>;
   runtimeCapabilities: ComputedRef<NonNullable<ReturnType<typeof useTranslationStore>['runtimeStatus']>['asr_capabilities'] | null>;
   allowedTranscriptionEngines: ComputedRef<string[]>;
-  allowedFasterWhisperModels: ComputedRef<string[]>;
   allowedQwen3AsrModels: ComputedRef<string[]>;
   allowedParakeetModels: ComputedRef<string[]>;
   modelDownloadStore: ReturnType<typeof useModelDownloadStore>;

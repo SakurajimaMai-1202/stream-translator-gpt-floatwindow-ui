@@ -43,7 +43,7 @@ function goToHome() {
         <div class="guide-card">
           <h3>簡單模式與進階模式</h3>
           <ul>
-            <li><strong>簡單模式</strong>：預設使用 CPU（Sherpa-ONNX）離線辨識，依語言自動配置 <strong>Haas（日文・CPU 首選）</strong>、<strong>SenseVoice Small（中文）</strong> 或 <strong>Parakeet 0.6B v3（歐洲 25 語）</strong>，並隱藏進階細項。</li>
+            <li><strong>簡單模式</strong>：預設使用 CPU（Sherpa-ONNX）離線辨識，依語言自動配置 <strong>Cohere 2B（日文、韓文）</strong>、<strong>SenseVoice Small（中文）</strong> 或 <strong>Parakeet 0.6B v3（歐洲 25 語）</strong>，並隱藏進階細項。</li>
             <li><strong>進階模式</strong>：可在左側完整管理 GPU／CPU 語音模型、執行環境、音訊切片／VAD、術語表與進階診斷工具。隨時可從左側底部的「介面模式」下拉選單切換。</li>
           </ul>
         </div>
@@ -56,7 +56,7 @@ function goToHome() {
           </ul>
         </div>
       </div>
-      <div class="guide-note"><strong>純轉錄模式</strong>：在首頁切換為「僅轉錄」（或於進階模式的「翻譯模型／後端」選擇「不翻譯」）即可直接顯示即時原文，適合練習聽力或單純記錄字幕。使用 Haas 或日文 Parakeet 時，同樣適用日文標點補強與幻覺過濾。</div>
+      <div class="guide-note"><strong>純轉錄模式</strong>：在首頁切換為「僅轉錄」（或於進階模式的「翻譯模型／後端」選擇「不翻譯」）即可直接顯示即時原文，適合練習聽力或單純記錄字幕。使用 Haas 時適用日文標點補強與幻覺過濾。</div>
     </section>
 
     <section id="asr" class="fw-panel guide-section">
@@ -65,11 +65,9 @@ function goToHome() {
         <table class="w-full min-w-[700px] text-left text-xs">
           <thead><tr class="border-b border-white/10 bg-white/5 text-white/55"><th class="px-4 py-3">引擎</th><th class="px-4 py-3">適合情境</th><th class="px-4 py-3">特色</th><th class="px-4 py-3">選用建議</th></tr></thead>
           <tbody class="divide-y divide-white/5 text-white/70">
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('faster-whisper') }}</td><td class="px-4 py-3">一般多語言、影片與直播（僅 GPU）</td><td class="px-4 py-3">穩定、模型尺寸選擇完整</td><td class="px-4 py-3">入門可用 Whisper Base；顯卡足夠推薦 Whisper Large v3 Turbo（快又準）或 Large v3</td></tr>
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('parakeet-ctc-ja') }}</td><td class="px-4 py-3">日文與歐洲 25 語即時轉錄</td><td class="px-4 py-3">速度快、非常適合 CPU（Sherpa-ONNX）</td><td class="px-4 py-3">日文 CPU 首選 Haas（簡單模式日文預設）；歐洲語言選 Parakeet 0.6B v3（僅 CPU）；GPU 可選 0.6B（日文）或 1.1B（英文／日文）</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('parakeet-ctc-ja') }}</td><td class="px-4 py-3">日文、韓文與歐洲 25 語即時轉錄</td><td class="px-4 py-3">速度快、非常適合 CPU（Sherpa-ONNX）</td><td class="px-4 py-3">日文與韓文預設使用 Cohere 2B，可改用較快的 Cohere Nano；日文也可選 Haas，歐洲語言可選 Parakeet 0.6B v3</td></tr>
             <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('sensevoice') }}</td><td class="px-4 py-3">中、粵、英、日、韓多語言</td><td class="px-4 py-3">體積小、啟動快、內建標點</td><td class="px-4 py-3">中文 CPU 首選 SenseVoice Small（簡單模式中文預設），GPU／CPU 皆可使用</td></tr>
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('qwen3-asr') }}</td><td class="px-4 py-3">30 語與日文動畫／遊戲語音</td><td class="px-4 py-3">辨識能力強、內建標點</td><td class="px-4 py-3">GPU 足夠推薦 Qwen3-ASR 1.7B（或動畫版）；追求速度或 CPU 運行可選 0.6B</td></tr>
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('fun-asr-nano') }}</td><td class="px-4 py-3">中英日三語與 31 語混合語音</td><td class="px-4 py-3">針對中文與多語場景優化</td><td class="px-4 py-3">Fun-ASR Nano（中英日）支援 CPU／GPU；多語（31 語）版本僅限 GPU</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('qwen3-asr') }}</td><td class="px-4 py-3">30 語即時轉錄</td><td class="px-4 py-3">辨識能力強、內建標點</td><td class="px-4 py-3">重視準確度可選 1.7B，重視速度可選 0.6B</td></tr>
             <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('openai-api') }}</td><td class="px-4 py-3">免下載本機模型、無本機算力需求</td><td class="px-4 py-3">雲端推論、支援 whisper-1 與 gpt-4o-transcribe</td><td class="px-4 py-3">需於「轉錄選項」填入 OpenAI ASR API Key，依官方用量計費</td></tr>
           </tbody>
         </table>
@@ -96,9 +94,9 @@ function goToHome() {
         </div>
       </div>
       <div class="guide-card mt-4">
-        <h3>日文無標點模型補強（Haas／日文 Parakeet）</h3>
+        <h3>日文無標點模型補強（Haas）</h3>
         <ul>
-          <li>下載 Haas 或日文 Parakeet 時，程式會一併下載約 42 MB 的輕量日文標點補強模型。</li>
+          <li>下載 Haas 時，程式會一併下載約 42 MB 的輕量日文標點補強模型。</li>
           <li>先前已安裝辨識模型時，點選首頁提醒橫幅即可補下載標點模型。</li>
           <li>在左側「辨識與翻譯設定 → 翻譯選項」的「日文無標點模型補強」卡片，可隨時下載或移除模型，並分別開關條件式外掛標點及日文笑聲／孤立數字幻覺過濾（純轉錄模式同樣適用）。</li>
         </ul>

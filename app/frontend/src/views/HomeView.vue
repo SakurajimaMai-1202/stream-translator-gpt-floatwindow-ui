@@ -16,7 +16,6 @@ import HomeSubtitleWindow from '../components/home/HomeSubtitleWindow.vue';
 import HomeLogs from '../components/home/HomeLogs.vue';
 import HomeSharing from '../components/home/HomeSharing.vue';
 import HomeMobileActions from '../components/home/HomeMobileActions.vue';
-import type { UiSelectOption } from '../components/UiSelect.vue';
 import { writeTextToClipboard } from '../composables/home/homeClipboard';
 import { provideHomeContext, type WindowWithPyQt } from '../composables/home/homeContext';
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch, nextTick } from 'vue';
@@ -29,11 +28,12 @@ import { simpleAsrModel } from '../utils/simpleAsr';
 import { sameLanguage } from '../utils/languageIdentity';
 import { usesExternalFamilyEndpoint } from '../utils/translationFamily';
 import { useModelDownloadStore } from '../stores/modelDownload';
-import { translationApi, configApi, readinessApi, restoreAudioSource, runtimeApi, serverApi, systemApi, type AppUpdateStatus, type AudioSource, type AudioDevice, type ProcessAudioTarget, type Config, type FfmpegCheckResult, type ModelComputeBackend, type ModelEngine, type SourceCheckResult } from '../services/api';
+import { translationApi, configApi, readinessApi, restoreAudioSource, runtimeApi, serverApi, systemApi, type AppUpdateStatus, type AudioSource, type AudioDevice, type ProcessAudioTarget, type Config, type FfmpegCheckResult, type ModelComputeBackend, type ModelEngine, type CpuAsrBenchmarkResult, type SourceCheckResult } from '../services/api';
 import { useAppSyncEvents } from '../composables/useAppSyncEvents';
 import type { JaPunctAddonStatus } from '../services/api';
 import {
   coerceLanguageForModel, COHERE_MODEL_IDS, CPU_ONLY_PARAKEET_MODELS,
+  COHERE_2B_MODEL_ID, COHERE_NANO_MODEL_ID, LOCAL_ASR_ENGINES, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, getAsrEngine, migrateAsrSettings,
 } from '../utils/asrCapabilities';
 
 const router = useRouter();
@@ -226,40 +226,28 @@ async function loadProcessAudioTargets() {
 watch([selectedProcessTargetKey, urlInput, selectedDeviceIndex], () => { sourceCheck.value = null; });
 
 // 模型選擇
-const whisperModels = ['tiny', 'base', 'small', 'medium', 'large-v2', 'large-v3', 'large-v3-turbo'];
 const qwen3AsrModels = [
   { value: 'Qwen/Qwen3-ASR-1.7B', label: asrModelLabel('Qwen/Qwen3-ASR-1.7B') },
   { value: 'Qwen/Qwen3-ASR-0.6B', label: asrModelLabel('Qwen/Qwen3-ASR-0.6B') },
-  { value: 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame', label: asrModelLabel('jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame') }
 ];
-const legacyQwen3JaModel = 'neosophie/Qwen3-ASR-1.7B-JA';
-const qwen3AnimeModel = 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame';
 const parakeetModels = [
   { value: 'nvidia/parakeet-tdt-0.6b-v3', label: asrModelLabel('nvidia/parakeet-tdt-0.6b-v3') },
-  { value: 'nvidia/parakeet-tdt_ctc-0.6b-ja', label: asrModelLabel('nvidia/parakeet-tdt_ctc-0.6b-ja') },
   { value: 'oboroge0/Haas-ja-v1.0-onnx-quantized', label: asrModelLabel('oboroge0/Haas-ja-v1.0-onnx-quantized') },
   ...COHERE_MODEL_IDS.map(value => ({ value, label: asrModelLabel(value) })),
-  { value: 'nvidia/parakeet-tdt_ctc-1.1b', label: asrModelLabel('nvidia/parakeet-tdt_ctc-1.1b') },
-  { value: 'grider-transwithai/parakeet-ctc-1.1b-ja', label: asrModelLabel('grider-transwithai/parakeet-ctc-1.1b-ja') }
 ];
 const parakeetLanguageForModel = (modelId: string) => {
   if (COHERE_MODEL_IDS.includes(modelId)) {
     return coerceLanguageForModel(runtimeCapabilities.value?.asr_model_capabilities, modelId, selectedInputLanguage.value);
   }
   if (modelId === 'nvidia/parakeet-tdt-0.6b-v3') return 'auto';
-  return modelId === 'nvidia/parakeet-tdt_ctc-1.1b' ? 'en' : 'ja';
+  return 'ja';
 };
-const allFunAsrModelOptions: UiSelectOption[] = [
-  { value: 'FunAudioLLM/Fun-ASR-Nano-2512', label: asrModelLabel('FunAudioLLM/Fun-ASR-Nano-2512') },
-  { value: 'FunAudioLLM/Fun-ASR-MLT-Nano-2512', label: asrModelLabel('FunAudioLLM/Fun-ASR-MLT-Nano-2512') }
-];
 
 const selectedAsrModelId = computed(() => {
   if (selectedTranscriptionEngine.value === 'qwen3-asr') return selectedQwen3AsrModel.value;
   if (selectedTranscriptionEngine.value === 'sensevoice') return selectedSenseVoiceModel.value;
-  if (selectedTranscriptionEngine.value === 'fun-asr-nano') return selectedFunAsrModel.value;
   if (selectedTranscriptionEngine.value === 'parakeet-ctc-ja') return selectedParakeetModel.value;
-  return selectedWhisperModel.value;
+  return selectedOpenAiTranscriptionModel.value;
 });
 const selectedAsrCapability = computed(() =>
   runtimeCapabilities.value?.asr_model_capabilities?.find(
@@ -268,17 +256,13 @@ const selectedAsrCapability = computed(() =>
 );
 
 // 選擇的值
-const selectedTranscriptionEngine = ref('faster-whisper');  // 🆕 新增: 轉錄引擎選擇
+const selectedTranscriptionEngine = ref('qwen3-asr');
 const selectedAsrComputeBackend = ref('auto');
-const selectedWhisperModel = ref('base');
 const selectedQwen3AsrModel = ref('Qwen/Qwen3-ASR-1.7B');  // 🆕 新增: Qwen3-ASR 模型
 const selectedSenseVoiceModel = ref('iic/SenseVoiceSmall');
-const selectedFunAsrModel = ref('FunAudioLLM/Fun-ASR-Nano-2512');
-const selectedParakeetModel = ref('nvidia/parakeet-tdt_ctc-0.6b-ja');
+const selectedParakeetModel = ref(PARAKEET_V3_MODEL_ID);
 const NO_PUNCTUATION_JA_MODELS = new Set([
   'oboroge0/Haas-ja-v1.0-onnx-quantized',
-  'nvidia/parakeet-tdt_ctc-0.6b-ja',
-  'grider-transwithai/parakeet-ctc-1.1b-ja',
 ]);
 const jaPunctStatus = ref<JaPunctAddonStatus | null>(null);
 const jaPunctDismissedKey = 'fw_ja_punct_reminder_dismissed';
@@ -385,14 +369,14 @@ const sameLanguageSelected = computed(() => sameLanguage(
 ));
 const effectiveTranslationEnabled = computed(() => translationEnabled.value && !sameLanguageSelected.value);
 const selectedDownloadEngine = computed<ModelEngine | null>(() => {
-  if (['faster-whisper', 'simul-streaming', 'faster-whisper-simul'].includes(selectedTranscriptionEngine.value)) return 'faster-whisper';
-  if (['qwen3-asr', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja'].includes(selectedTranscriptionEngine.value)) {
+  if (LOCAL_ASR_ENGINES.includes(selectedTranscriptionEngine.value)) {
     return selectedTranscriptionEngine.value as ModelEngine;
   }
   return null;
 });
 const selectedModelComputeBackend = computed<ModelComputeBackend>(() =>
-  store.runtimeStatus?.effective_asr_compute_backend === 'cpu' || selectedAsrComputeBackend.value === 'cpu' ? 'cpu' : 'gpu'
+  store.runtimeStatus?.profile === 'cpu' || selectedAsrComputeBackend.value === 'cpu'
+    || (selectedAsrComputeBackend.value !== 'gpu' && store.runtimeStatus?.effective_asr_compute_backend === 'cpu') ? 'cpu' : 'gpu'
 );
 const selectedAsrDownloadTask = computed(() => selectedDownloadEngine.value
   ? modelDownloadStore.getTask(selectedDownloadEngine.value, selectedAsrModelId.value, selectedModelComputeBackend.value)
@@ -455,11 +439,18 @@ const readinessItems = computed(() => [
 const showReadinessChecklist = computed(() => readinessItems.value.some(item => item.status !== 'ready'));
 
 // 自動保存 debounce timer
-const runtimeCapabilities = computed(() => store.runtimeStatus?.asr_capabilities || store.runtimeStatus?.capabilities || null);
+const runtimeCapabilities = computed(() => {
+  const runtime = store.runtimeStatus;
+  if (!runtime) return null;
+  if (selectedModelComputeBackend.value === runtime.effective_asr_compute_backend) {
+    return runtime.asr_capabilities || runtime.capabilities;
+  }
+  return selectedModelComputeBackend.value === 'gpu' ? runtime.capabilities : null;
+});
 const allowedLocalAsrEngines = computed<string[]>(() =>
   runtimeCapabilities.value?.local_asr_engines?.length
-    ? runtimeCapabilities.value.local_asr_engines
-    : ['faster-whisper', 'simul-streaming', 'faster-whisper-simul', 'qwen3-asr', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja']
+    ? runtimeCapabilities.value.local_asr_engines.filter(engine => LOCAL_ASR_ENGINES.includes(engine))
+    : LOCAL_ASR_ENGINES
 );
 const allowedRemoteAsrEngines = computed<string[]>(() =>
   runtimeCapabilities.value?.remote_asr_engines?.length
@@ -470,14 +461,9 @@ const allowedTranscriptionEngines = computed<string[]>(() => [
   ...allowedLocalAsrEngines.value,
   ...allowedRemoteAsrEngines.value,
 ]);
-const allowedFasterWhisperModels = computed<string[]>(() =>
-  runtimeCapabilities.value?.faster_whisper_model_ids?.length
-    ? runtimeCapabilities.value.faster_whisper_model_ids
-    : whisperModels
-);
 const allowedQwen3AsrModels = computed<string[]>(() =>
   runtimeCapabilities.value?.qwen3_asr_model_ids?.length
-    ? runtimeCapabilities.value.qwen3_asr_model_ids
+    ? runtimeCapabilities.value.qwen3_asr_model_ids.filter(model => QWEN_ASR_MODELS.includes(model))
     : qwen3AsrModels.map((model) => model.value)
 );
 const allowedSenseVoiceModels = computed<string[]>(() =>
@@ -485,15 +471,10 @@ const allowedSenseVoiceModels = computed<string[]>(() =>
     ? runtimeCapabilities.value.sensevoice_model_ids
     : ['iic/SenseVoiceSmall']
 );
-const allowedFunAsrModels = computed<string[]>(() =>
-  runtimeCapabilities.value?.fun_asr_model_ids?.length
-    ? runtimeCapabilities.value.fun_asr_model_ids
-    : allFunAsrModelOptions.map((model) => String(model.value))
-);
 const allowedParakeetModels = computed<string[]>(() =>
   runtimeCapabilities.value?.parakeet_model_ids?.length
-    ? runtimeCapabilities.value.parakeet_model_ids
-    : parakeetModels.map((model) => model.value).filter(model => (selectedAsrComputeBackend.value === 'cpu' || store.runtimeStatus?.profile === 'cpu') || !CPU_ONLY_PARAKEET_MODELS.includes(model))
+    ? runtimeCapabilities.value.parakeet_model_ids.filter(model => parakeetModels.some(option => option.value === model))
+    : parakeetModels.map((model) => model.value).filter(model => selectedModelComputeBackend.value === 'cpu' || !CPU_ONLY_PARAKEET_MODELS.includes(model))
 );
 
 function coerceRuntimeLimitedSelections() {
@@ -506,23 +487,14 @@ function coerceRuntimeLimitedSelections() {
       ? 'qwen3-asr'
       : allowedTranscriptionEngines.value[0] || 'openai-api';
   }
-  if (!allowedFasterWhisperModels.value.includes(selectedWhisperModel.value)) {
-    selectedWhisperModel.value = allowedFasterWhisperModels.value[0] || 'small';
-  }
-  if (selectedQwen3AsrModel.value === legacyQwen3JaModel) {
-    selectedQwen3AsrModel.value = qwen3AnimeModel;
-  }
   if (!allowedQwen3AsrModels.value.includes(selectedQwen3AsrModel.value)) {
     selectedQwen3AsrModel.value = allowedQwen3AsrModels.value[0] || 'Qwen/Qwen3-ASR-0.6B';
   }
   if (!allowedSenseVoiceModels.value.includes(selectedSenseVoiceModel.value)) {
     selectedSenseVoiceModel.value = allowedSenseVoiceModels.value[0] || 'iic/SenseVoiceSmall';
   }
-  if (!allowedFunAsrModels.value.includes(selectedFunAsrModel.value)) {
-    selectedFunAsrModel.value = allowedFunAsrModels.value[0] || 'FunAudioLLM/Fun-ASR-Nano-2512';
-  }
   if (!allowedParakeetModels.value.includes(selectedParakeetModel.value)) {
-    selectedParakeetModel.value = allowedParakeetModels.value[0] || 'nvidia/parakeet-tdt_ctc-0.6b-ja';
+    selectedParakeetModel.value = allowedParakeetModels.value[0] || PARAKEET_V3_MODEL_ID;
   }
 }
 
@@ -532,15 +504,11 @@ let _homeRunningSyncTimer: ReturnType<typeof setInterval> | null = null;
 const isApplyingExternalConfig = ref(false);
 const lastAppliedHomeConfigSnapshot = ref('');
 
-function getTranscriptionEngineFromConfig(cfg: Config): string {
-  if (cfg.transcription?.use_qwen3_asr) return 'qwen3-asr';
-  if (cfg.transcription?.use_fun_asr) return 'fun-asr-nano';
-  if (cfg.transcription?.use_sensevoice_asr) return 'sensevoice';
-  if (cfg.transcription?.use_nemo_asr) return 'parakeet-ctc-ja';
-  if (cfg.transcription?.use_openai_transcription_api) return 'openai-api';
-  if (cfg.transcription?.use_faster_whisper && cfg.transcription?.use_simul_streaming) return 'faster-whisper-simul';
-  if (cfg.transcription?.use_simul_streaming) return 'simul-streaming';
-  return 'faster-whisper';
+function migratedHomeTranscription(cfg: Config) {
+  const saved = cfg.transcription ?? {};
+  const cpu = store.runtimeStatus?.profile === 'cpu' || saved.asr_compute_backend === 'cpu'
+    || (saved.asr_compute_backend !== 'gpu' && store.runtimeStatus?.effective_asr_compute_backend === 'cpu');
+  return migrateAsrSettings(saved, cpu ? 'cpu' : 'gpu', store.runtimeStatus?.capabilities.parakeet_model_ids);
 }
 
 function normalizeInputLanguage(language: string | null | undefined): string {
@@ -557,19 +525,18 @@ function restoreLiveAudioSource(source: unknown): AudioSource {
 }
 
 function buildHomeConfigSnapshotFromConfig(cfg: Config): string {
+  const transcription = migratedHomeTranscription(cfg);
   return JSON.stringify({
     urlInput: cfg.input?.url || '',
     audioSource: restoreLiveAudioSource(cfg.input?.audio_source),
     selectedDeviceIndex: cfg.input?.audio_source === 'microphone' ? null : (cfg.input?.device_index ?? null),
-    selectedTranscriptionEngine: getTranscriptionEngineFromConfig(cfg),
-    selectedAsrComputeBackend: cfg.transcription?.asr_compute_backend || 'auto',
-    selectedWhisperModel: cfg.transcription?.model || 'base',
-    selectedQwen3AsrModel: cfg.transcription?.qwen3_asr_model || 'Qwen/Qwen3-ASR-1.7B',
-    selectedSenseVoiceModel: cfg.transcription?.sensevoice_model || 'iic/SenseVoiceSmall',
-    selectedFunAsrModel: cfg.transcription?.fun_asr_model || 'FunAudioLLM/Fun-ASR-Nano-2512',
-    selectedParakeetModel: cfg.transcription?.nemo_asr_model || 'nvidia/parakeet-tdt_ctc-0.6b-ja',
-    selectedOpenAiTranscriptionModel: cfg.transcription?.openai_transcription_model || 'whisper-1',
-    selectedInputLanguage: normalizeInputLanguage(cfg.transcription?.language),
+    selectedTranscriptionEngine: getAsrEngine(transcription),
+    selectedAsrComputeBackend: transcription.asr_compute_backend || 'auto',
+    selectedQwen3AsrModel: (typeof transcription.qwen3_asr_model === 'string' && transcription.qwen3_asr_model) || QWEN_ASR_MODELS[0],
+    selectedSenseVoiceModel: (typeof transcription.sensevoice_model === 'string' && transcription.sensevoice_model) || 'iic/SenseVoiceSmall',
+    selectedParakeetModel: (typeof transcription.nemo_asr_model === 'string' && transcription.nemo_asr_model) || PARAKEET_V3_MODEL_ID,
+    selectedOpenAiTranscriptionModel: (typeof transcription.openai_transcription_model === 'string' && transcription.openai_transcription_model) || 'whisper-1',
+    selectedInputLanguage: normalizeInputLanguage(typeof transcription.language === 'string' ? transcription.language : undefined),
     selectedOutputLanguage: cfg.translation?.target_language || 'Traditional Chinese',
     selectedBackend: cfg.translation?.backend || 'gpt',
     translationEnabled: cfg.translation?.backend !== 'none',
@@ -585,10 +552,8 @@ function buildHomeConfigSnapshotFromRefs(): string {
     selectedDeviceIndex: selectedDeviceIndex.value,
     selectedTranscriptionEngine: selectedTranscriptionEngine.value,
     selectedAsrComputeBackend: selectedAsrComputeBackend.value,
-    selectedWhisperModel: selectedWhisperModel.value,
     selectedQwen3AsrModel: selectedQwen3AsrModel.value,
     selectedSenseVoiceModel: selectedSenseVoiceModel.value,
-    selectedFunAsrModel: selectedFunAsrModel.value,
     selectedParakeetModel: selectedParakeetModel.value,
     selectedOpenAiTranscriptionModel: selectedOpenAiTranscriptionModel.value,
     selectedInputLanguage: selectedInputLanguage.value,
@@ -612,12 +577,10 @@ async function persistHomeConfigToBackend(requireSuccess = false) {
     const engine = selectedTranscriptionEngine.value;
     const computeBackendChanged = store.config.transcription?.asr_compute_backend !== selectedAsrComputeBackend.value;
     const transcriptionPatch = {
-      ...store.config.transcription,
+      ...migratedHomeTranscription(store.config),
       asr_compute_backend: selectedAsrComputeBackend.value,
-      model: selectedWhisperModel.value,
       qwen3_asr_model: selectedQwen3AsrModel.value,
       sensevoice_model: selectedSenseVoiceModel.value,
-      fun_asr_model: selectedFunAsrModel.value,
       nemo_asr_model: selectedParakeetModel.value,
       openai_transcription_model: selectedOpenAiTranscriptionModel.value,
       nemo_asr_dtype: store.config.transcription?.nemo_asr_dtype || 'bfloat16',
@@ -627,11 +590,8 @@ async function persistHomeConfigToBackend(requireSuccess = false) {
       backend: engine,
       use_qwen3_asr: engine === 'qwen3-asr',
       use_sensevoice_asr: engine === 'sensevoice',
-      use_fun_asr: engine === 'fun-asr-nano',
       use_nemo_asr: engine === 'parakeet-ctc-ja',
       use_openai_transcription_api: engine === 'openai-api',
-      use_faster_whisper: engine === 'faster-whisper' || engine === 'faster-whisper-simul',
-      use_simul_streaming: engine === 'faster-whisper-simul' || engine === 'simul-streaming',
     };
     const inputPatch = {
       ...store.config.input,
@@ -816,16 +776,16 @@ async function applyConfigToRefs(cfg: Config) {
     selectedProcessTargetKey.value = null;
     if (audioSource.value === 'process_audio') await loadProcessAudioTargets();
     selectedDeviceIndex.value = cfg.input?.audio_source === 'microphone' ? null : (cfg.input?.device_index ?? null);
-    selectedAsrComputeBackend.value = cfg.transcription?.asr_compute_backend || 'auto';
-    selectedWhisperModel.value = cfg.transcription?.model || 'base';
-    selectedQwen3AsrModel.value = cfg.transcription?.qwen3_asr_model || 'Qwen/Qwen3-ASR-1.7B';
-    selectedSenseVoiceModel.value = cfg.transcription?.sensevoice_model || 'iic/SenseVoiceSmall';
-    selectedFunAsrModel.value = cfg.transcription?.fun_asr_model || 'FunAudioLLM/Fun-ASR-Nano-2512';
-    selectedParakeetModel.value = cfg.transcription?.nemo_asr_model || 'nvidia/parakeet-tdt_ctc-0.6b-ja';
-    selectedOpenAiTranscriptionModel.value = cfg.transcription?.openai_transcription_model || 'whisper-1';
-    selectedTranscriptionEngine.value = getTranscriptionEngineFromConfig(cfg);
+    const transcription = migratedHomeTranscription(cfg);
+    selectedAsrComputeBackend.value = typeof transcription.asr_compute_backend === 'string'
+      ? transcription.asr_compute_backend : 'auto';
+    selectedQwen3AsrModel.value = (typeof transcription.qwen3_asr_model === 'string' && transcription.qwen3_asr_model) || QWEN_ASR_MODELS[0];
+    selectedSenseVoiceModel.value = (typeof transcription.sensevoice_model === 'string' && transcription.sensevoice_model) || 'iic/SenseVoiceSmall';
+    selectedParakeetModel.value = (typeof transcription.nemo_asr_model === 'string' && transcription.nemo_asr_model) || PARAKEET_V3_MODEL_ID;
+    selectedOpenAiTranscriptionModel.value = (typeof transcription.openai_transcription_model === 'string' && transcription.openai_transcription_model) || 'whisper-1';
+    selectedTranscriptionEngine.value = getAsrEngine(transcription);
+    selectedInputLanguage.value = normalizeInputLanguage(typeof transcription.language === 'string' ? transcription.language : undefined);
     coerceRuntimeLimitedSelections();
-    selectedInputLanguage.value = normalizeInputLanguage(cfg.transcription?.language);
     selectedOutputLanguage.value = cfg.translation?.target_language || 'Traditional Chinese';
     selectedBackend.value = cfg.translation?.backend || 'gpt';
     translationEnabled.value = cfg.translation?.backend !== 'none';
@@ -944,6 +904,47 @@ watch(runtimeCapabilities, () => {
   coerceRuntimeLimitedSelections();
 });
 
+type CohereChoice = typeof COHERE_2B_MODEL_ID | typeof COHERE_NANO_MODEL_ID;
+const cohereChoiceKey = 'fw.simple.cohereModel';
+const cohereChoice = ref<CohereChoice | null>(null);
+try {
+  const saved = localStorage.getItem(cohereChoiceKey);
+  if (saved === COHERE_2B_MODEL_ID || saved === COHERE_NANO_MODEL_ID) cohereChoice.value = saved;
+} catch { /* Storage may be unavailable. */ }
+
+const simpleCpuBenchmarkPending = ref(false);
+const simpleCpuBenchmark = ref<CpuAsrBenchmarkResult | null>(null);
+let simpleCpuBenchmarkAttempted = false;
+const simpleUsesCohere = computed(() => interfaceMode.isSimple
+  && selectedAsrComputeBackend.value === 'cpu'
+  && simpleAsrModel(selectedInputLanguage.value) === COHERE_2B_MODEL_ID);
+const simpleCpuBenchmarkChecking = computed(() => simpleUsesCohere.value && simpleCpuBenchmarkPending.value);
+const simpleNanoRecommendation = computed(() => {
+  const result = simpleCpuBenchmark.value;
+  return simpleUsesCohere.value && !store.isRunning && !isLoading.value && !isPreparingAsrModel.value && !cohereChoice.value
+    && result?.available && result.recommended_model === COHERE_NANO_MODEL_ID ? result.explanation : '';
+});
+
+watch([simpleUsesCohere, () => store.isRunning], async ([usesCohere, running]) => {
+  if (!usesCohere || running || cohereChoice.value || simpleCpuBenchmarkAttempted) return;
+  simpleCpuBenchmarkAttempted = true;
+  simpleCpuBenchmarkPending.value = true;
+  try {
+    simpleCpuBenchmark.value = await runtimeApi.benchmarkCpuAsr();
+  } catch {
+    // The default model remains usable if the speed check fails.
+  } finally {
+    simpleCpuBenchmarkPending.value = false;
+  }
+});
+
+function rememberSimpleCohereChoice(choice: 'nano' | '2b') {
+  if (!simpleNanoRecommendation.value) return;
+  cohereChoice.value = choice === 'nano' ? COHERE_NANO_MODEL_ID : COHERE_2B_MODEL_ID;
+  try { localStorage.setItem(cohereChoiceKey, cohereChoice.value); } catch { /* Keep the in-memory choice. */ }
+  applySimpleAsr();
+}
+
 function applySimpleAsr() {
   if (!interfaceMode.isSimple || store.isRunning) return;
   selectedAsrComputeBackend.value = 'cpu';
@@ -953,7 +954,8 @@ function applySimpleAsr() {
     selectedSenseVoiceModel.value = model;
   } else {
     selectedTranscriptionEngine.value = 'parakeet-ctc-ja';
-    selectedParakeetModel.value = model || 'nvidia/parakeet-tdt-0.6b-v3';
+    selectedParakeetModel.value = (model === COHERE_2B_MODEL_ID ? cohereChoice.value ?? model : model)
+      ?? PARAKEET_V3_MODEL_ID;
   }
 }
 
@@ -1042,10 +1044,8 @@ onMounted(async () => {
       selectedDeviceIndex,
       selectedAsrComputeBackend,
       selectedTranscriptionEngine,
-      selectedWhisperModel,
       selectedQwen3AsrModel,
       selectedSenseVoiceModel,
-      selectedFunAsrModel,
       selectedParakeetModel,
       selectedOpenAiTranscriptionModel,
       selectedInputLanguage,
@@ -1090,7 +1090,6 @@ onBeforeUnmount(() => {
     audioSource: audioSource.value,
     selectedDeviceIndex: selectedDeviceIndex.value,
     selectedTranscriptionEngine: selectedTranscriptionEngine.value,
-    selectedWhisperModel: selectedWhisperModel.value,
     selectedQwen3AsrModel: selectedQwen3AsrModel.value,
     selectedInputLanguage: selectedInputLanguage.value,
     selectedOutputLanguage: selectedOutputLanguage.value,
@@ -1173,7 +1172,7 @@ async function handleStart() {
     addLog(`設備: ${selectedDeviceIndex.value === null ? '自動選擇' : selectedDeviceIndex.value}`);
   }
   addLog(`轉錄引擎: ${selectedTranscriptionEngine.value}`);
-  addLog(`模型: ${selectedTranscriptionEngine.value === 'qwen3-asr' ? selectedQwen3AsrModel.value : selectedTranscriptionEngine.value === 'sensevoice' ? selectedSenseVoiceModel.value : selectedTranscriptionEngine.value === 'fun-asr-nano' ? selectedFunAsrModel.value : selectedWhisperModel.value}`);
+  addLog(`模型: ${selectedAsrModelId.value}`);
   addLog(`輸入語言: ${selectedInputLanguage.value}`);
   addLog(`翻譯後端: ${selectedBackend.value}`);
   addLog(`目標語言: ${selectedOutputLanguage.value}`);
@@ -1251,22 +1250,12 @@ async function handleStart() {
       device_index: audioSource.value === 'system_audio'
         ? (selectedDeviceIndex.value ?? undefined)
         : undefined,
-      model: selectedTranscriptionEngine.value === 'qwen3-asr'
-        ? selectedQwen3AsrModel.value
-        : selectedTranscriptionEngine.value === 'sensevoice'
-          ? selectedSenseVoiceModel.value
-          : selectedTranscriptionEngine.value === 'fun-asr-nano'
-            ? selectedFunAsrModel.value
-          : selectedTranscriptionEngine.value === 'parakeet-ctc-ja'
-            ? selectedParakeetModel.value
-            : selectedWhisperModel.value,
+      model: selectedAsrModelId.value,
       transcription_engine: selectedTranscriptionEngine.value,
       qwen3_asr_model: selectedTranscriptionEngine.value === 'qwen3-asr'
         ? selectedQwen3AsrModel.value : undefined,
       sensevoice_model: selectedTranscriptionEngine.value === 'sensevoice'
         ? selectedSenseVoiceModel.value : undefined,
-      fun_asr_model: selectedTranscriptionEngine.value === 'fun-asr-nano'
-        ? selectedFunAsrModel.value : undefined,
       nemo_asr_model: selectedTranscriptionEngine.value === 'parakeet-ctc-ja'
         ? selectedParakeetModel.value : undefined,
       nemo_asr_dtype: selectedTranscriptionEngine.value === 'parakeet-ctc-ja'
@@ -1362,12 +1351,13 @@ provideHomeContext({
   isPreparingAsrModel, audioSource, availableDevices, selectedDeviceIndex, isLoadingDevices,
   sourceCheck, isCheckingSource, sourceControlsLocked, processAudioTargets, selectedProcessTargetKey,
   processAudioSupported, processAudioMessage, isLoadingProcessTargets, processTargetKey, selectedProcessTarget,
-  loadProcessAudioTargets, addLog, loadDevices, onAudioSourceChange, whisperModels,
-  qwen3AsrModels, parakeetModels, allFunAsrModelOptions, selectedAsrModelId, selectedAsrCapability,
-  selectedTranscriptionEngine, selectedAsrComputeBackend, selectedWhisperModel, selectedQwen3AsrModel, selectedSenseVoiceModel,
-  selectedFunAsrModel, selectedParakeetModel, selectedOpenAiTranscriptionModel, selectedInputLanguage, selectedOutputLanguage,
+  loadProcessAudioTargets, addLog, loadDevices, onAudioSourceChange,
+  qwen3AsrModels, parakeetModels, selectedAsrModelId, selectedAsrCapability,
+  selectedTranscriptionEngine, selectedAsrComputeBackend, selectedQwen3AsrModel, selectedSenseVoiceModel,
+  selectedParakeetModel, selectedOpenAiTranscriptionModel, selectedInputLanguage, selectedOutputLanguage,
   selectedBackend, translationEnabled, sameLanguageSelected, runtimeCapabilities, allowedTranscriptionEngines,
-  allowedFasterWhisperModels, allowedQwen3AsrModels, allowedParakeetModels, modelDownloadStore, selectedDownloadEngine,
+  simpleCpuBenchmarkChecking, simpleNanoRecommendation, rememberSimpleCohereChoice,
+  allowedQwen3AsrModels, allowedParakeetModels, modelDownloadStore, selectedDownloadEngine,
   selectedModelComputeBackend, selectedAsrDownloadTask, selectedAsrModelDownloaded, isConfigReady, handleStart,
   handleStop, openSubtitleWindow, llamaStore, externalFamilyEndpoint, logs,
   logContainer, publicPort, publicServerRunning, publicServerError, lanAddresses, selectedLanHost, isLoopbackHost,
@@ -1397,6 +1387,7 @@ provideHomeContext({
 
       <HomeStatusNotice v-if="adoptedWarning" :message="adoptedWarning" @dismiss="adoptedWarning = ''" />
       <HomeStatusNotice v-if="store.statusMessage" />
+      <HomeStatusNotice v-if="store.asrSlowNotice" :message="store.asrSlowNotice" @dismiss="store.asrSlowNotice = ''" />
 
       <!-- Dashboard Grid Layout -->
       <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:items-stretch">

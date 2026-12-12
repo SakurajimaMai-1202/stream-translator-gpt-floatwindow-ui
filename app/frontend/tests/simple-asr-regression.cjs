@@ -1,0 +1,94 @@
+// Run with: node tests/simple-asr-regression.cjs
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+function loadUtility(file, imports = {}) {
+  const source = fs.readFileSync(path.join(__dirname, '../src/utils', file), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const exports = {};
+  vm.runInNewContext(outputText, {
+    exports,
+    require(name) {
+      assert.ok(Object.hasOwn(imports, name), `Unexpected import: ${name}`);
+      return imports[name];
+    },
+  });
+  return exports;
+}
+
+const capabilities = loadUtility('asrCapabilities.ts');
+const { migrateAsrSettings, getAsrEngine, languageOptionsForModel, CPU_ONLY_PARAKEET_MODELS } = capabilities;
+const { simpleAsrModel, simpleAsrLanguages, SIMPLE_V3_LANGUAGES } = loadUtility('simpleAsr.ts', {
+  './asrCapabilities': capabilities,
+});
+const { asrModelLabel } = loadUtility('asrModelLabels.ts');
+
+const cohere2b = 'CohereLabs/cohere-transcribe-2.0';
+const nano = 'CohereLabs/cohere-transcribe-2.0-nano';
+const haas = 'oboroge0/Haas-ja-v1.0-onnx-quantized';
+const parakeetV3 = 'nvidia/parakeet-tdt-0.6b-v3';
+const qwen17 = 'Qwen/Qwen3-ASR-1.7B';
+const qwen06 = 'Qwen/Qwen3-ASR-0.6B';
+
+assert.equal(simpleAsrModel('ja'), cohere2b);
+assert.equal(simpleAsrModel('ko'), cohere2b);
+assert.equal(simpleAsrModel('zh'), 'iic/SenseVoiceSmall');
+assert.equal(simpleAsrModel('zh-tw'), 'iic/SenseVoiceSmall');
+assert.equal(simpleAsrModel('en'), parakeetV3);
+assert.equal(simpleAsrModel('auto'), null);
+assert.ok(simpleAsrLanguages.some(option => option.value === 'ko' && option.label === '韓文'));
+assert.equal(SIMPLE_V3_LANGUAGES.size, 25);
+for (const language of SIMPLE_V3_LANGUAGES) assert.equal(simpleAsrModel(language), parakeetV3);
+assert.ok(CPU_ONLY_PARAKEET_MODELS.includes(nano));
+assert.equal(asrModelLabel(nano), 'Cohere Nano（多語・CPU 快速）');
+assert.deepEqual(languageOptionsForModel(undefined, nano), languageOptionsForModel(undefined, cohere2b));
+
+for (const [legacy, expected] of [
+  [{ backend: 'faster-whisper' }, qwen17],
+  [{ backend: 'simul_streaming' }, qwen17],
+  [{ use_faster_whisper: true, use_simul_streaming: true }, qwen17],
+  [{ backend: 'fun-asr-nano' }, qwen06],
+  [{ use_fun_asr: true }, qwen06],
+]) {
+  const migrated = migrateAsrSettings(Object.freeze(legacy), 'cpu');
+  assert.equal(getAsrEngine(migrated), 'qwen3-asr');
+  assert.equal(migrated.qwen3_asr_model, expected);
+  assert.ok(!migrated.use_faster_whisper && !migrated.use_simul_streaming && !migrated.use_fun_asr);
+  assert.deepEqual(migrateAsrSettings(migrated, 'cpu'), migrated);
+}
+
+for (const legacy of ['nvidia/parakeet-tdt_ctc-0.6b-ja', 'grider-transwithai/parakeet-ctc-1.1b-ja']) {
+  const saved = { use_nemo_asr: true, nemo_asr_model: legacy, language: 'auto' };
+  const cpu = migrateAsrSettings(saved, 'cpu');
+  assert.equal(getAsrEngine(cpu), 'parakeet-ctc-ja');
+  assert.equal(cpu.nemo_asr_model, haas);
+  assert.equal(cpu.language, 'ja');
+  const gpu = migrateAsrSettings(saved, 'gpu');
+  assert.equal(getAsrEngine(gpu), 'qwen3-asr');
+  assert.equal(gpu.qwen3_asr_model, qwen17);
+  assert.equal(gpu.use_nemo_asr, false);
+}
+
+assert.equal(migrateAsrSettings({ nemo_asr_model: 'nvidia/parakeet-tdt_ctc-1.1b' }, 'gpu').nemo_asr_model, parakeetV3);
+const legacyEnglish = { backend: 'parakeet-ctc-ja', nemo_asr_model: 'nvidia/parakeet-tdt_ctc-1.1b', asr_compute_backend: 'gpu' };
+const migratedEnglish = migrateAsrSettings(legacyEnglish, 'gpu');
+assert.equal(getAsrEngine(migratedEnglish), 'parakeet-ctc-ja');
+assert.equal(migratedEnglish.nemo_asr_model, parakeetV3);
+assert.equal(migratedEnglish.asr_compute_backend, 'cpu');
+assert.equal(migrateAsrSettings(legacyEnglish, 'gpu', [parakeetV3]).asr_compute_backend, 'gpu');
+for (const legacy of ['neosophie/Qwen3-ASR-1.7B-JA', 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame']) {
+  assert.equal(migrateAsrSettings({ qwen3_asr_model: legacy }, 'gpu').qwen3_asr_model, qwen17);
+}
+for (const model of [haas, nano, 'unknown']) {
+  assert.equal(migrateAsrSettings({ use_nemo_asr: true, nemo_asr_model: model }, 'cpu').nemo_asr_model, model);
+}
+assert.equal(getAsrEngine(migrateAsrSettings({ use_openai_transcription_api: true }, 'gpu')), 'openai-api');
+assert.equal(asrModelLabel('jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame'), 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame');
+assert.equal(asrModelLabel('FunAudioLLM/Fun-ASR-Nano-2512'), 'FunAudioLLM/Fun-ASR-Nano-2512');
+
+console.log('Simple ASR mapping and saved settings migration passed');

@@ -7,11 +7,12 @@ import { simpleAsrModel, simpleAsrLanguages } from '../../utils/simpleAsr';
 import { CPU_ONLY_PARAKEET_MODELS, isModelLanguageCompatible, languageOptionsForModel } from '../../utils/asrCapabilities';
 import { useHomeContext } from '../../composables/home/homeContext';
 const {
-  router, interfaceMode, store, whisperModels, qwen3AsrModels, parakeetModels, allFunAsrModelOptions, selectedAsrModelId, selectedAsrCapability, selectedTranscriptionEngine, selectedAsrComputeBackend, selectedWhisperModel, selectedQwen3AsrModel, selectedSenseVoiceModel, selectedFunAsrModel, selectedParakeetModel, selectedOpenAiTranscriptionModel, selectedInputLanguage, selectedOutputLanguage, selectedBackend, translationEnabled, sameLanguageSelected, runtimeCapabilities, allowedTranscriptionEngines, allowedFasterWhisperModels, allowedQwen3AsrModels, allowedParakeetModels
+  router, interfaceMode, store, qwen3AsrModels, parakeetModels, selectedAsrModelId, selectedAsrCapability, selectedTranscriptionEngine, selectedAsrComputeBackend, selectedQwen3AsrModel, selectedSenseVoiceModel, selectedParakeetModel, selectedOpenAiTranscriptionModel, selectedInputLanguage, selectedOutputLanguage, selectedBackend, translationEnabled, sameLanguageSelected, runtimeCapabilities, allowedTranscriptionEngines, allowedQwen3AsrModels, allowedParakeetModels
 } = useHomeContext();
 
 const showAdvancedConfig = ref(true);
 const { llamaStore } = useHomeContext();
+const { simpleCpuBenchmarkChecking, simpleNanoRecommendation, rememberSimpleCohereChoice } = useHomeContext();
 const isLocalTranslation = computed(() => ['llama', 'localllm'].includes(selectedBackend.value));
 const cloudOptions = computed(() => [
   { value: 'gemini', label: 'Google Gemini' },
@@ -96,21 +97,11 @@ const outputLanguages = [
 ];
 
 const allTranscriptionEngineOptions: UiSelectOption[] = [
-  { value: 'faster-whisper', label: asrEngineLabel('faster-whisper'), group: '本機 ASR' },
-  { value: 'simul-streaming', label: asrEngineLabel('simul-streaming'), group: '本機 ASR' },
-  { value: 'faster-whisper-simul', label: asrEngineLabel('faster-whisper-simul'), group: '本機 ASR' },
   { value: 'qwen3-asr', label: asrEngineLabel('qwen3-asr'), group: '本機 ASR' },
   { value: 'sensevoice', label: asrEngineLabel('sensevoice'), group: '本機 ASR' },
-  { value: 'fun-asr-nano', label: asrEngineLabel('fun-asr-nano'), group: '本機 ASR' },
   { value: 'parakeet-ctc-ja', label: asrEngineLabel('parakeet-ctc-ja'), group: '本機 ASR' },
   { value: 'openai-api', label: asrEngineLabel('openai-api'), group: '遠端 ASR' }
 ];
-
-const whisperModelOptions = computed<UiSelectOption[]>(() =>
-  whisperModels
-    .filter((model) => allowedFasterWhisperModels.value.includes(model))
-    .map((model) => ({ value: model, label: asrModelLabel(model) }))
-);
 
 const qwen3AsrModelOptions = computed<UiSelectOption[]>(() =>
   qwen3AsrModels
@@ -133,18 +124,6 @@ const senseVoiceModelOptions = computed<UiSelectOption[]>(() => [
       ),
   }
 ]);
-
-const funAsrModelOptions = computed<UiSelectOption[]>(() =>
-  allFunAsrModelOptions.map((model) => ({
-    ...model,
-    disabled: selectedAsrCapability.value?.language_mode !== 'fixed'
-      && !isModelLanguageCompatible(
-        runtimeCapabilities.value?.asr_model_capabilities,
-        String(model.value),
-        selectedInputLanguage.value,
-      ),
-  }))
-);
 
 const parakeetModelOptions = computed<UiSelectOption[]>(() => {
   const allowed = allowedParakeetModels.value;
@@ -215,15 +194,25 @@ const transcriptionEngineOptions = computed<UiSelectOption[]>(() =>
     allowedTranscriptionEngines.value.includes(String(option.value))
   )
 );
-const simpleModelId = computed(() => simpleAsrModel(selectedInputLanguage.value));
+const simpleModelId = computed(() => simpleAsrModel(selectedInputLanguage.value) ? selectedAsrModelId.value : null);
 </script>
 
 <template>
             <!-- 快速設定 (輸入語言, 啟用翻譯, 目標語言) -->
             <p v-if="interfaceMode.isSimple" class="mb-3 text-xs text-indigo-200" role="status">
               {{ simpleModelId ? `CPU ASR · ${asrModelLabel(simpleModelId)}` : '請選擇輸入語言，以自動配置 CPU ASR 模型。' }}
-              <span class="block mt-1 text-white/65">中文使用 SenseVoice，日文使用 Haas 日文模型，其餘 25 種支援語言使用 Parakeet v3。其他語言請切換進階模式。</span>
+              <span class="block mt-1 text-white/65">日文、韓文使用 Cohere 2B，中文使用 SenseVoice，其餘 25 種支援語言使用 Parakeet v3。</span>
             </p>
+            <p v-if="simpleCpuBenchmarkChecking" class="mb-3 text-xs text-sky-200" role="status">正在檢測電腦速度…</p>
+            <aside v-if="simpleNanoRecommendation" class="mb-3 rounded-xl border border-sky-400/20 bg-sky-400/5 p-3 text-sm">
+              <p role="status">{{ simpleNanoRecommendation }}</p>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <button type="button" class="rounded-lg bg-sky-400/15 px-3 py-1.5 text-sky-100 hover:bg-sky-400/25"
+                  @click="rememberSimpleCohereChoice('nano')">改用 Cohere Nano（建議）</button>
+                <button type="button" class="rounded-lg px-3 py-1.5 text-slate-300 hover:bg-white/10"
+                  @click="rememberSimpleCohereChoice('2b')">仍使用 Cohere 2B</button>
+              </div>
+            </aside>
             <div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
               <!-- 輸入語言 -->
               <div class="flex flex-col">
@@ -364,14 +353,7 @@ const simpleModelId = computed(() => simpleAsrModel(selectedInputLanguage.value)
                   <div class="flex flex-col">
                     <label class="text-white/65 text-xs font-bold tracking-wider mb-1">模型選擇</label>
                     <UiSelect
-                      v-if="selectedTranscriptionEngine === 'faster-whisper' || selectedTranscriptionEngine === 'simul-streaming' || selectedTranscriptionEngine === 'faster-whisper-simul'"
-                      v-model="selectedWhisperModel"
-                      :options="whisperModelOptions"
-                      :disabled="store.isRunning"
-                      button-class="bg-white/5 border border-white/10 text-xs rounded-lg"
-                    />
-                    <UiSelect
-                      v-else-if="selectedTranscriptionEngine === 'qwen3-asr'"
+                      v-if="selectedTranscriptionEngine === 'qwen3-asr'"
                       v-model="selectedQwen3AsrModel"
                       :options="qwen3AsrModelOptions"
                       :disabled="store.isRunning"
@@ -381,13 +363,6 @@ const simpleModelId = computed(() => simpleAsrModel(selectedInputLanguage.value)
                       v-else-if="selectedTranscriptionEngine === 'sensevoice'"
                       v-model="selectedSenseVoiceModel"
                       :options="senseVoiceModelOptions"
-                      :disabled="store.isRunning"
-                      button-class="bg-white/5 border border-white/10 text-xs rounded-lg"
-                    />
-                    <UiSelect
-                      v-else-if="selectedTranscriptionEngine === 'fun-asr-nano'"
-                      v-model="selectedFunAsrModel"
-                      :options="funAsrModelOptions"
                       :disabled="store.isRunning"
                       button-class="bg-white/5 border border-white/10 text-xs rounded-lg"
                     />

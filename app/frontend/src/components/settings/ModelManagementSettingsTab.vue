@@ -4,7 +4,7 @@ import { defineAsyncComponent } from 'vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
 const AsrModelGroup = defineAsyncComponent(() => import('../AsrModelGroup.vue'));
 const {
-  applyModelStoragePath, cpuFunAsrModels, cpuParakeetModels, cpuQwenModels, cpuSenseVoiceModels, deleteDownloadedModel, gpuFasterWhisperModels, gpuFunAsrModels, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend
+  applyModelStoragePath, cpuParakeetModels, cpuQwenModels, cpuSenseVoiceModels, deleteDownloadedModel, gpuParakeetModels, gpuQwenModels, gpuSenseVoiceModels, localConfig, managedDownloadedModels, modelDownloadStore, modelManagementBackend
 } = useSettingsTabBindings();
 </script>
 
@@ -47,18 +47,11 @@ const {
               :models="modelManagementBackend === 'cpu' ? cpuSenseVoiceModels : gpuSenseVoiceModels"
             />
             <AsrModelGroup
-              :title="asrEngineLabel('fun-asr-nano')"
-              engine="fun-asr-nano"
-              :compute-backend="modelManagementBackend"
-              :models="modelManagementBackend === 'cpu' ? cpuFunAsrModels : gpuFunAsrModels"
-            />
-            <AsrModelGroup
               :title="asrEngineLabel('parakeet-ctc-ja')"
               engine="parakeet-ctc-ja"
               :compute-backend="modelManagementBackend"
               :models="modelManagementBackend === 'cpu' ? cpuParakeetModels : gpuParakeetModels"
             />
-            <AsrModelGroup v-if="modelManagementBackend === 'gpu'" :title="asrEngineLabel('faster-whisper')" engine="faster-whisper" compute-backend="gpu" :models="gpuFasterWhisperModels" />
 
             <details class="apple-disclosure"><summary>模型儲存位置<span>路徑與資料夾</span></summary><div class="apple-disclosure-body">
 

@@ -7,19 +7,20 @@ import type { useModelDownloadStore } from '../../stores/modelDownload';
 import type { useTranscriptionSettings } from './useTranscriptionSettings';
 
 export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<typeof useTranslationStore>, modelDownloadStore: ReturnType<typeof useModelDownloadStore>, transcription: ReturnType<typeof useTranscriptionSettings>) {
-  const { runtimeStatus, effectiveAsrComputeBackend, allQwenModels, allSenseVoiceModels, allFunAsrModels, allParakeetModels, allFasterWhisperModels, allowedQwen3AsrModels, allowedSenseVoiceModels, allowedFunAsrModels, allowedParakeetModels, allowedFasterWhisperModels } = transcription;
+  const { runtimeStatus, effectiveAsrComputeBackend, allQwenModels, allSenseVoiceModels, allParakeetModels, allowedQwen3AsrModels, allowedSenseVoiceModels, allowedParakeetModels } = transcription;
   const modelManagementBackend = ref<ModelComputeBackend>(effectiveAsrComputeBackend.value);
   const cpuQwenModels = ['Qwen/Qwen3-ASR-0.6B', 'Qwen/Qwen3-ASR-1.7B'];
   const cpuSenseVoiceModels = ['iic/SenseVoiceSmall'];
-  const cpuFunAsrModels = ['FunAudioLLM/Fun-ASR-Nano-2512'];
-  const cpuParakeetModels = ['nvidia/parakeet-tdt-0.6b-v3', 'nvidia/parakeet-tdt_ctc-0.6b-ja', ...CPU_ONLY_PARAKEET_MODELS];
-  const gpuQwenModels = computed(() => runtimeStatus.value?.capabilities?.qwen3_asr_model_ids || allQwenModels);
+  const cpuParakeetModels = ['nvidia/parakeet-tdt-0.6b-v3', ...CPU_ONLY_PARAKEET_MODELS];
+  const gpuQwenModels = computed(() => allQwenModels.filter(model => runtimeStatus.value?.capabilities?.qwen3_asr_model_ids?.includes(model) ?? true));
   const gpuSenseVoiceModels = computed(() => runtimeStatus.value?.capabilities?.sensevoice_model_ids || allSenseVoiceModels);
-  const gpuFunAsrModels = computed(() => runtimeStatus.value?.capabilities?.fun_asr_model_ids || allFunAsrModels);
-  const gpuParakeetModels = computed(() => (runtimeStatus.value?.capabilities?.parakeet_model_ids || allParakeetModels).filter(model => !CPU_ONLY_PARAKEET_MODELS.includes(model)));
-  const gpuFasterWhisperModels = computed(() => runtimeStatus.value?.capabilities?.faster_whisper_model_ids || allFasterWhisperModels);
+  const gpuParakeetModels = computed(() => allParakeetModels.filter(model => !CPU_ONLY_PARAKEET_MODELS.includes(model) && (runtimeStatus.value?.capabilities?.parakeet_model_ids?.includes(model) ?? true)));
   const managedDownloadedModels = computed(() =>
-    modelDownloadStore.downloadedModels.filter((item) => item.compute_backend === modelManagementBackend.value)
+    modelDownloadStore.downloadedModels.filter((item) => item.compute_backend === modelManagementBackend.value && (
+      (item.engine === 'qwen3-asr' && cpuQwenModels.includes(item.model_id))
+      || (item.engine === 'sensevoice' && cpuSenseVoiceModels.includes(item.model_id))
+      || (item.engine === 'parakeet-ctc-ja' && cpuParakeetModels.includes(item.model_id))
+    ))
   );
   const cpuAsrSidecarStatus = ref<CpuAsrSidecarInstallStatus | null>(null);
   const cpuAsrOfflineArchive = ref('');
@@ -105,14 +106,8 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
   const qwenModelList = computed(() =>
     allQwenModels.filter(modelId => allowedQwen3AsrModels.value.includes(modelId))
   );
-  const fasterWhisperModelList = computed(() =>
-    allFasterWhisperModels.filter(modelId => allowedFasterWhisperModels.value.includes(modelId))
-  );
   const senseVoiceModelList = computed(() =>
     allSenseVoiceModels.filter(modelId => allowedSenseVoiceModels.value.includes(modelId))
-  );
-  const funAsrModelList = computed(() =>
-    allFunAsrModels.filter(modelId => allowedFunAsrModels.value.includes(modelId))
   );
   const parakeetModelList = computed(() =>
     allParakeetModels.filter(modelId => allowedParakeetModels.value.includes(modelId))
@@ -167,13 +162,10 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
     modelManagementBackend,
     cpuQwenModels,
     cpuSenseVoiceModels,
-    cpuFunAsrModels,
     cpuParakeetModels,
     gpuQwenModels,
     gpuSenseVoiceModels,
-    gpuFunAsrModels,
     gpuParakeetModels,
-    gpuFasterWhisperModels,
     managedDownloadedModels,
     cpuAsrSidecarStatus,
     cpuAsrOfflineArchive,
@@ -186,9 +178,7 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
     cancelCpuAsrSidecarInstall,
     importCpuAsrSidecarOffline,
     qwenModelList,
-    fasterWhisperModelList,
     senseVoiceModelList,
-    funAsrModelList,
     parakeetModelList,
     getModelTask,
     canStartDownload,

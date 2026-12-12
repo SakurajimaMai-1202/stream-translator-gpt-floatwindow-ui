@@ -130,19 +130,10 @@ export interface RuntimeCapabilities {
   sensevoice_models: string[];
   sensevoice_model_ids: string[];
   sensevoice_note: string;
-  fun_asr_status: string;
-  fun_asr_models: string[];
-  fun_asr_model_ids: string[];
-  fun_asr_note: string;
   parakeet_status: string;
   parakeet_models: string[];
   parakeet_model_ids: string[];
   parakeet_note: string;
-  faster_whisper_status: string;
-  faster_whisper_models: string[];
-  faster_whisper_model_ids: string[];
-  faster_whisper_gpu_enabled: boolean;
-  faster_whisper_cpu_fallback: boolean;
   local_asr_engines: string[];
   remote_asr_engines: string[];
   asr_model_capabilities: AsrModelCapability[];
@@ -300,7 +291,29 @@ export interface JaPunctAddonStatus {
   path: string | null;
 }
 
+export interface CpuAsrBenchmarkResult {
+  available: boolean;
+  reason: string | null;
+  threads?: number;
+  logical_cores?: number;
+  bench_median_ms?: number;
+  predicted_2b_p95_ms?: number;
+  predicted_nano_p95_ms?: number;
+  ram_total_bytes?: number | null;
+  ram_available_bytes?: number | null;
+  recommended_model: 'CohereLabs/cohere-transcribe-2.0' | 'CohereLabs/cohere-transcribe-2.0-nano';
+  explanation: string;
+}
+
+let cpuAsrBenchmarkRequest: Promise<CpuAsrBenchmarkResult> | undefined;
+
 export const runtimeApi = {
+  benchmarkCpuAsr(): Promise<CpuAsrBenchmarkResult> {
+    cpuAsrBenchmarkRequest ??= axios.post<CpuAsrBenchmarkResult | { data: CpuAsrBenchmarkResult }>(
+      `${API_BASE}/asr/cpu-benchmark`, undefined, { timeout: 25_000 },
+    ).then(({ data }) => 'data' in data ? data.data : data);
+    return cpuAsrBenchmarkRequest;
+  },
   async getJaPunctAddonStatus(): Promise<JaPunctAddonStatus> {
     const response = await axios.get(`${API_BASE}/runtime/ja-punct-addon`);
     return response.data.data;
@@ -504,10 +517,9 @@ export interface StartTranslationRequest {
   device_index?: number;
   model?: string;
   backend?: string;
-  transcription_engine?: string;  // 轉錄引擎: faster-whisper/qwen3-asr/openai-api/...
+  transcription_engine?: string;  // 轉錄引擎: qwen3-asr/openai-api/...
   qwen3_asr_model?: string;       // Qwen3-ASR 模型名稱
   sensevoice_model?: string;       // SenseVoice 模型名稱
-  fun_asr_model?: string;          // Fun-ASR Nano 模型名稱
   nemo_asr_model?: string;         // NVIDIA Parakeet / NeMo 模型名稱
   nemo_asr_dtype?: string;         // NVIDIA Parakeet dtype: bfloat16, float16, float32
   qwen3_flash_attention?: boolean;// Qwen3-ASR Flash Attention
@@ -528,7 +540,7 @@ export interface StartResponse {
   output_file_path?: string;
 }
 
-export type ModelEngine = 'qwen3-asr' | 'faster-whisper' | 'sensevoice' | 'fun-asr-nano' | 'parakeet-ctc-ja';
+export type ModelEngine = 'qwen3-asr' | 'sensevoice' | 'parakeet-ctc-ja';
 export type ModelComputeBackend = 'gpu' | 'cpu';
 
 export interface StartModelDownloadRequest {

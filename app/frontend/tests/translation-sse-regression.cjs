@@ -5,6 +5,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
+const asrCapabilities = {};
+const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 };
+vm.runInNewContext(ts.transpileModule(
+  fs.readFileSync(path.join(__dirname, '../src/utils/asrCapabilities.ts'), 'utf8'), { compilerOptions },
+).outputText, { exports: asrCapabilities });
+
 class MockEventSource {
   listeners = {};
   readyState = 1;
@@ -24,18 +30,26 @@ class MockEventSource {
 
 function createStore() {
   const sources = [];
+  const starts = [];
   const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/stores/translation.ts'), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    compilerOptions,
   }).outputText;
   const exports = {};
   vm.runInNewContext(code, {
     exports,
     require(name) {
       if (name === 'pinia') return { defineStore: (_name, setup) => setup };
+      if (name === '../utils/asrCapabilities') return asrCapabilities;
       if (name === 'vue') return { ref: value => ({ value }), computed: get => ({ get value() { return get(); } }), watch: () => () => {} };
-      if (name === '../services/api') return { translationApi: { createEventSource() {
-        const source = new MockEventSource(); sources.push(source); return source;
-      } } };
+      if (name === '../services/api') return { translationApi: {
+        async start(request) {
+          starts.push(request);
+          return { task_id: 'started' };
+        },
+        createEventSource() {
+          const source = new MockEventSource(); sources.push(source); return source;
+        },
+      } };
       throw new Error(`Unexpected import: ${name}`);
     },
     BroadcastChannel: class { postMessage() {} },
@@ -47,7 +61,7 @@ function createStore() {
   store.isRunning.value = true;
   store.asrReady.value = true;
   store.connectEventSource('first');
-  return { store, sources };
+  return { store, sources, starts };
 }
 
 {
@@ -89,4 +103,37 @@ for (const status of ['completed', 'stopped', 'error']) {
   assert.equal(sources[1].readyState, 1);
 }
 
-console.log('SSE lifecycle regression: 6 scenarios passed');
+{
+  const { store, sources } = createStore();
+  const slow = {
+    asr_slow: { p95_ms: 1250, model: 'CohereLabs/cohere-transcribe-2.0', suggested_model: 'CohereLabs/cohere-transcribe-2.0-nano' },
+  };
+  sources[0].emit('status', slow);
+  assert.match(store.asrSlowNotice.value, /約 1.3 秒.*Cohere Nano/);
+  assert.equal(store.isRunning.value, true);
+  assert.equal(store.asrReady.value, true);
+  store.asrSlowNotice.value = '';
+  sources[0].emit('status', slow);
+  assert.equal(store.asrSlowNotice.value, '');
+  store.disconnectEventSource();
+  store.connectEventSource('first');
+  sources[1].emit('status', slow);
+  assert.equal(store.asrSlowNotice.value, '');
+  store.connectEventSource('second');
+  sources[2].emit('status', slow);
+  assert.match(store.asrSlowNotice.value, /Cohere Nano/);
+}
+
+async function testLegacyStart() {
+  const { store, starts } = createStore();
+  store.config.value.transcription = { backend: 'simul_streaming', use_simul_streaming: true };
+  await store.startTranslation('https://example.test/live');
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].transcription_engine, 'qwen3-asr');
+  assert.equal(starts[0].model, 'Qwen/Qwen3-ASR-1.7B');
+  assert.equal(starts[0].override_config.transcription.use_simul_streaming, false);
+  assert.equal(store.errorMessage.value, '');
+}
+
+testLegacyStart().then(() => console.log('SSE lifecycle and ASR start regression: 8 scenarios passed'))
+  .catch(error => { console.error(error); process.exitCode = 1; });

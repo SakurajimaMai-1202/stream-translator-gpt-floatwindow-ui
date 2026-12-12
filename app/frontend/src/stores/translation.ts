@@ -1,13 +1,13 @@
 import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
 import { translationApi, configApi, runtimeApi, type Config, type AudioSource, type RuntimeStatus, type SubtitleLatencyTrace, type LatencyWindowSnapshot } from '../services/api';
+import { CPU_ONLY_PARAKEET_MODELS, getAsrEngine, migrateAsrSettings, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, SENSEVOICE_MODEL_ID } from '../utils/asrCapabilities';
 
 export interface HomeInputState {
   urlInput: string;
   audioSource: AudioSource;
   selectedDeviceIndex: number | null;
   selectedTranscriptionEngine: string;
-  selectedWhisperModel: string;
   selectedQwen3AsrModel: string;
   selectedInputLanguage: string;
   selectedOutputLanguage: string;
@@ -102,6 +102,8 @@ export const useTranslationStore = defineStore('translation', () => {
 
   const errorMessage = ref('');
   const statusMessage = ref('');
+  const asrSlowNotice = ref('');
+  let asrSlowNoticeTaskId = '';
   const runtimeStatus = ref<RuntimeStatus | null>(null);
   const runtimeStatusError = ref('');
 
@@ -111,8 +113,7 @@ export const useTranslationStore = defineStore('translation', () => {
     urlInput: '',
     audioSource: 'url',
     selectedDeviceIndex: null,
-    selectedTranscriptionEngine: 'faster-whisper',
-    selectedWhisperModel: 'base',
+    selectedTranscriptionEngine: 'qwen3-asr',
     selectedQwen3AsrModel: 'Qwen/Qwen3-ASR-1.7B',
     selectedInputLanguage: 'auto',
     selectedOutputLanguage: 'Traditional Chinese',
@@ -244,11 +245,31 @@ export const useTranslationStore = defineStore('translation', () => {
   async function startTranslation(url: string) {
     try {
       statusMessage.value = '';
+      const saved = config.value.transcription ?? {};
+      const runtime = runtimeStatus.value;
+      const cpu = runtime?.profile === 'cpu' || saved.asr_compute_backend === 'cpu'
+        || (saved.asr_compute_backend !== 'gpu' && runtime?.effective_asr_compute_backend === 'cpu');
+      const transcription = migrateAsrSettings(saved, cpu ? 'cpu' : 'gpu', runtime?.capabilities.parakeet_model_ids);
+      const engine = getAsrEngine(transcription);
+      const qwenModel = QWEN_ASR_MODELS.find(id => id === transcription.qwen3_asr_model) ?? QWEN_ASR_MODELS[0];
+      const parakeetModel = [PARAKEET_V3_MODEL_ID, ...CPU_ONLY_PARAKEET_MODELS]
+        .find(id => id === transcription.nemo_asr_model) ?? PARAKEET_V3_MODEL_ID;
+      const models = {
+        'qwen3-asr': qwenModel,
+        sensevoice: SENSEVOICE_MODEL_ID,
+        'parakeet-ctc-ja': parakeetModel,
+        'openai-api': typeof transcription.openai_transcription_model === 'string' ? transcription.openai_transcription_model : 'whisper-1',
+      };
       const response = await translationApi.start({
         audio_source: 'url',
         url: url,
-        model: config.value.transcription?.model,
-        backend: config.value.transcription?.backend,
+        model: models[engine],
+        transcription_engine: engine,
+        qwen3_asr_model: engine === 'qwen3-asr' ? qwenModel : undefined,
+        sensevoice_model: engine === 'sensevoice' ? models.sensevoice : undefined,
+        nemo_asr_model: engine === 'parakeet-ctc-ja' ? models[engine] : undefined,
+        input_language: typeof transcription.language === 'string' ? transcription.language : undefined,
+        override_config: { transcription },
         target_language: config.value.translation?.target_language,
         gpt_model: config.value.translation?.gpt_model
       });
@@ -341,6 +362,7 @@ export const useTranslationStore = defineStore('translation', () => {
     if (connectedTaskId === taskId && eventSource) {
       return;
     }
+    if (asrSlowNoticeTaskId !== taskId) asrSlowNotice.value = '';
 
     if (eventSource) {
       console.log('[SSE] Closing existing EventSource');
@@ -460,7 +482,12 @@ export const useTranslationStore = defineStore('translation', () => {
       try {
         console.log('[SSE] Received status event:', event.data);
         const data = JSON.parse(event.data);
-        statusMessage.value = data.message || '';
+        const slow = data.asr_slow;
+        if (slow?.suggested_model && Number.isFinite(slow.p95_ms) && asrSlowNoticeTaskId !== taskId) {
+          asrSlowNoticeTaskId = taskId;
+          asrSlowNotice.value = `這台電腦辨識較慢（約 ${(slow.p95_ms / 1000).toFixed(1)} 秒），建議到進階設定改用 Cohere Nano。`;
+        }
+        if (!slow || typeof data.message === 'string') statusMessage.value = data.message || '';
         if (typeof data.asr_ready === 'boolean') {
           asrReady.value = data.asr_ready;
         }
@@ -537,6 +564,7 @@ export const useTranslationStore = defineStore('translation', () => {
     hasPendingSessionChanges,
     errorMessage,
     statusMessage,
+    asrSlowNotice,
     runtimeStatus,
     runtimeStatusError,
     isConfigInitialized,

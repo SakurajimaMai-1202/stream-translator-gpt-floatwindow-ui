@@ -39,7 +39,7 @@ def test_runtime_status_rocm_skips_integrated_gpu_by_default():
 
     assert status["profile"] == "rocm"
     assert status["status"] == "experimental"
-    assert status["capabilities"]["faster_whisper_status"] == "disabled"
+    assert "faster_whisper_status" not in status["capabilities"]
     assert status["selection"]["kind"] == "gpu"
     assert status["selection"]["device"]["index"] == 1
     assert [device["index"] for device in status["selection"]["ignored_devices"]] == [0]

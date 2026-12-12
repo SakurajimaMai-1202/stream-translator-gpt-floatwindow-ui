@@ -14,13 +14,11 @@ from backend.api import config, runtime
 from backend.core import ja_punct_addon_installer as addon
 from backend.core import model_download_manager as model_download
 from backend.core import translator
-from backend.core.asr_model_capabilities import ASR_MODEL_CAPABILITIES, WHISPER_MODEL_IDS
+from backend.core.asr_model_capabilities import ASR_MODEL_CAPABILITIES
 from backend.core.config_manager import ConfigManager
 
 NO_PUNCTUATION_MODELS = (
     "oboroge0/Haas-ja-v1.0-onnx-quantized",
-    "nvidia/parakeet-tdt_ctc-0.6b-ja",
-    "grider-transwithai/parakeet-ctc-1.1b-ja",
 )
 ENV_KEY = "STREAM_TRANSLATOR_JA_PUNCT_DIR"
 
@@ -46,14 +44,14 @@ def test_model_download_triggers_ja_punct_addon(auto_addon_dependencies, model):
 
 def test_download_completion_triggers_ja_punct_addon_after_status_update(monkeypatch):
     manager = model_download.ModelDownloadManager()
-    model = NO_PUNCTUATION_MODELS[1]
+    model = NO_PUNCTUATION_MODELS[0]
     download = AsyncMock()
-    monkeypatch.setattr(manager, "_download_from_hf", download)
+    monkeypatch.setattr(manager, "_download_sherpa_archive", download)
     monkeypatch.setattr(model_download, "configure_dedicated_file_logger", lambda *_: Mock())
 
     async def run():
         event_loop_thread = threading.get_ident()
-        task_id = await manager.start_download("parakeet-ctc-ja", model)
+        task_id = await manager.start_download("parakeet-ctc-ja", model, "cpu")
 
         def trigger(_model):
             assert manager.get_task(task_id).status == "completed"
@@ -74,6 +72,7 @@ def test_download_completion_triggers_ja_punct_addon_after_status_update(monkeyp
     (NO_PUNCTUATION_MODELS[0], True, True),
     (NO_PUNCTUATION_MODELS[0], False, False),
     ("CohereLabs/cohere-transcribe-2.0", True, False),
+    ("CohereLabs/cohere-transcribe-2.0-nano", True, False),
     ("iic/SenseVoiceSmall", True, False),
     ("nvidia/parakeet-tdt-0.6b-v3", True, False),
 ])
@@ -110,23 +109,18 @@ def test_asr_punctuation_capabilities():
     assert {name for name, info in ASR_MODEL_CAPABILITIES.items()
             if info["emits_punctuation"] is False} == set(NO_PUNCTUATION_MODELS)
     for name in (
-        *WHISPER_MODEL_IDS,
         "iic/SenseVoiceSmall",
         "Qwen/Qwen3-ASR-0.6B",
         "Qwen/Qwen3-ASR-1.7B",
         "nvidia/parakeet-tdt-0.6b-v3",
-        "nvidia/parakeet-tdt_ctc-1.1b",
     ):
         assert ASR_MODEL_CAPABILITIES[name]["emits_punctuation"] is True
 
 
 @pytest.mark.parametrize(("profile", "model", "expected"), [
     ("cpu", NO_PUNCTUATION_MODELS[0], True),
-    ("cuda", NO_PUNCTUATION_MODELS[1], True),
-    ("cuda", NO_PUNCTUATION_MODELS[2], True),
     ("cpu", "nvidia/parakeet-tdt-0.6b-v3", False),
-    ("cuda", "nvidia/parakeet-tdt_ctc-1.1b", False),
-    ("cuda", "small", False),
+    ("cuda", "nvidia/parakeet-tdt-0.6b-v3", False),
 ])
 def test_to_main_args_sets_asr_no_punctuation(tmp_path, monkeypatch, profile, model, expected):
     monkeypatch.setattr("backend.core.config_manager.default_llama_gpu_layers", lambda: 0)
@@ -142,9 +136,7 @@ def test_to_main_args_sets_asr_no_punctuation(tmp_path, monkeypatch, profile, mo
         nemo_asr_model=model,
         use_qwen3_asr=False,
         use_sensevoice_asr=False,
-        use_fun_asr=False,
         use_nemo_asr=engine == "parakeet-ctc-ja",
-        use_faster_whisper=engine == "faster-whisper",
     )
     args = manager.to_main_args(config)
     assert args.get("asr_no_punctuation", False) is expected

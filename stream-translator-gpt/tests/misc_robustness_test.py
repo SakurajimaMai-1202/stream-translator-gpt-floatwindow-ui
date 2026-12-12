@@ -176,7 +176,7 @@ def test_normal_main_path_reports_backlogs(monkeypatch, capsys, translate):
 
     getter = Worker()
     monkeypatch.setattr(engine_main, 'LocalFileAudioGetter', lambda **_: getter)
-    for constructor in ('AudioSlicer', 'OpenaiWhisper', 'FasterWhisper',
+    for constructor in ('AudioSlicer', 'OpenaiWhisper',
                         'ResultExporter', 'SubtitleSegmenter', 'ParallelTranslator'):
         monkeypatch.setattr(engine_main, constructor, Worker)
     monkeypatch.setattr(engine_main, 'LLMClient', Client)

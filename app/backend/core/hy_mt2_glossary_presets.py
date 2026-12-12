@@ -110,8 +110,7 @@ PRESET_ASR_VARIANTS_FLAT = frozenset(
 # its context out as the transcript (see qwen3_context in config_manager), so
 # like the others it relies on corrections instead.
 ASR_PROMPT_BACKENDS = frozenset({
-    "whisper", "faster-whisper", "faster-whisper-simul", "simul-streaming",
-    "openai-api", "fun-asr-nano",
+    "whisper", "openai-api",
 })
 
 
@@ -206,4 +205,3 @@ def glossary_hotwords(terminology: dict, preset, misheard=frozenset(), max_chars
         words.append(word)
         used += len(word) + 2
     return words
-

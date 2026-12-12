@@ -419,7 +419,8 @@ class _SubtitleSummary:
     fields = (("total_latency_ms", "total_ms"), ("asr_latency_ms", "asr_ms"),
               ("llm_latency_ms", "llm_ms"), ("translation_queue_latency_ms", "queue_ms"))
 
-    def __init__(self, task_id, clock=time.monotonic):
+    def __init__(self, task_id, clock=time.monotonic, on_slow=None):
+        self.on_slow = on_slow
         self.task_id = task_id
         self.clock = clock
         self.started = clock()
@@ -445,17 +446,23 @@ class _SubtitleSummary:
             return
         window = "final" if final else "60s"
         parts = [f"[Summary] task={self.task_id} {window}: subtitles={self.count}"]
+        asr_p95 = None
         for key, label in self.fields:
             values = self.samples[key]
             if values:
                 stats = []
                 if key == "total_latency_ms":
                     stats.append(f"p50={self.percentile(values, 0.5):.1f}")
-                stats.append(f"p95={self.percentile(values, 0.95):.1f}")
+                p95 = self.percentile(values, 0.95)
+                if key == "asr_latency_ms":
+                    asr_p95 = p95
+                stats.append(f"p95={p95:.1f}")
                 parts.append(f"{label} {' '.join(stats)}")
         if final:
             parts.append(f"task_total={self.total}")
         logger.info("%s", " ".join(parts))
+        if not final and self.on_slow and self.count >= 10 and asr_p95 is not None and asr_p95 > 1000:
+            self.on_slow(round(asr_p95))
         self.count = 0
         self.samples = {key: [] for key, _ in self.fields}
 
@@ -534,7 +541,8 @@ class TranslationContext:
     def __init__(self, config: Dict[str, Any], task_id: str):
         self.config = config
         self.task_id = task_id
-        self._summary = _SubtitleSummary(task_id)
+        self._slow_sent = False
+        self._summary = _SubtitleSummary(task_id, on_slow=self._notify_slow)
         self.process = None
         self.process_job = None
         self.running = False
@@ -555,7 +563,7 @@ class TranslationContext:
         if self.running:
             return
             
-        self._summary = _SubtitleSummary(self.task_id)
+        self._summary = _SubtitleSummary(self.task_id, on_slow=self._notify_slow)
         self.running = True
         self.asr_ready = False
         self._stop_requested = False
@@ -575,6 +583,18 @@ class TranslationContext:
         """移除此連線的 Queue"""
         with self._subscriber_lock:
             self._subscribers.pop(q, None)
+
+    def _notify_slow(self, p95):
+        model = self.config.get('nemo_asr_model') or self.config.get('model')
+        if (self._slow_sent or self.config.get('asr_compute_backend') != 'cpu'
+                or not self.config.get('use_nemo_asr')
+                or model not in ('CohereLabs/cohere-transcribe-2.0', 'oboroge0/Haas-ja-v1.0-onnx-quantized')):
+            return
+        self._slow_sent = True
+        logger.info("Slow CPU ASR task=%s model=%s p95=%d ms", self.task_id, model, p95)
+        self._broadcast({"type": "status", "data": {"asr_slow": {
+            "p95_ms": p95, "model": model, "suggested_model": "CohereLabs/cohere-transcribe-2.0-nano",
+        }}})
 
     def _broadcast(self, event: dict):
         """將事件廣播給所有訂閱者（從任意執行緒呼叫）"""
@@ -677,7 +697,7 @@ class TranslationContext:
             'prefix_retention_length', 'vad_threshold', 'disable_dynamic_vad_threshold',
             'disable_vad', 'vad_every_n_frames',
             'audio_preprocess', 'disable_audio_agc', 'audio_agc_max_gain_db', 'audio_highpass',
-            'model', 'language', 'use_faster_whisper', 'use_simul_streaming',
+            'model', 'language',
             'use_openai_transcription_api', 'use_qwen3_asr', 'openai_transcription_model', 'openai_transcription_api_key', 'whisper_filters',
             'transcription_initial_prompt', 'disable_transcription_context', 'qwen3_context',
             'qwen3_load_in_4bit', 'qwen3_dtype', 'qwen3_rms_threshold',
@@ -716,7 +736,6 @@ class TranslationContext:
             'omnivad_threshold',
             'use_hf_asr', 'use_nemo_asr', 'nemo_asr_model', 'nemo_asr_device', 'nemo_asr_decoding', 'nemo_asr_dtype',
             'use_sensevoice_asr', 'sensevoice_model', 'sensevoice_device',
-            'use_fun_asr', 'fun_asr_model', 'fun_asr_device',
             'qwen3_asr_model', 'qwen3_asr_dtype', 'qwen3_asr_device_map', 'qwen3_asr_max_new_tokens',
             'qwen3_asr_quantization', 'qwen3_asr_bnb_4bit_quant_type', 'qwen3_asr_bnb_4bit_use_double_quant'
         }
@@ -732,7 +751,6 @@ class TranslationContext:
             key for key in (
                 'use_qwen3_asr',
                 'use_sensevoice_asr',
-                'use_fun_asr',
                 'use_nemo_asr',
                 'use_hf_asr',
                 'use_openai_transcription_api',
@@ -1101,9 +1119,6 @@ class TranslationContext:
                                     zh_msg = msg
                                     if 'Loading Qwen3-ASR model' in msg:
                                         zh_msg = "正在載入 Qwen3-ASR 語音辨識模型 (預估 10~30 秒)..."
-                                    elif 'Loading Faster-Whisper model' in msg:
-                                        model_name = msg.split(':')[-1].strip() if ':' in msg else ''
-                                        zh_msg = f"正在載入 Faster-Whisper 語音辨識模型 ({model_name})..."
                                     elif 'Loading Whisper model' in msg:
                                         model_name = msg.split(':')[-1].strip() if ':' in msg else ''
                                         zh_msg = f"正在載入 Whisper 語音辨識模型 ({model_name})..."

@@ -352,14 +352,7 @@ def build_translator_command(
         cmd.append("--disable_dynamic_no_speech_threshold")
 
     # --- Transcription ---
-    if whisper_backend == "Faster-Whisper":
-        cmd.append("--use_faster_whisper")
-    elif whisper_backend == "Simul-Streaming":
-        cmd.append("--use_simul_streaming")
-    elif whisper_backend == "Faster-Whisper & Simul-Streaming":
-        cmd.append("--use_faster_whisper")
-        cmd.append("--use_simul_streaming")
-    elif whisper_backend == "OpenAI Transcription API":
+    if whisper_backend == "OpenAI Transcription API":
         cmd.append("--use_openai_transcription_api")
         if openai_transcription_model:
             if openai_transcription_model != "gpt-4o-mini-transcribe":
@@ -736,8 +729,7 @@ with gr.Blocks(title="Stream Translator GPT WebUI") as demo:
 
         with gr.Tab(i18n.get("transcription")):
             whisper_backend = gr.Radio(choices=[
-                ("Whisper", "Whisper"), ("Faster-Whisper", "Faster-Whisper"), ("Simul-Streaming", "Simul-Streaming"),
-                ("Faster-Whisper & Simul-Streaming", "Faster-Whisper & Simul-Streaming"),
+                ("Whisper", "Whisper"),
                 (i18n.get("openai_transcription_api_option"), "OpenAI Transcription API")
             ],
                                        label=i18n.get("transcription_type"),

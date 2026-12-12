@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 import os
 import queue
@@ -14,30 +16,32 @@ if __name__ == '__main__':
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "stream_translator_gpt"
 
-from .common import AudioSourceQueue, ApiKeyPool, configure_utf8_stdio, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, is_url, WARNING, ERROR, INFO
-from .audio_getter import (
-    StreamAudioGetter,
-    LocalFileAudioGetter,
-    DeviceAudioGetter,
-    _append_site_specific_ytdlp_args,
-    _resolve_ytdlp_command,
-    _resolve_cookie_file,
-)
-from .audio_slicer import AudioSlicer
-from .audio_preprocessor import build_audio_preprocessor
-from .audio_transcriber import OpenaiWhisper, FasterWhisper, SimulStreaming, RemoteOpenaiTranscriber, Qwen3ASRTranscriber, HFTranscriber, NemoASRTranscriber, SenseVoiceTranscriber, FunASRNanoTranscriber
-from .llm_translator import LLMClient, ParallelTranslator
-from .translation_policy import get_capabilities, resolve_model_family
-from .result_exporter import ResultExporter
-from .subtitle_segmenter import SubtitleSegmenter
-from .subtitle_sharing import DEFAULT_PUBLIC_HOST, DEFAULT_PUBLIC_PORT, SubtitleShareServer, create_task_id
-from .asr_preload import PreloadedTranscriberManager, build_asr_config
-from .pipeline_runner import PipelineController, create_subtitle_segmenter, native_short_segment_target, run_inprocess_pipeline
-from .process_audio_capture import ProcessAudioGetter, capture_capabilities
-from .process_audio_targets import validate_process_target
-from .runtime_accelerator import resolve_qwen3_device_map
-from .sherpa_onnx_transcriber import SherpaOnnxTranscriber
-from . import __version__
+# The CPU sidecar benchmark must start without the audio and model stacks.
+if sys.argv[1:] != ['--cpu_asr_benchmark']:
+    from .common import AudioSourceQueue, ApiKeyPool, configure_utf8_stdio, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, is_url, WARNING, ERROR, INFO
+    from .audio_getter import (
+        StreamAudioGetter,
+        LocalFileAudioGetter,
+        DeviceAudioGetter,
+        _append_site_specific_ytdlp_args,
+        _resolve_ytdlp_command,
+        _resolve_cookie_file,
+    )
+    from .audio_slicer import AudioSlicer
+    from .audio_preprocessor import build_audio_preprocessor
+    from .audio_transcriber import OpenaiWhisper, RemoteOpenaiTranscriber, Qwen3ASRTranscriber, HFTranscriber, NemoASRTranscriber, SenseVoiceTranscriber
+    from .llm_translator import LLMClient, ParallelTranslator
+    from .translation_policy import get_capabilities, resolve_model_family
+    from .result_exporter import ResultExporter
+    from .subtitle_segmenter import SubtitleSegmenter
+    from .subtitle_sharing import DEFAULT_PUBLIC_HOST, DEFAULT_PUBLIC_PORT, SubtitleShareServer, create_task_id
+    from .asr_preload import PreloadedTranscriberManager, build_asr_config
+    from .pipeline_runner import PipelineController, create_subtitle_segmenter, native_short_segment_target, run_inprocess_pipeline
+    from .process_audio_capture import ProcessAudioGetter, capture_capabilities
+    from .process_audio_targets import validate_process_target
+    from .runtime_accelerator import resolve_qwen3_device_map
+    from .sherpa_onnx_transcriber import SherpaOnnxTranscriber
+    from . import __version__
 
 
 def main(url, **kwargs):
@@ -130,14 +134,9 @@ def main(url, **kwargs):
     use_sensevoice_asr = kwargs.get('use_sensevoice_asr', False)
     sensevoice_model = kwargs.get('sensevoice_model') or 'iic/SenseVoiceSmall'
     sensevoice_device = kwargs.get('sensevoice_device') or 'auto'
-    use_fun_asr = kwargs.get('use_fun_asr', False)
-    fun_asr_model = kwargs.get('fun_asr_model') or 'FunAudioLLM/Fun-ASR-Nano-2512'
-    fun_asr_device = kwargs.get('fun_asr_device') or 'auto'
 
     model = kwargs.get('model', 'turbo')
     language = kwargs.get('language')
-    use_faster_whisper = kwargs.get('use_faster_whisper', False)
-    use_simul_streaming = kwargs.get('use_simul_streaming', False)
     use_openai_transcription_api = kwargs.get('use_openai_transcription_api', False)
     openai_transcription_model = kwargs.get('openai_transcription_model', 'gpt-4o-mini-transcribe')
     processing_proxy = kwargs.get('processing_proxy')
@@ -151,21 +150,12 @@ def main(url, **kwargs):
     elif use_sensevoice_asr:
         asr_engine = 'sensevoice'
         asr_model = sensevoice_model
-    elif use_fun_asr:
-        asr_engine = 'fun-asr-nano'
-        asr_model = fun_asr_model
     elif use_hf_asr:
         asr_engine = 'hf-asr'
         asr_model = model
     elif use_nemo_asr:
         asr_engine = 'parakeet-ctc-ja'
         asr_model = nemo_asr_model or model
-    elif use_simul_streaming:
-        asr_engine = 'simul-streaming'
-        asr_model = model
-    elif use_faster_whisper:
-        asr_engine = 'faster-whisper'
-        asr_model = model
     elif use_openai_transcription_api:
         asr_engine = 'openai-api'
         asr_model = openai_transcription_model
@@ -346,8 +336,6 @@ def main(url, **kwargs):
                     sherpa_model = qwen3_asr_model or model
                 elif use_sensevoice_asr:
                     sherpa_model = sensevoice_model
-                elif use_fun_asr:
-                    sherpa_model = fun_asr_model
                 elif use_nemo_asr:
                     sherpa_model = nemo_asr_model or model
                 if sherpa_model:
@@ -386,19 +374,6 @@ def main(url, **kwargs):
                       f'(profile={runtime_profile}, policy={runtime_device_policy})')
                 return SenseVoiceTranscriber(model=sensevoice_model, language=language,
                                              device=resolved_device, **common_args)
-            elif use_fun_asr:
-                import torch
-                resolved_device = resolve_qwen3_device_map(
-                    torch_module=torch,
-                    requested_device_map=fun_asr_device,
-                    runtime_profile=runtime_profile,
-                    device_policy=runtime_device_policy,
-                    allow_integrated_gpu=runtime_allow_integrated_gpu,
-                )
-                print(f'{INFO}Fun-ASR Nano device resolved: {resolved_device} '
-                      f'(profile={runtime_profile}, policy={runtime_device_policy})')
-                return FunASRNanoTranscriber(model=fun_asr_model, language=language,
-                                             device=resolved_device, **common_args)
             elif use_hf_asr:
                 return HFTranscriber(model=model, language=language, proxy=processing_proxy, **common_args)
             elif use_nemo_asr:
@@ -420,13 +395,6 @@ def main(url, **kwargs):
                                           dtype=nemo_asr_dtype or 'bfloat16',
                                           runtime_profile=runtime_profile,
                                           **common_args)
-            elif use_simul_streaming:
-                return SimulStreaming(model=model,
-                                      language=language,
-                                      use_faster_whisper=use_faster_whisper,
-                                      **common_args)
-            elif use_faster_whisper:
-                return FasterWhisper(model=model, language=language, **common_args)
             elif use_openai_transcription_api:
                 return RemoteOpenaiTranscriber(model=openai_transcription_model,
                                                language=language,
@@ -741,9 +709,13 @@ def run_preloaded_cli(url: str, args: dict) -> None:
 
 
 def cli():
+    if sys.argv[1:] == ['--cpu_asr_benchmark']:
+        from .cpu_asr_benchmark import main as benchmark
+        return benchmark()
     configure_utf8_stdio()
     print(f'{INFO}Version: {__version__}')
     parser = argparse.ArgumentParser(description='Parameters for translator.py')
+    parser.add_argument('--cpu_asr_benchmark', action='store_true', help='Measure CPU INT8 performance and exit.')
     parser.add_argument(
         'URL',
         type=str,
@@ -896,7 +868,7 @@ def cli():
         type=str,
         default='turbo',
         help=
-        'Select Whisper/Faster-Whisper/Simul Streaming model size. See https://github.com/openai/whisper#available-models-and-languages for available models.'
+        'Select Whisper model size. See https://github.com/openai/whisper#available-models-and-languages for available models.'
     )
     parser.add_argument(
         '--language',
@@ -906,18 +878,6 @@ def cli():
         'Language spoken in the stream. Default option is to auto detect the spoken language. See https://github.com/openai/whisper#available-models-and-languages for available languages.'
     )
 
-    parser.add_argument(
-        '--use_faster_whisper',
-        action='store_true',
-        help=
-        'Set this flag to use Faster-Whisper instead of Whisper. If used with --use_simul_streaming, SimulStreaming with Faster-Whisper as the encoder will be used.'
-    )
-    parser.add_argument(
-        '--use_simul_streaming',
-        action='store_true',
-        help=
-        'Set this flag to use SimulStreaming instead of Whisper. If used with --use_faster_whisper, SimulStreaming with Faster-Whisper as the encoder will be used.'
-    )
     parser.add_argument('--use_openai_transcription_api',
                         action='store_true',
                         help='Set this flag to use OpenAI transcription API instead of the original local Whipser.')
@@ -950,16 +910,13 @@ def cli():
                         help='Enable Japanese punctuation restoration when model files are available.')
     parser.add_argument('--ja_punct_model_dir', type=str, default=None,
                         help='Local directory containing the Japanese punctuation model.')
-    parser.add_argument('--nemo_asr_model', type=str, default='nvidia/parakeet-tdt_ctc-0.6b-ja', help='NVIDIA Parakeet model name.')
+    parser.add_argument('--nemo_asr_model', default=None, help='Defaults to Haas on CPU and Parakeet v3 on CUDA.')
     parser.add_argument('--nemo_asr_device', type=str, default='auto', help='Device used when running NeMo ASR.')
-    parser.add_argument('--nemo_asr_decoding', type=str, choices=['tdt', 'ctc'], default='tdt', help='Decoder head for hybrid NVIDIA Parakeet models.')
+    parser.add_argument('--nemo_asr_decoding', type=str, choices=['tdt'], default='tdt', help='Parakeet v3 decoder.')
     parser.add_argument('--nemo_asr_dtype', type=str, choices=['auto', 'bfloat16', 'float16', 'float32'], default='bfloat16', help='Dtype for NVIDIA Parakeet.')
     parser.add_argument('--use_sensevoice_asr', action='store_true', help='Set this flag to use SenseVoice ASR.')
     parser.add_argument('--sensevoice_model', type=str, default='iic/SenseVoiceSmall', help='SenseVoice model repo id.')
     parser.add_argument('--sensevoice_device', type=str, default='auto', help='Device used when running SenseVoice ASR.')
-    parser.add_argument('--use_fun_asr', action='store_true', help='Use Fun-ASR Nano through FunASR.')
-    parser.add_argument('--fun_asr_model', type=str, default='FunAudioLLM/Fun-ASR-Nano-2512', help='Fun-ASR Nano model repo id.')
-    parser.add_argument('--fun_asr_device', type=str, default='auto', help='Device used when running Fun-ASR Nano.')
 
     parser.add_argument('--qwen3_asr_model', type=str, default=None, help='Override --model for Qwen3-ASR.')
     parser.add_argument('--qwen3_asr_dtype', type=str, default=None, help='Override --qwen3_dtype.')
@@ -1186,6 +1143,11 @@ def cli():
                         help='Keep the preloaded ASR model loaded and prompt for the next URL after each task.')
 
     args = parser.parse_args().__dict__
+    if args['runtime_profile'] == 'cpu':
+        args['asr_compute_backend'] = 'cpu'
+    if args['nemo_asr_model'] is None:
+        cpu = args['asr_compute_backend'] == 'cpu'
+        args['nemo_asr_model'] = 'oboroge0/Haas-ja-v1.0-onnx-quantized' if cpu else NemoASRTranscriber.DEFAULT_MODEL
 
     url = args.pop('URL')
     loopback = args.pop('loopback', False)
@@ -1290,31 +1252,10 @@ def cli():
                 )
                 sys.exit(1)
 
-    transcription_encoder_flag_num = 0
-    transcription_decoder_flag_num = 0
-    if args['use_faster_whisper']:
-        transcription_encoder_flag_num += 1
-    if args['use_simul_streaming']:
-        transcription_decoder_flag_num += 1
-    if args['use_openai_transcription_api']:
-        transcription_encoder_flag_num += 1
-        transcription_decoder_flag_num += 1
-    if args['use_qwen3_asr']:
-        transcription_encoder_flag_num += 1
-        transcription_decoder_flag_num += 1
-    if args['use_hf_asr']:
-        transcription_encoder_flag_num += 1
-        transcription_decoder_flag_num += 1
-    if args['use_nemo_asr']:
-        transcription_encoder_flag_num += 1
-        transcription_decoder_flag_num += 1
-
-    if transcription_encoder_flag_num > 1:
-        print(f'{ERROR}Cannot use multiple transcription encoder backends at the same time')
-        sys.exit(1)
-    if transcription_decoder_flag_num > 1:
-        print(f'{ERROR}Cannot use multiple transcription decoder backends at the same time')
-        sys.exit(1)
+    engines = ('use_openai_transcription_api', 'use_qwen3_asr', 'use_hf_asr',
+               'use_nemo_asr', 'use_sensevoice_asr')
+    if sum(bool(args[key]) for key in engines) > 1:
+        parser.error('Cannot use multiple transcription backends at the same time.')
 
     if args['use_openai_transcription_api'] and not (args['openai_transcription_api_key'] or args['openai_api_key']):
         print(f'{ERROR}Please fill in the OpenAI API key when enabling OpenAI Transcription API')

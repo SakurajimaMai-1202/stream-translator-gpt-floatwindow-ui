@@ -36,8 +36,6 @@ flowchart LR
     subgraph gc["`**语音转文字**`"]
         direction LR
         ca("`**Whisper**`")
-        cb("`**Faster-Whisper**`")
-        cc("`**Simul Streaming**`")
         cd("`**OpenAI Transcription API**`")
     end
     subgraph gd["`**翻译**`"]
@@ -64,7 +62,7 @@ flowchart LR
 
 基于 [**Silero-VAD**](https://github.com/snakers4/silero-vad) 或 [**FireRedVAD**](https://github.com/aishield/FireRedVAD)（通过 `omnivad` 库）的动态阈值音频切片。
 
-在本地使用 [**Whisper**](https://github.com/openai/whisper) / [**Faster-Whisper**](https://github.com/SYSTRAN/faster-whisper) /  [**Simul Streaming**](https://github.com/ufal/SimulStreaming) 或远程调用 [**OpenAI Transcription API**](https://platform.openai.com/docs/guides/speech-to-text) 进行转录。
+在本地使用 [**Whisper**](https://github.com/openai/whisper) 或远程调用 [**OpenAI Transcription API**](https://platform.openai.com/docs/guides/speech-to-text) 进行转录。
 
 使用 OpenAI 的 [**GPT API**](https://platform.openai.com/docs/overview) / Google 的 [**Gemini API**](https://ai.google.dev/gemini-api/docs) 进行翻译。
 
@@ -76,10 +74,9 @@ flowchart LR
 
 1. Python >= 3.8 (推荐 >= 3.10)
 2. [**在您的系统上安装 CUDA**](https://developer.nvidia.com/cuda-downloads)。
-3. 如果您想使用 **Faster-Whisper**，[**请将 cuDNN 安装到您的 CUDA 目录**](https://developer.nvidia.com/cudnn-downloads)。
-4. [**为您的 Python 安装 PyTorch (CUDA 版本)**](https://pytorch.org/get-started/locally/)。
-81. 如果您想使用 **Gemini API** 进行翻译，[**请创建一个 Google API 密钥**](https://aistudio.google.com/app/apikey)。
-82. 如果您想使用 **OpenAI Transcription API** 进行语音转文字或使用 **GPT API** 进行翻译，[**请创建一个 OpenAI API 密钥**](https://platform.openai.com/api-keys)。
+2. [**为您的 Python 安装 PyTorch (CUDA 版本)**](https://pytorch.org/get-started/locally/)。
+31. 如果您想使用 **Gemini API** 进行翻译，[**请创建一个 Google API 密钥**](https://aistudio.google.com/app/apikey)。
+42. 如果您想使用 **OpenAI Transcription API** 进行语音转文字或使用 **GPT API** 进行翻译，[**请创建一个 OpenAI API 密钥**](https://platform.openai.com/api-keys)。
 
 **如果您在 Windows 上，您还需要：**
 
@@ -120,18 +117,6 @@ Colab上的命令 [![Open In Colab](https://colab.research.google.com/assets/col
 - 转录直播流 (默认使用 **Whisper**):
 
     ```stream-translator-gpt {网址} --model large --language {输入语言}```
-
-- 使用 **Faster-Whisper** 进行转录:
-
-    ```stream-translator-gpt {网址} --model large --language {输入语言} --use_faster_whisper```
-
-- 使用 **SimulStreaming** 进行转录:
-
-    ```stream-translator-gpt {网址} --model large --language {输入语言} --use_simul_streaming```
-
-- 使用以 **Faster-Whisper** 作为编码器的 **SimulStreaming** 进行转录:
-
-    ```stream-translator-gpt {网址} --model large --language {输入语言} --use_simul_streaming --use_faster_whisper```
 
 - 使用 **OpenAI Transcription API** 进行转录:
 
@@ -210,10 +195,8 @@ Colab上的命令 [![Open In Colab](https://colab.research.google.com/assets/col
 | `--vad_backend`                         | silero                         | 音频切片所使用的 VAD 后端，可选 `silero` 或 `firered`。注意 `firered` 需要 `omnivad` 依赖。                                                                                |
 | `--firered_vad_model_path`              |                                | 可选的 OmniVAD FireRedVAD `.omnivad` 模型路径。如果留空，将使用 OmniVAD 内置的默认模型。                                                                                   |
 | **转录选项**                            |                                |                                                                                                                                                                           |
-| `--model`                               | small                          | 选择 Whisper/Faster-Whisper/Simul Streaming 模型大小。可用模型请参见 [此处](https://github.com/openai/whisper#available-models-and-languages)。                           |
+| `--model`                               | small                          | 选择 Whisper 模型大小。可用模型请参见 [此处](https://github.com/openai/whisper#available-models-and-languages)。                           |
 | `--language`                            | auto                           | 直播流中的语言。可用语言请参见 [此处](https://github.com/openai/whisper#available-models-and-languages)。                                                                 |
-| `--use_faster_whisper`                  |                                | 设置此标志以使用 Faster-Whisper 进行语音转文字，而不是原始的 OpenAI Whisper。如果与 --use_simul_streaming 一起使用，将使用以 Faster-Whisper 作为编码器的 SimulStreaming。 |
-| `--use_simul_streaming`                 |                                | 设置此标志以使用 SimulStreaming 进行语音转文字，而不是原始的 OpenAI Whisper。如果与 --use_faster_whisper 一起使用，将使用以 Faster-Whisper 作为编码器的 SimulStreaming。  |
 | `--use_openai_transcription_api`        |                                | 设置此标志以使用 OpenAI transcription API，而不是原始的本地 Whisper。                                                                                                     |
 | `--whisper_filters`                     | emoji_filter,repetition_filter | 应用于语音转文字结果的过滤器，用 "," 分隔。我们提供 emoji_filter、repetition_filter 和 japanese_stream_filter。                                                           |
 | `--transcription_initial_prompt`        |                                | 通用的转录固定提示词/术语表。格式："提示词1, 提示词2, ..."。此文本将始终包含在传递给模型的提示词中。                                                                      |

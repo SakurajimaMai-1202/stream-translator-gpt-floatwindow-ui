@@ -50,19 +50,7 @@ def test_list_downloaded_gpu_models_are_tagged_as_gpu(monkeypatch):
 
     by_id = {item.model_id: item for item in models}
     assert by_id["Qwen/Qwen3-ASR-1.7B"].compute_backend == "gpu"
-    assert by_id["large-v3-turbo"].compute_backend == "gpu"
-
-
-def test_fun_asr_nano_model_ids_are_supported():
-    manager = ModelDownloadManager()
-    model_ids = (
-        "FunAudioLLM/Fun-ASR-Nano-2512",
-        "FunAudioLLM/Fun-ASR-MLT-Nano-2512",
-    )
-
-    for model_id in model_ids:
-        assert manager._validate_model_id("fun-asr-nano", model_id) == model_id
-        assert manager._normalize_repo_id("fun-asr-nano", model_id) == model_id
+    assert "large-v3-turbo" not in by_id
 
 
 @pytest.fixture
@@ -96,7 +84,7 @@ def test_sensevoice_listing_preserves_unmarked_legacy_layouts(isolated_model_cac
 
 
 @pytest.mark.parametrize("backend,engine,model_id", [
-    ("gpu", "faster-whisper", "tiny"),
+    ("gpu", "qwen3-asr", "Qwen/Qwen3-ASR-0.6B"),
     ("gpu", "sensevoice", "iic/SenseVoiceSmall"),
     ("cpu", "sensevoice", "iic/SenseVoiceSmall"),
 ])
@@ -115,7 +103,7 @@ def test_delete_detaches_model_before_cleanup(monkeypatch, isolated_model_cache,
         path = isolated_model_cache / "modelscope" / "models/iic/SenseVoiceSmall"
         _sensevoice_files(path)
     else:
-        path = isolated_model_cache / "hub" / "models--Systran--faster-whisper-tiny"
+        path = isolated_model_cache / "hub" / "models--Qwen--Qwen3-ASR-0.6B"
         path.mkdir(parents=True)
         (path / "asset").write_bytes(b"asset")
     assert len(manager.list_downloaded_models()) == 1

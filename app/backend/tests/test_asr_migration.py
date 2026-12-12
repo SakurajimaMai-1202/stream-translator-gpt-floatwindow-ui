@@ -1,0 +1,59 @@
+import pytest
+import yaml
+
+from backend.core.config_manager import ConfigManager
+
+LARGE = "Qwen/Qwen3-ASR-1.7B"
+SMALL = "Qwen/Qwen3-ASR-0.6B"
+HAAS = "oboroge0/Haas-ja-v1.0-onnx-quantized"
+V3 = "nvidia/parakeet-tdt-0.6b-v3"
+
+
+@pytest.mark.parametrize("backend,field,old,compute,expected", [
+    ("faster-whisper", "model", "tiny", "gpu", LARGE),
+    ("simul_streaming", "model", "base", "cpu", LARGE),
+    ("simul-streaming", "model", "small", "gpu", LARGE),
+    ("faster-whisper-simul", "model", "large-v3", "cpu", LARGE),
+    ("fun-asr", "fun_asr_model", "FunAudioLLM/Fun-ASR-Nano-2512", "cpu", SMALL),
+    ("fun-asr-nano", "model", "FunAudioLLM/Fun-ASR-MLT-Nano-2512", "gpu", SMALL),
+    ("parakeet-ctc-ja", "nemo_asr_model", "nvidia/parakeet-tdt_ctc-1.1b", "gpu", V3),
+    ("qwen3-asr", "qwen3_asr_model", "neosophie/Qwen3-ASR-1.7B-JA", "gpu", LARGE),
+    ("qwen3-asr", "model", "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame", "cpu", LARGE),
+    *[("parakeet-ctc-ja", field, model, compute, expected)
+      for model in ("nvidia/parakeet-tdt_ctc-0.6b-ja", "grider-transwithai/parakeet-ctc-1.1b-ja")
+      for field in ("model", "nemo_asr_model")
+      for compute, expected in (("cpu", HAAS), ("gpu", LARGE))],
+])
+def test_load_merge_import_and_file_args(tmp_path, monkeypatch, backend, field, old, compute, expected):
+    monkeypatch.setattr("backend.core.config_manager.get_packaged_runtime_profile", lambda: None)
+    path = tmp_path / "config.yaml"
+    legacy = {"runtime": {"profile": "cuda"}, "input": {"audio_source": "file"},
+              "transcription": {"backend": backend, field: old, "asr_compute_backend": compute}}
+    path.write_text(yaml.safe_dump(legacy), encoding="utf-8")
+    manager = ConfigManager(path)
+    for config in (manager.get_config(), manager.update_config(legacy), manager.replace_config(legacy)):
+        tr = config["transcription"]
+        assert tr["model"] == expected
+        assert tr["backend"] == ("parakeet-ctc-ja" if expected in (HAAS, V3) else "qwen3-asr")
+        args = manager.to_main_args(config)
+        assert args["model"] == expected
+        for data in (tr, args):
+            assert not {"use_fun_asr", "fun_asr_model", "fun_asr_device", "use_faster_whisper",
+                        "use_simul_streaming", "simul_streaming_encoder"}.intersection(data)
+
+
+@pytest.mark.parametrize("flag,expected", [
+    ("use_faster_whisper", LARGE), ("use_simul_streaming", LARGE), ("use_fun_asr", SMALL),
+])
+def test_flag_only_settings(tmp_path, flag, expected):
+    manager = ConfigManager(tmp_path / "config.yaml")
+    config = manager.replace_config({"transcription": {flag: True}})
+    assert config["transcription"]["backend"] == "qwen3-asr"
+    assert flag not in config["transcription"]
+    assert manager.to_main_args(config)["model"] == expected
+
+
+def test_unknown_model_uses_supported_fallback(tmp_path):
+    manager = ConfigManager(tmp_path / "config.yaml")
+    config = manager.update_config({"transcription": {"backend": "qwen3-asr", "qwen3_asr_model": "unknown"}})
+    assert manager.to_main_args(config)["model"] in (SMALL, LARGE)

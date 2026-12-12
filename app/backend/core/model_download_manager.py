@@ -44,10 +44,9 @@ WORKER_STOP_TIMEOUT_SECONDS = 15
 
 SHERPA_CPU_BUNDLES = {
     "CohereLabs/cohere-transcribe-2.0": ("cohere-transcribe-2.0-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
+    "CohereLabs/cohere-transcribe-2.0-nano": ("sherpa-onnx-cohere-transcribe-2.0-nano-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
     "oboroge0/Haas-ja-v1.0-onnx-quantized": ("Haas-ja-v1.0-onnx-quantized", ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")),
     "nvidia/parakeet-tdt-0.6b-v3": ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
-    "nvidia/parakeet-tdt_ctc-0.6b-ja": ("sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8", ("model.int8.onnx", "tokens.txt")),
-    "FunAudioLLM/Fun-ASR-Nano-2512": ("sherpa-onnx-funasr-nano-int8-2025-12-30", ("encoder_adaptor.int8.onnx", "llm.int8.onnx", "embedding.int8.onnx", "Qwen3-0.6B")),
     "iic/SenseVoiceSmall": ("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17", ("model.int8.onnx", "tokens.txt")),
     "Qwen/Qwen3-ASR-0.6B": ("sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25", ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer")),
     "Qwen/Qwen3-ASR-1.7B": ("sherpa-onnx-qwen3-asr-1.7B-int8", ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer")),
@@ -58,13 +57,12 @@ SHERPA_HF_REPOS = {
 }
 SHERPA_CPU_ENGINES = {
     "CohereLabs/cohere-transcribe-2.0": "parakeet-ctc-ja",
+    "CohereLabs/cohere-transcribe-2.0-nano": "parakeet-ctc-ja",
     "oboroge0/Haas-ja-v1.0-onnx-quantized": "parakeet-ctc-ja",
     "Qwen/Qwen3-ASR-0.6B": "qwen3-asr",
     "Qwen/Qwen3-ASR-1.7B": "qwen3-asr",
     "iic/SenseVoiceSmall": "sensevoice",
-    "FunAudioLLM/Fun-ASR-Nano-2512": "fun-asr-nano",
     "nvidia/parakeet-tdt-0.6b-v3": "parakeet-ctc-ja",
-    "nvidia/parakeet-tdt_ctc-0.6b-ja": "parakeet-ctc-ja",
 }
 
 PINNED_HF_DOWNLOADS = {
@@ -91,52 +89,31 @@ PINNED_HF_DOWNLOADS = {
             ("NOTICE", 847, "cd72201196a7bdbdeebfce2228a6c0a490f21f8c9247af90e44920a4c4a7a310"),
         ),
     ),
+    "CohereLabs/cohere-transcribe-2.0-nano": (
+        "Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8", "9bff1a1247b6d156ed361deecbebbc644faeba79",
+        (
+            ("encoder.onnx", 2434985, "c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c"),
+            ("encoder.onnx.data", 371791872, "3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece"),
+            ("decoder.onnx", 452998, "0550d6079c2e8e8dcf459efc915d31592a711d627bf4e480d1ae7bb74d160a4f"),
+            ("decoder.onnx.data", 143052800, "edcf36a57a2e885e1c1b0af3748481a068bc768226ec23b06d9307e14482a866"),
+            ("tokens.txt", 207432, "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"),
+            ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+            ("NOTICE.md", 749, "032d6b7202b96d6f708662346551715ecb09d52557b560efaf6a09ece9ff9701"),
+        ),
+    ),
 }
 
 SUPPORTED_QWEN3_MODELS = {
     "Qwen/Qwen3-ASR-0.6B",
     "Qwen/Qwen3-ASR-1.7B",
-    "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame",
 }
 
 SUPPORTED_SENSEVOICE_MODELS = {
     "iic/SenseVoiceSmall",
 }
 
-SUPPORTED_FUN_ASR_MODELS = {
-    "FunAudioLLM/Fun-ASR-Nano-2512",
-    "FunAudioLLM/Fun-ASR-MLT-Nano-2512",
-}
-
 SUPPORTED_PARAKEET_MODELS = {
     "nvidia/parakeet-tdt-0.6b-v3",
-    "nvidia/parakeet-tdt_ctc-0.6b-ja",
-    "nvidia/parakeet-tdt_ctc-1.1b",
-    "grider-transwithai/parakeet-ctc-1.1b-ja",
-}
-
-SUPPORTED_FASTER_WHISPER_MODELS = {
-    "tiny",
-    "base",
-    "small",
-    "medium",
-    "large-v2",
-    "large-v3",
-    "large-v3-turbo",
-}
-
-FASTER_WHISPER_MODEL_TO_REPO_ID = {
-    "tiny": "Systran/faster-whisper-tiny",
-    "base": "Systran/faster-whisper-base",
-    "small": "Systran/faster-whisper-small",
-    "medium": "Systran/faster-whisper-medium",
-    "large-v2": "Systran/faster-whisper-large-v2",
-    "large-v3": "Systran/faster-whisper-large-v3",
-    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
-}
-
-FASTER_WHISPER_REPO_ID_TO_MODEL = {
-    repo_id: model_id for model_id, repo_id in FASTER_WHISPER_MODEL_TO_REPO_ID.items()
 }
 
 
@@ -240,15 +217,7 @@ class ModelDownloadManager:
             )
 
     def _normalize_repo_id(self, engine: str, model_id: str) -> str:
-        if engine == "qwen3-asr":
-            return model_id
-        if engine in {"sensevoice", "fun-asr-nano"}:
-            return model_id
-        if engine == "parakeet-ctc-ja":
-            return model_id
-        if "/" in model_id:
-            return model_id
-        return FASTER_WHISPER_MODEL_TO_REPO_ID.get(model_id, f"Systran/faster-whisper-{model_id}")
+        return model_id
 
     def _validate_model_id(self, engine: str, model_id: str, compute_backend: ModelComputeBackend = "gpu") -> str:
         if model_id in PINNED_HF_DOWNLOADS and compute_backend != "cpu":
@@ -256,8 +225,6 @@ class ModelDownloadManager:
         if compute_backend == "cpu":
             if model_id not in SHERPA_CPU_BUNDLES:
                 raise ValueError(f"CPU / sherpa-onnx 不支援此模型: {model_id}")
-            if engine == "faster-whisper":
-                raise ValueError("CPU / sherpa-onnx 模式不使用 Faster-Whisper 模型")
             expected_engine = SHERPA_CPU_ENGINES[model_id]
             if engine != expected_engine:
                 raise ValueError(f"CPU 模型 {model_id} 必須使用引擎 {expected_engine}，不是 {engine}")
@@ -272,22 +239,9 @@ class ModelDownloadManager:
                 raise ValueError(f"不支援的 SenseVoice 模型: {model_id}")
             return model_id
 
-        if engine == "fun-asr-nano":
-            if model_id not in SUPPORTED_FUN_ASR_MODELS:
-                raise ValueError(f"Unsupported Fun-ASR Nano model: {model_id}")
-            return model_id
-
         if engine == "parakeet-ctc-ja":
             if model_id not in SUPPORTED_PARAKEET_MODELS:
                 raise ValueError(f"不支援的 NVIDIA Parakeet 模型: {model_id}")
-            return model_id
-
-        if engine == "faster-whisper":
-            if "/" in model_id:
-                # 允許進階使用者直接輸入完整 repo id
-                return model_id
-            if model_id not in SUPPORTED_FASTER_WHISPER_MODELS:
-                raise ValueError(f"不支援的 Faster-Whisper 模型: {model_id}")
             return model_id
 
         raise ValueError(f"不支援的引擎: {engine}")
@@ -864,10 +818,7 @@ class ModelDownloadManager:
         for model_id, (bundle, required_paths) in SHERPA_CPU_BUNDLES.items():
             model_dir = sherpa_root / bundle
             if self._has_required_paths(model_dir, required_paths, model_id=model_id):
-                engine = "qwen3-asr" if model_id.startswith("Qwen/") else (
-                    "sensevoice" if model_id.startswith("iic/") else
-                    "fun-asr-nano" if model_id.startswith("FunAudioLLM/") else "parakeet-ctc-ja"
-                )
+                engine = SHERPA_CPU_ENGINES[model_id]
                 models.append(DownloadedModelInfo(
                     engine=engine, model_id=model_id, repo_id=bundle,
                     compute_backend="cpu",
@@ -907,7 +858,7 @@ class ModelDownloadManager:
                 if any(part.startswith(".deleted-") for part in Path(cache_path).parts):
                     continue
 
-                if repo_id in SUPPORTED_QWEN3_MODELS or repo_id.startswith("Qwen/Qwen3-ASR-"):
+                if repo_id in SUPPORTED_QWEN3_MODELS:
                     models.append(
                         DownloadedModelInfo(
                             engine="qwen3-asr",
@@ -923,29 +874,6 @@ class ModelDownloadManager:
                         DownloadedModelInfo(
                             engine="parakeet-ctc-ja",
                             model_id=repo_id,
-                            repo_id=repo_id,
-                            compute_backend="gpu",
-                            size_bytes=size_bytes,
-                            cache_path=cache_path,
-                        )
-                    )
-                elif repo_id in SUPPORTED_FUN_ASR_MODELS:
-                    models.append(
-                        DownloadedModelInfo(
-                            engine="fun-asr-nano",
-                            model_id=repo_id,
-                            repo_id=repo_id,
-                            compute_backend="gpu",
-                            size_bytes=size_bytes,
-                            cache_path=cache_path,
-                        )
-                    )
-                elif repo_id in FASTER_WHISPER_REPO_ID_TO_MODEL or repo_id.startswith("Systran/faster-whisper-"):
-                    model_id = FASTER_WHISPER_REPO_ID_TO_MODEL.get(repo_id, repo_id.replace("Systran/faster-whisper-", ""))
-                    models.append(
-                        DownloadedModelInfo(
-                            engine="faster-whisper",
-                            model_id=model_id,
                             repo_id=repo_id,
                             compute_backend="gpu",
                             size_bytes=size_bytes,
@@ -981,7 +909,7 @@ class ModelDownloadManager:
             except OSError:
                 pass
 
-            if repo_id in SUPPORTED_QWEN3_MODELS or repo_id.startswith("Qwen/Qwen3-ASR-"):
+            if repo_id in SUPPORTED_QWEN3_MODELS:
                 models.append(
                     DownloadedModelInfo(
                         engine="qwen3-asr",
@@ -997,29 +925,6 @@ class ModelDownloadManager:
                     DownloadedModelInfo(
                         engine="parakeet-ctc-ja",
                         model_id=repo_id,
-                        repo_id=repo_id,
-                        compute_backend="gpu",
-                        size_bytes=size_bytes,
-                        cache_path=str(item),
-                    )
-                )
-            elif repo_id in SUPPORTED_FUN_ASR_MODELS:
-                models.append(
-                    DownloadedModelInfo(
-                        engine="fun-asr-nano",
-                        model_id=repo_id,
-                        repo_id=repo_id,
-                        compute_backend="gpu",
-                        size_bytes=size_bytes,
-                        cache_path=str(item),
-                    )
-                )
-            elif repo_id in FASTER_WHISPER_REPO_ID_TO_MODEL or repo_id.startswith("Systran/faster-whisper-"):
-                model_id = FASTER_WHISPER_REPO_ID_TO_MODEL.get(repo_id, repo_id.replace("Systran/faster-whisper-", ""))
-                models.append(
-                    DownloadedModelInfo(
-                        engine="faster-whisper",
-                        model_id=model_id,
                         repo_id=repo_id,
                         compute_backend="gpu",
                         size_bytes=size_bytes,

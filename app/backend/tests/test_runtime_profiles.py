@@ -11,15 +11,13 @@ def test_cpu_profile_defaults_qwen3_to_float32():
 
     assert capabilities.qwen3_default_dtype == "float32"
     assert capabilities.default_device_policy == "cpu"
-    assert not capabilities.faster_whisper_gpu_enabled
 
 
-def test_rocm_profile_keeps_faster_whisper_disabled():
+def test_rocm_profile_engines():
     capabilities = get_runtime_capabilities("rocm")
 
     assert capabilities.status == "experimental"
-    assert capabilities.faster_whisper_status == "disabled"
-    assert capabilities.faster_whisper_cpu_fallback
+    assert capabilities.local_asr_engines == ("qwen3-asr", "sensevoice")
 
 
 def test_unknown_profile_falls_back_to_cuda():

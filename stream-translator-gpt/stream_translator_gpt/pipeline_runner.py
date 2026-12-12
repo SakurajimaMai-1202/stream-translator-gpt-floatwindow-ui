@@ -245,7 +245,7 @@ def create_exporter(options: dict, subtitle_share_push_url: str | None, subtitle
 
 def create_subtitle_segmenter(options: dict, *, segmenter_cls=SubtitleSegmenter):
     model_id = options.get("model")
-    for backend in ("nemo_asr", "sensevoice_asr", "fun_asr", "qwen3_asr"):
+    for backend in ("nemo_asr", "sensevoice_asr", "qwen3_asr"):
         if options.get(f"use_{backend}"):
             key = "sensevoice_model" if backend == "sensevoice_asr" else f"{backend}_model"
             model_id = options.get(key)

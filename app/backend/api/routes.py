@@ -2,7 +2,7 @@ import ipaddress
 import logging
 import socket
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from . import config
 from . import translation
 from . import llama
@@ -28,6 +28,20 @@ def register_routes(app: FastAPI):
     app.include_router(runtime.router, prefix="/api")
     app.include_router(cookies.router, prefix="/api")
     app.include_router(readiness.router, prefix="/api")
+
+    @app.post("/api/asr/cpu-benchmark")
+    def cpu_benchmark(request: Request, refresh: int = 0):
+        from backend.core import admin_auth
+        from backend.core.cpu_asr_benchmark import benchmark
+
+        token = admin_auth.get_admin_token()
+        if admin_auth.is_remote_client(request) or not (
+            admin_auth.token_matches(request.headers.get(admin_auth.TOKEN_HEADER), token)
+            or admin_auth.token_matches(request.cookies.get(admin_auth.TOKEN_COOKIE), token)
+        ):
+            raise HTTPException(status_code=403)
+        profile = get_config_manager().get_config().get("runtime", {}).get("profile")
+        return benchmark(profile, refresh == 1)
 
     @app.get("/api/server/info")
     async def server_info(request: Request):

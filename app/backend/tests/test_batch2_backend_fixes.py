@@ -13,7 +13,6 @@ def test_local_asr_lifetime(tmp_path, source, keep):
     manager = ConfigManager(tmp_path / "config.yaml")
     config = manager.get_config()
     config["input"]["audio_source"] = source
-    config["transcription"].update(backend="faster-whisper", model="small")
     args = manager.to_main_args(config)
     assert args["preload_asr_model"] is True
     assert args["keep_asr_loaded"] is keep

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from stream_translator_gpt.audio_slicer import AudioSlicer
-from stream_translator_gpt.audio_transcriber import AudioTranscriber, FasterWhisper
+from stream_translator_gpt.audio_transcriber import AudioTranscriber
 from stream_translator_gpt.common import AUDIO_STREAM_GAP, SAMPLE_RATE
 
 
@@ -88,24 +88,3 @@ def test_eof_short_tail(monkeypatch, mode, speech):
     assert len(tasks) == int(speech)
     if speech:
         np.testing.assert_array_equal(tasks[0].audio, audio)
-
-
-def test_lazy_cublas_error_retries_whole_segment_on_cpu():
-    def gpu_segments():
-        yield SimpleNamespace(text="partial", tokens=[1])
-        raise RuntimeError("cuBLAS failed during decoding")
-
-    asr = FasterWhisper.__new__(FasterWhisper)
-    asr.language = "ja"
-    asr._model_name = "tiny"
-    asr._cpu_fallback_applied = False
-    asr.model = Mock()
-    asr.model.transcribe.return_value = (gpu_segments(), None)
-    cpu = Mock()
-    cpu.transcribe.return_value = (iter([SimpleNamespace(text="retry", tokens=[2])]), None)
-    asr._whisper_model_class = Mock(return_value=cpu)
-    audio = np.zeros(512, dtype=np.float32)
-
-    assert asr.transcribe(audio, initial_prompt="prompt") == ("retry", [2])
-    asr._whisper_model_class.assert_called_once_with("tiny", device="cpu", compute_type="int8")
-    cpu.transcribe.assert_called_once_with(audio, language="ja", initial_prompt="prompt")

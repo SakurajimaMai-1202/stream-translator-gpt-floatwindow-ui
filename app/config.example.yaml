@@ -61,21 +61,16 @@ transcription:
   model: Qwen/Qwen3-ASR-1.7B
   language: ja
   filters: []
-  use_faster_whisper: false
-  use_simul_streaming: false
-  simul_streaming_encoder: whisper
   use_openai_transcription_api: false
   use_qwen3_asr: true
   use_sensevoice_asr: false
-  use_fun_asr: false
   use_nemo_asr: false
   qwen3_asr_model: Qwen/Qwen3-ASR-1.7B
   qwen3_dtype: bfloat16
   qwen3_load_in_4bit: false
   qwen3_rms_threshold: 0.005
   sensevoice_model: iic/SenseVoiceSmall
-  fun_asr_model: FunAudioLLM/Fun-ASR-Nano-2512
-  nemo_asr_model: nvidia/parakeet-tdt_ctc-0.6b-ja
+  nemo_asr_model: oboroge0/Haas-ja-v1.0-onnx-quantized
   nemo_asr_device: auto
   nemo_asr_decoding: tdt
   nemo_asr_dtype: bfloat16

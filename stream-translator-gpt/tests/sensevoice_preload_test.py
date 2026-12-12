@@ -6,7 +6,6 @@ pytest.importorskip("torch")
 
 from stream_translator_gpt.asr_preload import build_asr_config, resolve_preload_config
 from stream_translator_gpt.audio_transcriber import (
-    FunASRNanoTranscriber,
     NemoASRTranscriber,
     _resolve_modelscope_repo_path,
 )
@@ -120,51 +119,18 @@ def test_sensevoice_modelscope_repo_keeps_repo_id_when_cache_missing(monkeypatch
     assert _resolve_modelscope_repo_path("iic/SenseVoiceSmall") == "iic/SenseVoiceSmall"
 
 
-def test_parakeet_legacy_model_uses_hf_nemo_file(tmp_path):
+def test_parakeet_resolves_local_nemo_file(tmp_path):
     local_model = tmp_path / "parakeet-ja.nemo"
     local_model.write_bytes(b"fake nemo")
 
-    assert NemoASRTranscriber.DEFAULT_MODEL == "nvidia/parakeet-tdt_ctc-0.6b-ja"
-    assert NemoASRTranscriber.LEGACY_MODEL == "grider-transwithai/parakeet-ctc-1.1b-ja"
-    assert NemoASRTranscriber.DEFAULT_HF_FILENAME == "parakeet-ja.nemo"
+    assert NemoASRTranscriber.DEFAULT_MODEL == "nvidia/parakeet-tdt-0.6b-v3"
     assert NemoASRTranscriber._resolve_nemo_model_path(str(local_model)) == local_model
 
 
 def test_parakeet_official_models_use_nemo_from_pretrained():
     assert NemoASRTranscriber._resolve_nemo_model_path(
-        "nvidia/parakeet-tdt_ctc-0.6b-ja"
+        "nvidia/parakeet-tdt-0.6b-v3"
     ) is None
-    assert NemoASRTranscriber._resolve_nemo_model_path(
-        "nvidia/parakeet-tdt_ctc-1.1b"
-    ) is None
-
-
-def test_parakeet_decoder_selects_tdt_or_ctc_head():
-    calls = []
-
-    class _Model:
-        def change_decoding_strategy(self, **kwargs):
-            calls.append(kwargs)
-
-    transcriber = NemoASRTranscriber.__new__(NemoASRTranscriber)
-    transcriber.model_id = "nvidia/parakeet-tdt_ctc-0.6b-ja"
-    transcriber.model = _Model()
-    transcriber.decoding = "tdt"
-    transcriber.torch_dtype = None
-    transcriber._configure_decoder()
-    transcriber.decoding = "ctc"
-    transcriber._configure_decoder()
-
-    assert calls == [
-        {"decoder_type": "rnnt", "verbose": False},
-        {"decoder_type": "ctc", "verbose": False},
-    ]
-
-
-def test_legacy_parakeet_is_forced_to_ctc():
-    assert NemoASRTranscriber._normalize_decoding(
-        "tdt", NemoASRTranscriber.LEGACY_MODEL
-    ) == "ctc"
 
 
 def test_parakeet_low_precision_disables_graphs_without_mutating_model_config():
@@ -192,37 +158,6 @@ def test_parakeet_low_precision_disables_graphs_without_mutating_model_config():
         assert actual.greedy.max_symbols == 10
         assert actual.strategy == 'greedy_batch'
         assert config.greedy.use_cuda_graph_decoder is True
-
-    transcriber.decoding = 'ctc'
-    transcriber._configure_decoder()
-    assert calls[-1] == {'decoder_type': 'ctc', 'verbose': False}
-
-
-def test_legacy_parakeet_skips_hybrid_decoder_selection():
-    class _LegacyCTCModel:
-        def change_decoding_strategy(self, decoding_cfg=None, verbose=True):
-            raise AssertionError("legacy CTC decoder is already configured")
-
-    transcriber = NemoASRTranscriber.__new__(NemoASRTranscriber)
-    transcriber.model_id = NemoASRTranscriber.LEGACY_MODEL
-    transcriber.model = _LegacyCTCModel()
-    transcriber.decoding = "ctc"
-
-    transcriber._configure_decoder()
-
-
-def test_fun_asr_standard_and_mlt_language_scopes():
-    assert FunASRNanoTranscriber._normalize_fun_asr_language(
-        "ja", "FunAudioLLM/Fun-ASR-Nano-2512"
-    ) == "日文"
-    assert FunASRNanoTranscriber._normalize_fun_asr_language(
-        "fil", "FunAudioLLM/Fun-ASR-MLT-Nano-2512"
-    ) == "菲律宾语"
-    with pytest.raises(ValueError, match="does not support"):
-        FunASRNanoTranscriber._normalize_fun_asr_language(
-            "de", "FunAudioLLM/Fun-ASR-Nano-2512"
-        )
-
 
 def test_parakeet_ctc_ja_dtype_prefers_bfloat16_when_supported():
     class _Cuda:
@@ -254,26 +189,9 @@ def test_parakeet_ctc_ja_dtype_falls_back_to_float16_without_bfloat16():
     assert NemoASRTranscriber._resolve_dtype(_Torch, "float32", "cuda:0") == ("float32", None)
 
 
-def test_fun_asr_hotwords_are_the_configured_prompt_not_the_previous_line():
-    import numpy as np
-    transcriber = FunASRNanoTranscriber.__new__(FunASRNanoTranscriber)
-    transcriber.language = "日文"
-    transcriber.transcription_initial_prompt = "マシュマロ, チェキ"
-    calls = []
-    transcriber._quiet_call = lambda fn, **kwargs: calls.append(kwargs) or []
-    transcriber.model = type("Model", (), {"generate": None})()
-    transcriber._extract_text = lambda result: ""
-    # The loop passes the configured prompt plus the previous transcript.
-    transcriber.transcribe(np.zeros(1600, dtype=np.float32), initial_prompt="マシュマロ, チェキ, 前の文です、続き")
-    assert calls[0]["hotwords"] == ["マシュマロ", "チェキ"]
-
-    transcriber.transcription_initial_prompt = " マシュマロ 、 チェキ， 衣装 , ウィッグ "
-    transcriber.transcribe(np.zeros(1600, dtype=np.float32), initial_prompt="前の文です、続き")
-    assert calls[1]["hotwords"] == ["マシュマロ", "チェキ", "衣装", "ウィッグ"]
-
-
 @pytest.mark.parametrize("model,quantization", [
     ("CohereLabs/cohere-transcribe-2.0", "int8"),
+    ("CohereLabs/cohere-transcribe-2.0-nano", "int8"),
     ("oboroge0/Haas-ja-v1.0-onnx-quantized", "quantized"),
     ("nvidia/parakeet-tdt-0.6b-v3", "int8"),
 ])

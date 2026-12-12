@@ -214,12 +214,16 @@ def test_haas_cancel_keeps_resumable_prefix_and_blocks_delete(monkeypatch, tmp_p
 
 @pytest.mark.parametrize("model_id,revision,total,notice", [
     ("CohereLabs/cohere-transcribe-2.0", "1805da49c5add7f55b0325a64cd3958ef7793fc5", 2159823142, "NOTICE"),
+    ("CohereLabs/cohere-transcribe-2.0-nano", None, 517952194, "NOTICE.md"),
 ])
 def test_cohere_pinned_registry(model_id, revision, total, notice):
     from stream_translator_gpt.sherpa_onnx_models import SHERPA_CPU_MODELS
     repo, actual_revision, files = module.PINNED_HF_DOWNLOADS[model_id]
     spec = SHERPA_CPU_MODELS[model_id]
-    assert actual_revision == revision
+    assert len(actual_revision) == 40 and int(actual_revision, 16)
+    if revision is not None:
+        assert actual_revision == revision
+    assert all(len(sha) == 64 and int(sha, 16) for _, _, sha in files)
     assert repo.split("/")[1] == spec.bundle
     assert module.SHERPA_CPU_BUNDLES[model_id] == (spec.bundle, spec.required_paths)
     assert tuple(name for name, _, _ in files) == (*spec.required_paths, "LICENSE", notice)
@@ -361,7 +365,7 @@ def test_haas_cleanup_failure_completes_and_retries_outside_lock(monkeypatch, tm
     assert unrelated.is_dir()
 
 
-@pytest.mark.parametrize("model_id", ["CohereLabs/cohere-transcribe-2.0"])
+@pytest.mark.parametrize("model_id", ["CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"])
 @pytest.mark.parametrize("profile,remedy", [("cpu", "完整安裝包"), ("cuda", "重新安裝 CPU ASR Runtime")])
 def test_old_cohere_runtime_prevents_start_and_download(monkeypatch, tmp_path, model_id, profile, remedy):
     from backend.core import cpu_asr_runtime as runtime

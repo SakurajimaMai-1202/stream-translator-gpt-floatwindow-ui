@@ -16,10 +16,9 @@ Try it on Colab:
 
 1. Python >= 3.8 (Recommend >= 3.10)
 2. [**Install CUDA on your system**](https://developer.nvidia.com/cuda-downloads).
-3. [**Install cuDNN to your CUDA dir**](https://developer.nvidia.com/cudnn-downloads) if you want to use **Faster-Whisper**.
-4. [**Install PyTorch (with CUDA) to your Python**](https://pytorch.org/get-started/locally/).
-5. [**Create a Google API key**](https://aistudio.google.com/app/apikey) if you want to use **Gemini API** for translation.
-6. [**Create a OpenAI API key**](https://platform.openai.com/api-keys) if you want to use **OpenAI Transcription API** for transcription or **GPT API** for translation.
+2. [**Install PyTorch (with CUDA) to your Python**](https://pytorch.org/get-started/locally/).
+3. [**Create a Google API key**](https://aistudio.google.com/app/apikey) if you want to use **Gemini API** for translation.
+4. [**Create a OpenAI API key**](https://platform.openai.com/api-keys) if you want to use **OpenAI Transcription API** for transcription or **GPT API** for translation.
 
 **If you are in Windows, you also need to:**
 
@@ -60,18 +59,6 @@ The commands on Colab [![Open In Colab](https://colab.research.google.com/assets
 - Transcribe live streaming (default use **Whisper**):
 
     ```stream-translator-gpt {URL} --model large --language {input_language}```
-
-- Transcribe by **Faster-Whisper**:
-
-    ```stream-translator-gpt {URL} --model large --language {input_language} --use_faster_whisper```
-
-- Transcribe by **SimulStreaming**:
-
-    ```stream-translator-gpt {URL} --model large --language {input_language} --use_simul_streaming```
-
-- Transcribe by **SimulStreaming** with **Faster-Whisper** as the encoder:
-
-    ```stream-translator-gpt {URL} --model large --language {input_language} --use_simul_streaming --use_faster_whisper```
 
 - Transcribe by **OpenAI Transcription API**:
 

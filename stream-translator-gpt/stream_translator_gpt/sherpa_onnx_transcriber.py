@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 import unicodedata
 from pathlib import Path
@@ -12,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from .audio_transcriber import AudioTranscriber
+from .cpu_asr_benchmark import _thread_count
 from .common import INFO, SAMPLE_RATE
 from .qwen3_asr_postprocess import strip_qwen3_asr_markers
 from .sherpa_onnx_models import get_sherpa_model_spec, resolve_sherpa_model_dir
@@ -32,13 +32,6 @@ def is_foreign_for_japanese(text: str) -> bool:
         (latin >= 6 and latin >= cjk and len(re.findall(r"[A-Za-z]{2,}", normalized)) >= 2)
         or any(char in _SIMPLIFIED_CHINESE_ONLY for char in normalized)
     )
-
-
-def _thread_count() -> int:
-    configured = os.environ.get("SHERPA_ONNX_NUM_THREADS", "").strip()
-    if configured:
-        return max(1, int(configured))
-    return max(1, min(4, (os.cpu_count() or 2) // 2))
 
 
 def _language_hint(language: str | None) -> str:
@@ -101,18 +94,10 @@ class SherpaOnnxTranscriber(AudioTranscriber):
             return factory(
                 encoder=self._path("encoder.onnx"), decoder=self._path("decoder.onnx"),
                 tokens=self._path("tokens.txt"), language=language, **common)
-        if self.spec.family == "nemo_ctc":
-            return sherpa.OfflineRecognizer.from_nemo_ctc(
-                model=self._path("model.int8.onnx"), tokens=self._path("tokens.txt"), **common)
         if self.spec.family == "sense_voice":
             return sherpa.OfflineRecognizer.from_sense_voice(
                 model=self._path("model.int8.onnx"), tokens=self._path("tokens.txt"),
                 language=self.language, use_itn=True, **common)
-        if self.spec.family == "funasr_nano":
-            return sherpa.OfflineRecognizer.from_funasr_nano(
-                encoder_adaptor=self._path("encoder_adaptor.int8.onnx"), llm=self._path("llm.int8.onnx"),
-                embedding=self._path("embedding.int8.onnx"), tokenizer=self._path("Qwen3-0.6B"),
-                language=self.language, itn=True, **common)
         if self.spec.family == "qwen3_asr":
             return sherpa.OfflineRecognizer.from_qwen3_asr(
                 conv_frontend=self._path("conv_frontend.onnx"), encoder=self._path("encoder.int8.onnx"),

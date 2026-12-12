@@ -35,7 +35,7 @@ def test_model_task_event_matches_list_endpoint(monkeypatch):
     monkeypatch.setattr(app_sync.broker, 'publish_status', lambda name, payload: published.append((name, payload)))
     manager = ModelDownloadManager()
     now = datetime.now()
-    manager._tasks['job'] = ModelDownloadTask(task_id='job', engine='faster-whisper', model_id='tiny',
+    manager._tasks['job'] = ModelDownloadTask(task_id='job', engine='qwen3-asr', model_id='Qwen/Qwen3-ASR-0.6B',
                                             status='pending', created_at=now, updated_at=now)
     manager._update_task('job', status='downloading', progress=0.5)
     manager._update_task('job', status='completed', progress=1.0)
@@ -117,7 +117,7 @@ def test_other_jobs_continue_when_publication_fails(monkeypatch):
         assert manager.status()['status'] == 'completed'
     manager = ModelDownloadManager()
     now = datetime.now()
-    manager._tasks['job'] = ModelDownloadTask(task_id='job', engine='faster-whisper', model_id='tiny',
+    manager._tasks['job'] = ModelDownloadTask(task_id='job', engine='qwen3-asr', model_id='Qwen/Qwen3-ASR-0.6B',
                                             status='pending', created_at=now, updated_at=now)
     manager._update_task('job', status='downloading', progress=0.5)
     manager._update_task('job', status='completed', progress=1.0)

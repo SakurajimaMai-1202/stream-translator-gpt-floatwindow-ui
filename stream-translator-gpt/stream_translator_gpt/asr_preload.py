@@ -5,9 +5,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .common import INFO
-from .audio_transcriber import (OpenaiWhisper, FasterWhisper, SimulStreaming, RemoteOpenaiTranscriber, HFTranscriber,
-                                Qwen3ASRTranscriber, NemoASRTranscriber, SenseVoiceTranscriber,
-                                FunASRNanoTranscriber)
+from .audio_transcriber import (OpenaiWhisper, RemoteOpenaiTranscriber, HFTranscriber,
+                                Qwen3ASRTranscriber, NemoASRTranscriber, SenseVoiceTranscriber)
 from .runtime_accelerator import resolve_qwen3_device_map
 from .sherpa_onnx_transcriber import SherpaOnnxTranscriber
 
@@ -28,7 +27,6 @@ class ASRConfig:
     asr_correction_learning_enabled: bool = False
     asr_correction_rules: str | None = None
     asr_corrections_case_sensitive: bool = False
-    use_faster_whisper: bool = False
     openai_transcription_model: str | None = None
     qwen3_asr_model: str | None = None
     qwen3_asr_dtype: str | None = None
@@ -47,8 +45,6 @@ class ASRConfig:
     nemo_asr_dtype: str | None = None
     sensevoice_model: str | None = None
     sensevoice_device: str | None = None
-    fun_asr_model: str | None = None
-    fun_asr_device: str | None = None
     qwen3_rms_threshold: float | None = None
 
     def fingerprint(self) -> tuple[tuple[str, str], ...]:
@@ -57,11 +53,11 @@ class ASRConfig:
     def label(self) -> str:
         model = self.qwen3_asr_model or self.nemo_asr_model or self.openai_transcription_model or self.model or ""
         if (self.asr_compute_backend or "auto").lower() == "cpu" and self.backend in {
-            "qwen3", "nemo", "sensevoice", "fun_asr"
+            "qwen3", "nemo", "sensevoice"
         }:
             model = (
                 self.qwen3_asr_model or self.nemo_asr_model or self.sensevoice_model
-                or self.fun_asr_model or self.model or ""
+                or self.model or ""
             )
             quantization = "quantized" if model == "oboroge0/Haas-ja-v1.0-onnx-quantized" else "int8"
             return f"sherpa-onnx: {model} (cpu, {quantization})"
@@ -75,8 +71,6 @@ class ASRConfig:
             extra.append(str(self.nemo_asr_dtype or "bfloat16"))
         elif self.backend == "sensevoice":
             extra.append(str(self.sensevoice_device or "auto"))
-        elif self.backend == "fun_asr":
-            extra.append(str(self.fun_asr_device or "auto"))
         suffix = f" ({', '.join(extra)})" if extra else ""
         return f"{self.backend}: {model}{suffix}"
 
@@ -98,19 +92,11 @@ def build_asr_config(options: dict[str, Any]) -> ASRConfig:
         backend = "qwen3"
     elif options.get("use_sensevoice_asr"):
         backend = "sensevoice"
-    elif options.get("use_fun_asr"):
-        backend = "fun_asr"
     elif options.get("use_nemo_asr"):
         backend = "nemo"
-    elif options.get("use_simul_streaming") and options.get("use_faster_whisper"):
-        backend = "faster_simul"
-    elif options.get("use_simul_streaming"):
-        backend = "simul"
-    elif options.get("use_faster_whisper"):
-        backend = "faster"
 
     model = options.get("model")
-    if backend in {"openai_api", "qwen3", "nemo", "sensevoice", "fun_asr"}:
+    if backend in {"openai_api", "qwen3", "nemo", "sensevoice"}:
         model = None
     openai_transcription_model = (options.get("openai_transcription_model") or options.get("model")) if backend == "openai_api" else None
     qwen3_asr_model = (options.get("qwen3_asr_model") or options.get("model")) if backend == "qwen3" else None
@@ -136,8 +122,6 @@ def build_asr_config(options: dict[str, Any]) -> ASRConfig:
     nemo_asr_dtype = options.get("nemo_asr_dtype") if backend == "nemo" else None
     sensevoice_model = (options.get("sensevoice_model") or options.get("model")) if backend == "sensevoice" else None
     sensevoice_device = options.get("sensevoice_device") if backend == "sensevoice" else None
-    fun_asr_model = (options.get("fun_asr_model") or options.get("model")) if backend == "fun_asr" else None
-    fun_asr_device = options.get("fun_asr_device") if backend == "fun_asr" else None
 
     return ASRConfig(
         backend=backend,
@@ -155,7 +139,6 @@ def build_asr_config(options: dict[str, Any]) -> ASRConfig:
         asr_correction_learning_enabled=bool(options.get("asr_correction_learning_enabled")),
         asr_correction_rules=options.get("asr_correction_rules"),
         asr_corrections_case_sensitive=bool(options.get("asr_corrections_case_sensitive")),
-        use_faster_whisper=backend in {"faster", "faster_simul"},
         openai_transcription_model=openai_transcription_model,
         qwen3_asr_model=qwen3_asr_model,
         qwen3_asr_dtype=qwen3_asr_dtype,
@@ -175,8 +158,6 @@ def build_asr_config(options: dict[str, Any]) -> ASRConfig:
         nemo_asr_dtype=nemo_asr_dtype,
         sensevoice_model=sensevoice_model,
         sensevoice_device=sensevoice_device,
-        fun_asr_model=fun_asr_model,
-        fun_asr_device=fun_asr_device,
     )
 
 
@@ -185,7 +166,6 @@ def create_transcriber(config: ASRConfig):
         config.qwen3_asr_model
         or config.nemo_asr_model
         or config.sensevoice_model
-        or config.fun_asr_model
         or config.openai_transcription_model
         or config.model
     )
@@ -206,30 +186,15 @@ def create_transcriber(config: ASRConfig):
     }
 
     if (config.asr_compute_backend or "auto").lower() == "cpu" and config.backend in {
-        "qwen3", "nemo", "sensevoice", "fun_asr"
+        "qwen3", "nemo", "sensevoice"
     }:
         model = (
             config.qwen3_asr_model if config.backend == "qwen3" else
             config.nemo_asr_model if config.backend == "nemo" else
-            config.sensevoice_model if config.backend == "sensevoice" else
-            config.fun_asr_model
+            config.sensevoice_model
         )
         return SherpaOnnxTranscriber(model=model or "", language=config.language, **common_args)
 
-    if config.backend == "faster_simul":
-        return SimulStreaming(model=config.model,
-                              language=config.language,
-                              use_faster_whisper=True,
-                              proxy=config.processing_proxy,
-                              **common_args)
-    if config.backend == "simul":
-        return SimulStreaming(model=config.model,
-                              language=config.language,
-                              use_faster_whisper=False,
-                              proxy=config.processing_proxy,
-                              **common_args)
-    if config.backend == "faster":
-        return FasterWhisper(model=config.model, language=config.language, proxy=config.processing_proxy, **common_args)
     if config.backend == "openai_api":
         return RemoteOpenaiTranscriber(model=config.openai_transcription_model,
                                        language=config.language,
@@ -279,29 +244,17 @@ def create_transcriber(config: ASRConfig):
                                      proxy=config.processing_proxy,
                                      device=device,
                                      **common_args)
-    if config.backend == "fun_asr":
-        import torch
-
-        device = resolve_fun_asr_preload_device(torch, config)
-        return FunASRNanoTranscriber(model=config.fun_asr_model,
-                                     language=config.language,
-                                     proxy=config.processing_proxy,
-                                     device=device,
-                                     **common_args)
     return OpenaiWhisper(model=config.model, language=config.language, **common_args)
 
 
 def resolve_preload_config(config: ASRConfig) -> ASRConfig:
     if (config.asr_compute_backend or "auto").lower() == "cpu" and config.backend in {
-        "qwen3", "nemo", "sensevoice", "fun_asr"
+        "qwen3", "nemo", "sensevoice"
     }:
         return config
     if config.backend == "sensevoice":
         import torch
         return replace(config, sensevoice_device=resolve_sensevoice_preload_device(torch, config))
-    if config.backend == "fun_asr":
-        import torch
-        return replace(config, fun_asr_device=resolve_fun_asr_preload_device(torch, config))
     if config.backend == "nemo":
         import torch
         return replace(config, nemo_asr_device=resolve_nemo_preload_device(torch, config),
@@ -324,19 +277,6 @@ def resolve_sensevoice_preload_device(torch_module: Any, config: ASRConfig) -> s
         allow_integrated_gpu=config.runtime_allow_integrated_gpu,
     )
     print(f"{INFO}SenseVoice preload device resolved: {device} "
-          f"(profile={config.runtime_profile}, policy={config.runtime_device_policy})")
-    return device
-
-
-def resolve_fun_asr_preload_device(torch_module: Any, config: ASRConfig) -> str:
-    device = resolve_qwen3_device_map(
-        torch_module=torch_module,
-        requested_device_map=config.fun_asr_device,
-        runtime_profile=config.runtime_profile,
-        device_policy=config.runtime_device_policy,
-        allow_integrated_gpu=config.runtime_allow_integrated_gpu,
-    )
-    print(f"{INFO}Fun-ASR Nano preload device resolved: {device} "
           f"(profile={config.runtime_profile}, policy={config.runtime_device_policy})")
     return device
 

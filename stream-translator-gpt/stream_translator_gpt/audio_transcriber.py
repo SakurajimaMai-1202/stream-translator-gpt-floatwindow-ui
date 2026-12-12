@@ -338,113 +338,6 @@ class OpenaiWhisper(AudioTranscriber):
         return text, tokens if tokens else None
 
 
-class FasterWhisper(AudioTranscriber):
-
-    def __init__(self, model: str, language: str, proxy: str = None, api_key: str = None, **kwargs) -> None:
-        super().__init__(**kwargs)
-        from faster_whisper import WhisperModel
-
-        if proxy:
-            _apply_hf_proxy(proxy)
-        print(f'{INFO}Loading Faster-Whisper model: {model}')
-        self._whisper_model_class = WhisperModel
-        self._model_name = model
-        self._cpu_fallback_applied = False
-        try:
-            self.model = WhisperModel(model, device='auto', compute_type='auto')
-        except RuntimeError as e:
-            err = str(e).lower()
-            if 'cublas64_12.dll' in err or 'cublas' in err:
-                self.model = WhisperModel(model, device='cpu', compute_type='int8')
-                self._cpu_fallback_applied = True
-            else:
-                raise
-        self.language = language
-
-    def _fallback_to_cpu(self):
-        if self._cpu_fallback_applied:
-            return
-        print(f'{WARNING}CUDA 執行環境不可用，Faster-Whisper 自動回退 CPU（int8）。')
-        self.model = self._whisper_model_class(self._model_name, device='cpu', compute_type='int8')
-        self._cpu_fallback_applied = True
-
-    def transcribe(self, audio: np.array, initial_prompt: str = None) -> tuple[str, list | None]:
-        try:
-            segments, _ = self.model.transcribe(audio, language=self.language, initial_prompt=initial_prompt)
-            segments = list(segments)
-        except RuntimeError as e:
-            err = str(e).lower()
-            if ('cublas64_12.dll' in err or 'cublas' in err) and not self._cpu_fallback_applied:
-                self._fallback_to_cpu()
-                segments, info = self.model.transcribe(audio, language=self.language, initial_prompt=initial_prompt)
-            else:
-                raise
-        text = ''
-        tokens = []
-        for segment in segments:
-            text += segment.text
-            tokens.extend(getattr(segment, 'tokens', None) or [])
-        return text, tokens if tokens else None
-
-
-class SimulStreaming(AudioTranscriber):
-
-    def __init__(self, model: str, language: str, use_faster_whisper: bool, proxy: str = None, **kwargs) -> None:
-        super().__init__(**kwargs)
-        from .simul_streaming.simulstreaming_whisper import SimulWhisperASR, SimulWhisperOnline
-
-        fw_encoder = None
-        if use_faster_whisper:
-            print(f'{INFO}Loading Faster-Whisper as encoder for SimulStreaming: {model}')
-            from faster_whisper import WhisperModel
-            if proxy:
-                _apply_hf_proxy(proxy)
-            try:
-                fw_encoder = WhisperModel(model, device='auto', compute_type='auto')
-            except RuntimeError as e:
-                err = str(e).lower()
-                if 'cublas64_12.dll' in err or 'cublas' in err:
-                    print(f'{WARNING}SimulStreaming 的 Faster-Whisper 編碼器 CUDA 不可用，改用 CPU（int8）。')
-                    fw_encoder = WhisperModel(model, device='cpu', compute_type='int8')
-                else:
-                    raise
-
-        print(f'{INFO}Loading SimulStreaming model: {model}')
-        simulstreaming_params = {
-            "language": language,
-            "model": model,
-            "cif_ckpt_path": None,
-            "frame_threshold": 25,
-            "audio_max_len": 10.0,
-            "audio_min_len": 0.0,
-            "segment_length": 0.5,
-            "task": "transcribe",
-            "beams": 1,
-            "decoder_type": "greedy",
-            "never_fire": False,
-            "init_prompt": self.constant_prompt,
-            "static_init_prompt": None,
-            "max_context_tokens": 50,
-            "logdir": None,
-            "fw_encoder": fw_encoder,
-        }
-        asr = SimulWhisperASR(**simulstreaming_params)
-        self.asr_online = SimulWhisperOnline(asr)
-        self.asr_online.init()
-
-    def transcribe(self, audio: np.array, initial_prompt: str = None) -> tuple[str, list | None]:
-        self.asr_online.insert_audio_chunk(audio)
-        result = self.asr_online.process_iter(is_last=True)
-        return result.get('text', ''), result.get('tokens', None)
-
-    def _reset_model_context(self):
-        self.asr_online.model.refresh_segment(complete=True)
-        self.asr_online.unicode_buffer = []
-
-    def prepare_for_reuse(self):
-        self.asr_online.init()
-
-
 class RemoteOpenaiTranscriber(AudioTranscriber):
 
     DEFAULT_BASE_URL = 'https://api.openai.com/v1'
@@ -553,26 +446,19 @@ class HFTranscriber(AudioTranscriber):
 
 class NemoASRTranscriber(AudioTranscriber):
 
-    DEFAULT_MODEL = "nvidia/parakeet-tdt_ctc-0.6b-ja"
-    LEGACY_MODEL = "grider-transwithai/parakeet-ctc-1.1b-ja"
-    DEFAULT_HF_FILENAME = "parakeet-ja.nemo"
-    MODEL_LANGUAGES = {
-        "nvidia/parakeet-tdt_ctc-1.1b": "en",
-        "nvidia/parakeet-tdt_ctc-0.6b-ja": "ja",
-        LEGACY_MODEL: "ja",
-    }
+    DEFAULT_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
 
-    def __init__(self, model: str = DEFAULT_MODEL, language: str = 'ja',
+    def __init__(self, model: str = DEFAULT_MODEL, language: str = 'auto',
                  device: str = 'auto', decoding: str = 'tdt', dtype: str = 'bfloat16',
                  runtime_profile: str = 'cuda', proxy: str = None, **kwargs) -> None:
         super().__init__(**kwargs)
         if str(runtime_profile or 'cuda').lower() != 'cuda':
             raise RuntimeError('NVIDIA Parakeet is only enabled for the CUDA runtime profile.')
         self.model_id = model or self.DEFAULT_MODEL
-        if self.model_id not in self.MODEL_LANGUAGES:
+        if self.model_id != self.DEFAULT_MODEL:
             raise ValueError(f'Unsupported NVIDIA Parakeet model: {self.model_id}')
-        self.language = self._normalize_language(language, self.model_id)
-        self.decoding = self._normalize_decoding(decoding, self.model_id)
+        self.language = 'auto'
+        self.decoding = self._normalize_decoding(decoding)
         if proxy:
             _apply_hf_proxy(proxy)
 
@@ -636,42 +522,20 @@ class NemoASRTranscriber(AudioTranscriber):
                 return_hypotheses=False,
             )
 
-    @classmethod
-    def _normalize_language(cls, language: str | None, model_id: str) -> str:
-        expected = cls.MODEL_LANGUAGES[model_id]
-        normalized = str(language or 'auto').strip().lower()
-        aliases = {
-            'english': 'en',
-            'japanese': 'ja',
-        }
-        normalized = aliases.get(normalized, normalized)
-        if normalized in {'', 'auto', expected}:
-            return expected
-        language_name = 'English' if expected == 'en' else 'Japanese'
-        raise ValueError(f'{model_id} is a {language_name}-only ASR model. Select {language_name} or auto.')
-
-    @classmethod
-    def _normalize_decoding(cls, decoding: str | None, model_id: str | None = None) -> str:
+    @staticmethod
+    def _normalize_decoding(decoding: str | None) -> str:
         normalized = str(decoding or 'tdt').strip().lower()
         aliases = {'rnnt': 'tdt', 'transducer': 'tdt'}
         normalized = aliases.get(normalized, normalized)
-        if normalized not in {'tdt', 'ctc'}:
-            raise ValueError('NVIDIA Parakeet decoder must be tdt or ctc.')
-        if model_id == cls.LEGACY_MODEL:
-            return 'ctc'
+        if normalized != 'tdt':
+            raise ValueError('Parakeet v3 requires TDT decoding.')
         return normalized
 
     def _configure_decoder(self) -> None:
-        # This checkpoint is an EncDecCTCModelBPE model, not a hybrid
-        # RNNT/CTC model. Its decoder is already CTC and its NeMo API does not
-        # accept the hybrid-only decoder_type keyword.
-        if self.model_id == self.LEGACY_MODEL:
-            return
         change_decoding_strategy = getattr(self.model, 'change_decoding_strategy', None)
         if not callable(change_decoding_strategy):
-            raise RuntimeError(f'{self.model_id} does not expose NeMo hybrid decoder selection.')
-        decoder_type = 'rnnt' if self.decoding == 'tdt' else 'ctc'
-        kwargs = {"decoder_type": decoder_type, "verbose": False}
+            raise RuntimeError(f'{self.model_id} does not expose decoder configuration.')
+        kwargs = {"verbose": False}
         if self.decoding == 'tdt' and self.torch_dtype is not None:
             from copy import deepcopy
             from omegaconf import OmegaConf, open_dict
@@ -732,12 +596,6 @@ class NemoASRTranscriber(AudioTranscriber):
             if not path.exists():
                 raise FileNotFoundError(f'NVIDIA Parakeet .nemo file not found: {path}')
             return path
-        if model_id == cls.LEGACY_MODEL:
-            try:
-                from huggingface_hub import hf_hub_download
-            except ImportError as exc:
-                raise ImportError('Legacy Parakeet HuggingFace download requires huggingface_hub.') from exc
-            return Path(hf_hub_download(repo_id=model_id, filename=cls.DEFAULT_HF_FILENAME))
         return None
 
     def _print_memory_diagnostics(self, torch_module: Any) -> None:
@@ -915,101 +773,6 @@ class SenseVoiceTranscriber(AudioTranscriber):
         if normalized in {'ko', 'korean'}:
             return 'ko'
         return normalized
-
-
-class FunASRNanoTranscriber(SenseVoiceTranscriber):
-
-    LANGUAGE_NAMES = {
-        'zh': '中文', 'zh-tw': '中文', 'zh-hant': '中文', 'zh-cn': '中文', 'zh-hans': '中文',
-        'en': '英文', 'ja': '日文', 'ko': '韩文', 'yue': '粤语',
-        'vi': '越南语', 'id': '印尼语', 'th': '泰语', 'ms': '马来语',
-        'tl': '菲律宾语', 'fil': '菲律宾语', 'ar': '阿拉伯语', 'hi': '印地语',
-        'bg': '保加利亚语', 'hr': '克罗地亚语', 'cs': '捷克语', 'da': '丹麦语',
-        'nl': '荷兰语', 'et': '爱沙尼亚语', 'fi': '芬兰语', 'el': '希腊语',
-        'hu': '匈牙利语', 'ga': '爱尔兰语', 'lv': '拉脱维亚语', 'lt': '立陶宛语',
-        'mt': '马耳他语', 'pl': '波兰语', 'pt': '葡萄牙语', 'ro': '罗马尼亚语',
-        'sk': '斯洛伐克语', 'sl': '斯洛文尼亚语', 'sv': '瑞典语',
-    }
-    MODEL_LANGUAGES = {
-        'FunAudioLLM/Fun-ASR-Nano-2512': {'zh', 'en', 'ja'},
-        'FunAudioLLM/Fun-ASR-MLT-Nano-2512': {
-            'zh', 'en', 'yue', 'ja', 'ko', 'vi', 'id', 'th', 'ms', 'fil',
-            'ar', 'hi', 'bg', 'hr', 'cs', 'da', 'nl', 'et', 'fi', 'el',
-            'hu', 'ga', 'lv', 'lt', 'mt', 'pl', 'pt', 'ro', 'sk', 'sl', 'sv',
-        },
-    }
-
-    def __init__(self, model: str = 'FunAudioLLM/Fun-ASR-Nano-2512', language: str = 'auto',
-                 device: str = 'cpu', proxy: str = None, **kwargs) -> None:
-        AudioTranscriber.__init__(self, **kwargs)
-        if proxy:
-            _apply_hf_proxy(proxy)
-        try:
-            from funasr import AutoModel
-        except ImportError as exc:
-            raise ImportError(
-                'Fun-ASR Nano support requires FunASR >= 1.3.26.'
-            ) from exc
-
-        self.device = device or 'cpu'
-        self.model_id = model or 'FunAudioLLM/Fun-ASR-Nano-2512'
-        self.language = self._normalize_fun_asr_language(language, self.model_id)
-        self.model = self._quiet_call(
-            AutoModel,
-            model=self.model_id,
-            hub='hf',
-            trust_remote_code=True,
-            device=self.device,
-            disable_update=True,
-        )
-
-    def transcribe(self, audio: np.array, initial_prompt: str = None) -> tuple[str, list | None]:
-        wav_path = self._write_temp_wav(audio)
-        try:
-            kwargs = {
-                'input': str(wav_path),
-                'cache': {},
-                'language': self.language,
-                'itn': True,
-                'batch_size': 1,
-                'llm_kwargs': {'do_sample': False},
-            }
-            # initial_prompt also carries the previous transcript as context;
-            # only the configured prompt is a hotword list.
-            hotwords = (self.transcription_initial_prompt or '').strip()
-            if hotwords:
-                kwargs['hotwords'] = [item.strip() for item in re.split(r"[,\uff0c\u3001]", hotwords) if item.strip()]
-            result = self._quiet_call(self.model.generate, **kwargs)
-        finally:
-            try:
-                wav_path.unlink()
-            except OSError:
-                pass
-        return self._extract_text(result), None
-
-    @classmethod
-    def _write_temp_wav(cls, audio: np.array) -> Path:
-        samples = np.asarray(audio, dtype=np.float32)
-        samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
-        samples = np.clip(samples, -1.0, 1.0)
-        pcm = (samples * 32767.0).astype(np.int16)
-        tmp = tempfile.NamedTemporaryFile(prefix='fun-asr-nano-', suffix='.wav', delete=False)
-        tmp_path = Path(tmp.name)
-        tmp.close()
-        write_audio(str(tmp_path), SAMPLE_RATE, pcm)
-        return tmp_path
-
-    @classmethod
-    def _normalize_fun_asr_language(cls, language: str | None, model_id: str | None = None) -> str:
-        normalized = str(language or 'auto').strip().lower()
-        if normalized in {'', 'auto'}:
-            return 'auto'
-        normalized = 'zh' if normalized in {'zh-tw', 'zh-hant', 'zh-cn', 'zh-hans'} else normalized
-        normalized = 'fil' if normalized == 'tl' else normalized
-        supported = cls.MODEL_LANGUAGES.get(model_id or '')
-        if supported is not None and normalized not in supported:
-            raise ValueError(f'{model_id} does not support ASR language: {language}')
-        return cls.LANGUAGE_NAMES.get(normalized, language or 'auto')
 
 
 def _load_qwen3_asr_model_class():

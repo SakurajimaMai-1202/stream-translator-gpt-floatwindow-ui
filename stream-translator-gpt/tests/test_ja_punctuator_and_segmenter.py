@@ -24,8 +24,8 @@ MIXED = "はいこちら ami tour です"
 
 @pytest.mark.parametrize(("model", "expected"), [
     ("CohereLabs/cohere-transcribe-2.0", True),
-    (HAAS, False), (" nvidia/parakeet-tdt_ctc-0.6b-ja ", False),
-    ("grider-transwithai/parakeet-ctc-1.1b-ja", False),
+    ("CohereLabs/cohere-transcribe-2.0-nano", True),
+    (HAAS, False), (" " + HAAS + " ", False),
     ("nvidia/parakeet-tdt-0.6b-v3", True), ("iic/SenseVoiceSmall", True),
     ("Qwen/Qwen3-ASR-1.7B", True), ("openai/whisper-large-v3", True), (None, True),
 ])

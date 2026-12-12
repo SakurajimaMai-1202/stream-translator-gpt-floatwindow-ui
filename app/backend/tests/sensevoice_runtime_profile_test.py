@@ -23,8 +23,6 @@ def _config_for(profile: str) -> dict:
             "backend": "sensevoice",
             "model": "base",
             "language": "auto",
-            "use_faster_whisper": False,
-            "use_simul_streaming": False,
             "use_openai_transcription_api": False,
             "use_qwen3_asr": False,
             "use_sensevoice_asr": True,
@@ -111,21 +109,19 @@ def test_nvidia_parakeet_uses_sherpa_only_in_cpu_profile():
     assert cpu.parakeet_status == "official"
     assert rocm.parakeet_status == "disabled"
     assert cuda.parakeet_model_ids == (
-        "nvidia/parakeet-tdt_ctc-0.6b-ja",
-        "nvidia/parakeet-tdt_ctc-1.1b",
-        "grider-transwithai/parakeet-ctc-1.1b-ja",
+        "nvidia/parakeet-tdt-0.6b-v3",
     )
     assert cpu.parakeet_model_ids == (
         "nvidia/parakeet-tdt-0.6b-v3",
-        "nvidia/parakeet-tdt_ctc-0.6b-ja",
         "oboroge0/Haas-ja-v1.0-onnx-quantized",
         "CohereLabs/cohere-transcribe-2.0",
+        "CohereLabs/cohere-transcribe-2.0-nano",
     )
 
 
 def test_cohere_capabilities():
     capabilities = {entry["model_id"]: entry for entry in list_asr_model_capabilities()}
-    for model in ("CohereLabs/cohere-transcribe-2.0",):
+    for model in ("CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"):
         entry = capabilities[model]
         assert entry["supported_languages"] == "ar de el en es fr it ja ko nl pl pt vi zh".split()
         assert entry["default_language"] == "ja"
@@ -139,40 +135,16 @@ def test_asr_model_capabilities_distinguish_fixed_and_multilingual_models():
         item["model_id"]: item for item in list_asr_model_capabilities()
     }
 
-    assert capabilities["nvidia/parakeet-tdt_ctc-1.1b"]["language_mode"] == "fixed"
-    assert capabilities["nvidia/parakeet-tdt_ctc-1.1b"]["supported_languages"] == ["en"]
     assert capabilities["nvidia/parakeet-tdt-0.6b-v3"]["language_mode"] == "multilingual"
     assert capabilities["nvidia/parakeet-tdt-0.6b-v3"]["default_language"] == "auto"
     assert len(capabilities["nvidia/parakeet-tdt-0.6b-v3"]["supported_languages"]) == 25
-    assert capabilities["FunAudioLLM/Fun-ASR-Nano-2512"]["supported_languages"] == [
-        "zh", "en", "ja"
-    ]
-    assert len(
-        capabilities["FunAudioLLM/Fun-ASR-MLT-Nano-2512"]["supported_languages"]
-    ) == 31
 
 
 def test_model_language_is_coerced_by_backend():
-    assert coerce_model_language("nvidia/parakeet-tdt_ctc-1.1b", "ja") == "en"
-    assert coerce_model_language(
-        "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame", "en"
-    ) == "ja"
-    assert coerce_model_language("FunAudioLLM/Fun-ASR-Nano-2512", "de") == "auto"
-    assert coerce_model_language("FunAudioLLM/Fun-ASR-MLT-Nano-2512", "sv") == "sv"
     assert coerce_model_language("nvidia/parakeet-tdt-0.6b-v3", "ja") == "auto"
 
 
-def test_qwen3_anime_model_replaces_legacy_ja_model():
-    cuda = get_runtime_capabilities("cuda")
-    rocm = get_runtime_capabilities("rocm")
-
-    expected_model = "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame"
-    assert expected_model in cuda.qwen3_asr_model_ids
-    assert expected_model in rocm.qwen3_asr_model_ids
-    assert "neosophie/Qwen3-ASR-1.7B-JA" not in cuda.qwen3_asr_model_ids
-
-
-def test_legacy_qwen3_ja_config_migrates_to_anime_model():
+def test_legacy_qwen3_ja_config_migrates_to_large_model():
     config = _config_for("cuda")
     config["transcription"].update({
         "backend": "qwen3-asr",
@@ -183,7 +155,7 @@ def test_legacy_qwen3_ja_config_migrates_to_anime_model():
 
     args = _manager().to_main_args(config)
 
-    assert args["model"] == "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame"
+    assert args["model"] == "Qwen/Qwen3-ASR-1.7B"
 
 
 def test_sensevoice_config_maps_to_cli_args_for_cuda():
@@ -198,33 +170,33 @@ def test_sensevoice_config_maps_to_cli_args_for_cuda():
     assert args["keep_asr_loaded"] is True
 
 
-def test_nvidia_parakeet_ja_config_maps_to_cli_args_for_cuda():
+def test_parakeet_v3_config_maps_to_cli_args_for_cuda():
     config = _config_for("cuda")
     config["transcription"].update({
         "backend": "parakeet-ctc-ja",
         "use_sensevoice_asr": False,
         "use_nemo_asr": True,
-        "nemo_asr_model": "nvidia/parakeet-tdt_ctc-0.6b-ja",
+        "nemo_asr_model": "nvidia/parakeet-tdt-0.6b-v3",
         "nemo_asr_dtype": "bfloat16",
         "language": "ja",
     })
 
     args = _manager().to_main_args(config)
 
-    assert args["model"] == "nvidia/parakeet-tdt_ctc-0.6b-ja"
+    assert args["model"] == "nvidia/parakeet-tdt-0.6b-v3"
     assert args["use_nemo_asr"] is True
     assert args["use_qwen3_asr"] is False
     assert args["use_sensevoice_asr"] is False
-    assert args["nemo_asr_model"] == "nvidia/parakeet-tdt_ctc-0.6b-ja"
+    assert args["nemo_asr_model"] == "nvidia/parakeet-tdt-0.6b-v3"
     assert args["nemo_asr_device"] == "auto"
     assert args["nemo_asr_decoding"] == "tdt"
-    assert args["language"] == "ja"
+    assert args["language"] == "auto"
     assert args["nemo_asr_dtype"] == "bfloat16"
     assert args["preload_asr_model"] is True
     assert args["keep_asr_loaded"] is True
 
 
-def test_nvidia_parakeet_en_model_forces_english_language():
+def test_nvidia_parakeet_en_migrates_to_v3():
     config = _config_for("cuda")
     config["transcription"].update({
         "backend": "parakeet-ctc-ja",
@@ -236,8 +208,8 @@ def test_nvidia_parakeet_en_model_forces_english_language():
 
     args = _manager().to_main_args(config)
 
-    assert args["model"] == "nvidia/parakeet-tdt_ctc-1.1b"
-    assert args["language"] == "en"
+    assert args["model"] == "nvidia/parakeet-tdt-0.6b-v3"
+    assert args["language"] == "auto"
 
 
 def test_cpu_parakeet_coerces_legacy_model_to_sherpa_model():
@@ -253,13 +225,13 @@ def test_cpu_parakeet_coerces_legacy_model_to_sherpa_model():
 
     assert args["use_nemo_asr"] is True
     assert args["use_qwen3_asr"] is False
-    assert args["model"] == "nvidia/parakeet-tdt-0.6b-v3"
+    assert args["model"] == "oboroge0/Haas-ja-v1.0-onnx-quantized"
 
 
 def test_sensevoice_model_id_overrides_stale_backend():
     config = _config_for("cuda")
     config["transcription"].update({
-        "backend": "faster-whisper",
+        "backend": "qwen3-asr",
         "model": "iic/SenseVoiceSmall",
         "use_sensevoice_asr": False,
     })
@@ -268,7 +240,7 @@ def test_sensevoice_model_id_overrides_stale_backend():
 
     assert args["model"] == "iic/SenseVoiceSmall"
     assert args["use_sensevoice_asr"] is True
-    assert args["use_faster_whisper"] is False
+    assert "use_faster_whisper" not in args
 
 
 def test_conflicting_asr_flags_are_normalized_to_one_backend():
@@ -423,47 +395,7 @@ def test_legacy_general_cloud_keys_are_migrated_to_scoped_fields():
     assert migrated["translation"]["google_api_key"] == "legacy-google-key"
 
 
-def test_fun_asr_nano_models_are_profile_aware():
-    expected = (
-        "FunAudioLLM/Fun-ASR-Nano-2512",
-        "FunAudioLLM/Fun-ASR-MLT-Nano-2512",
-    )
-    cuda = get_runtime_capabilities("cuda")
-    cpu = get_runtime_capabilities("cpu")
-    rocm = get_runtime_capabilities("rocm")
-
-    assert cuda.fun_asr_model_ids == expected
-    assert cpu.fun_asr_model_ids == ("FunAudioLLM/Fun-ASR-Nano-2512",)
-    assert rocm.fun_asr_model_ids == expected
-    assert cuda.fun_asr_status == "compatibility"
-    assert cpu.fun_asr_status == "official"
-    assert rocm.fun_asr_status == "experimental"
-    assert all("fun-asr-nano" in profile.local_asr_engines for profile in (cuda, cpu, rocm))
-
-
-def test_fun_asr_mlt_config_maps_to_main_args():
-    config = _config_for("cuda")
-    config["transcription"].update(
-        {
-            "backend": "fun-asr-nano",
-            "model": "FunAudioLLM/Fun-ASR-MLT-Nano-2512",
-            "use_qwen3_asr": False,
-            "use_sensevoice_asr": False,
-            "use_fun_asr": True,
-            "fun_asr_model": "FunAudioLLM/Fun-ASR-MLT-Nano-2512",
-        }
-    )
-
-    args = _manager().to_main_args(config)
-
-    assert args["use_fun_asr"] is True
-    assert args["use_qwen3_asr"] is False
-    assert args["model"] == "FunAudioLLM/Fun-ASR-MLT-Nano-2512"
-    assert args["fun_asr_model"] == "FunAudioLLM/Fun-ASR-MLT-Nano-2512"
-    assert args["fun_asr_device"] == "auto"
-
-
-def test_fun_asr_command_reprobes_stale_runtime_capabilities(monkeypatch):
+def test_migrated_command_reprobes_stale_runtime_capabilities(monkeypatch):
     from backend.core import translator as translator_module
     from backend.core.translator import TranslationContext
 
@@ -482,7 +414,8 @@ def test_fun_asr_command_reprobes_stale_runtime_capabilities(monkeypatch):
         (
             frozenset({"model", "language"}),
             frozenset({
-                "model", "language", "use_fun_asr", "fun_asr_model", "fun_asr_device",
+                "model", "language", "use_qwen3_asr", "use_fun_asr", "fun_asr_model", "fun_asr_device",
+                "use_faster_whisper", "use_simul_streaming",
             }),
         )
     )
@@ -504,10 +437,14 @@ def test_fun_asr_command_reprobes_stale_runtime_capabilities(monkeypatch):
         lambda *_: "python",
     )
 
-    command = TranslationContext(args, "fun-asr-test")._build_command()
+    args.update(use_fun_asr=True, fun_asr_model="old", fun_asr_device="cpu",
+                use_faster_whisper=True, use_simul_streaming=True)
+    command = TranslationContext(args, "migration")._build_command()
 
-    assert "--use_fun_asr" in command
-    assert command[command.index("--fun_asr_model") + 1] == "FunAudioLLM/Fun-ASR-Nano-2512"
+    assert "--use_qwen3_asr" in command
+    assert not {"--use_fun_asr", "--fun_asr_model", "--fun_asr_device",
+                "--use_faster_whisper", "--use_simul_streaming"}.intersection(command)
+    assert command[command.index("--model") + 1] == "Qwen/Qwen3-ASR-0.6B"
 
 
 def test_runtime_command_prioritizes_workspace_translator_source(tmp_path):

@@ -1,0 +1,110 @@
+import json
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from backend.core import cpu_asr_benchmark as bench
+from backend.core.translator import TranslationContext
+
+
+@pytest.fixture
+def run(monkeypatch):
+    monkeypatch.setattr(bench, "_cached", None)
+    monkeypatch.setattr(bench, "resolve_profile_python", lambda profile, backend: "cpu.exe" if backend == "cpu" else None)
+    fake = Mock()
+    monkeypatch.setattr(bench.subprocess, "run", fake)
+    return fake
+
+
+@pytest.mark.parametrize("latency,ram,expected", [
+    (1000, bench.RAM_NEED_2B_BYTES, bench.COHERE),
+    (1001, None, bench.NANO), (999, None, bench.COHERE),
+    (800, bench.RAM_NEED_2B_BYTES - 1, bench.NANO),
+])
+def test_cpu_recommendation_cache_and_refresh(run, latency, ram, expected):
+    metrics = dict(threads=2, logical_cores=4, bench_median_ms=5,
+                   predicted_2b_p95_ms=latency, predicted_nano_p95_ms=300,
+                   ram_total_bytes=2**34, ram_available_bytes=ram)
+    run.return_value = SimpleNamespace(returncode=0, stdout=bench.PREFIX + json.dumps(metrics))
+    result = bench.benchmark("cuda")
+    assert result["available"] and result["reason"] is None and result["explanation"]
+    assert result["recommended_model"] == expected
+    assert metrics.items() <= result.items()
+    assert bench.benchmark("cuda") == result
+    assert run.call_count == 1
+    command = run.call_args.args[0]
+    assert command[0] == "cpu.exe" and command[-1] == "--cpu_asr_benchmark"
+    assert run.call_args.kwargs["timeout"] == 20
+    bench.benchmark("cuda", refresh=True)
+    assert run.call_count == 2
+
+
+@pytest.mark.parametrize("error", [subprocess.TimeoutExpired("cmd", 20), OSError("secret"),
+                                   subprocess.CalledProcessError(1, "cmd"), None])
+def test_failure_is_cached_and_safe(run, error):
+    run.side_effect = error
+    run.return_value = SimpleNamespace(returncode=0, stdout=bench.PREFIX + "{}")
+    result = bench.benchmark("cuda")
+    assert not result["available"] and result["recommended_model"] == bench.COHERE
+    assert result["reason"] and "secret" not in result["reason"]
+    assert bench.benchmark("cuda") == result and run.call_count == 1
+
+
+def test_missing_sidecar(monkeypatch, run):
+    monkeypatch.setattr(bench, "resolve_profile_python", lambda *_: None)
+    assert not bench.benchmark("cuda")["available"]
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("model,backend,count,ms,send", [
+    (bench.COHERE, "cpu", 10, 1001, True),
+    ("oboroge0/Haas-ja-v1.0-onnx-quantized", "cpu", 10, 1500, True),
+    (bench.COHERE, "gpu", 10, 1500, False),
+    (bench.NANO, "cpu", 10, 1500, False),
+    (bench.COHERE, "cpu", 9, 1500, False),
+    (bench.COHERE, "cpu", 10, 1000, False),
+])
+def test_summary_slow_notice_once_per_task(model, backend, count, ms, send):
+    context = TranslationContext(dict(asr_compute_backend=backend, use_nemo_asr=True,
+                                      nemo_asr_model=model), "task")
+    events = []
+    context._broadcast = events.append
+    summary = context._summary
+    now = summary.started
+    summary.clock = lambda: now
+    for _ in range(2):
+        for i in range(count):
+            summary.add({"asr_latency_ms": ms})
+        now += 60
+    summary.add({"asr_latency_ms": ms})
+    summary.finish()
+    expected = {"type": "status", "data": {"asr_slow": {
+        "model": model, "p95_ms": ms, "suggested_model": bench.NANO}}}
+    assert events == ([expected] if send else [])
+
+
+
+def test_admin_endpoint_requires_local_token_and_refreshes(monkeypatch, run):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend.api import routes
+    from backend.core import admin_auth
+
+    app = FastAPI()
+    routes.register_routes(app)
+    monkeypatch.setattr(admin_auth, "get_admin_token", lambda: "startup")
+    monkeypatch.setattr(routes, "get_config_manager", lambda: SimpleNamespace(
+        get_config=lambda: {"runtime": {"profile": "cuda"}}))
+    run.return_value = SimpleNamespace(returncode=0, stdout="invalid")
+    path = "/api/asr/cpu-benchmark"
+    headers = {admin_auth.TOKEN_HEADER: "startup"}
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert client.post(path).status_code == 403
+        assert client.post(path, headers={**headers, "X-Forwarded-For": "10.0.0.1"}).status_code == 403
+        run.assert_not_called()
+        for suffix in ("", "", "?refresh=1"):
+            response = client.post(path + suffix, headers=headers)
+            assert response.status_code == 200 and not response.json()["available"]
+        assert run.call_count == 2

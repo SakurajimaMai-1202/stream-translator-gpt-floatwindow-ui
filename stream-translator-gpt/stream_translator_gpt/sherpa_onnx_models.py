@@ -41,12 +41,6 @@ SHERPA_CPU_MODELS: dict[str, SherpaModelSpec] = {
         bundle="sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
         required_paths=("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"),
     ),
-    "nvidia/parakeet-tdt_ctc-0.6b-ja": SherpaModelSpec(
-        model_id="nvidia/parakeet-tdt_ctc-0.6b-ja",
-        family="nemo_ctc",
-        bundle="sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8",
-        required_paths=("model.int8.onnx", "tokens.txt"),
-    ),
     "oboroge0/Haas-ja-v1.0-onnx-quantized": SherpaModelSpec(
         model_id="oboroge0/Haas-ja-v1.0-onnx-quantized",
         family="haas_transducer",
@@ -58,11 +52,10 @@ SHERPA_CPU_MODELS: dict[str, SherpaModelSpec] = {
         bundle="cohere-transcribe-2.0-sherpa-onnx-int8",
         required_paths=("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt"),
     ),
-    "FunAudioLLM/Fun-ASR-Nano-2512": SherpaModelSpec(
-        model_id="FunAudioLLM/Fun-ASR-Nano-2512",
-        family="funasr_nano",
-        bundle="sherpa-onnx-funasr-nano-int8-2025-12-30",
-        required_paths=("encoder_adaptor.int8.onnx", "llm.int8.onnx", "embedding.int8.onnx", "Qwen3-0.6B"),
+    "CohereLabs/cohere-transcribe-2.0-nano": SherpaModelSpec(
+        model_id="CohereLabs/cohere-transcribe-2.0-nano", family="cohere_transcribe",
+        bundle="sherpa-onnx-cohere-transcribe-2.0-nano-int8",
+        required_paths=("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt"),
     ),
     "iic/SenseVoiceSmall": SherpaModelSpec(
         model_id="iic/SenseVoiceSmall",

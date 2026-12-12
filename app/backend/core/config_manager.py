@@ -101,18 +101,103 @@ def _copy_protected_dacl(source, target):
             logger.warning("Could not preserve protected configuration permissions")
 
 
+QWEN_LARGE = 'Qwen/Qwen3-ASR-1.7B'
+QWEN_SMALL = 'Qwen/Qwen3-ASR-0.6B'
+HAAS = 'oboroge0/Haas-ja-v1.0-onnx-quantized'
+PARAKEET_V3 = 'nvidia/parakeet-tdt-0.6b-v3'
+OLD_JA = ('nvidia/parakeet-tdt_ctc-0.6b-ja', 'grider-transwithai/parakeet-ctc-1.1b-ja')
+OLD_EN = 'nvidia/parakeet-tdt_ctc-1.1b'
+OLD_QWEN = ('jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame', 'neosophie/Qwen3-ASR-1.7B-JA')
+OLD_NEMO = (*OLD_JA, OLD_EN)
+NEMO_ENGINES = ('nemo', 'parakeet', 'parakeet-ctc-ja')
+OLD_FLAGS = ('use_faster_whisper', 'use_simul_streaming', 'simul_streaming_encoder', 'use_fun_asr')
+
+
+def _remove_obsolete_flags(tr):
+    for key in tuple(tr):
+        if key in OLD_FLAGS or str(key).startswith('fun_asr_'):
+            tr.pop(key)
+
+
+def _saved_engine(source):
+    engine = source.get('transcription_engine') or source.get('backend')
+    if engine:
+        return str(engine).strip().replace('_', '-')
+    for flag, name in (
+        ('use_openai_transcription_api', 'openai-api'), ('use_sensevoice_asr', 'sensevoice'),
+        ('use_nemo_asr', 'parakeet-ctc-ja'), ('use_fun_asr', 'fun-asr'),
+        ('use_faster_whisper', 'faster-whisper'), ('use_simul_streaming', 'simul-streaming'),
+        ('use_qwen3_asr', 'qwen3-asr'),
+    ):
+        if source.get(flag):
+            return name
+    if source.get('model') in OLD_NEMO or source.get('nemo_asr_model') in OLD_NEMO:
+        return 'parakeet-ctc-ja'
+    if source.get('model') in OLD_QWEN or source.get('qwen3_asr_model') in OLD_QWEN:
+        return 'qwen3-asr'
+    if str(source.get('model') or source.get('fun_asr_model')).startswith('FunAudioLLM/Fun-ASR-'):
+        return 'fun-asr'
+    return None
+
+
+def migrate_asr(config, incoming=None):
+    # Inspect the original fields so defaults cannot mask flag-only saves or partial updates.
+    tr = config['transcription']
+    source = tr if incoming is None else incoming
+    profile = config.get('runtime', {}).get('profile')
+    cpu = effective_asr_compute_backend(tr.get('asr_compute_backend'), profile) == 'cpu'
+    engine = _saved_engine(source)
+    selected = engine or tr.get('backend')
+    model = source.get('model')
+    nemo = source.get('nemo_asr_model') or (model if model in OLD_NEMO else tr.get('nemo_asr_model'))
+    qwen = None
+    normalize = engine and (incoming is not None or not tr.get('backend') or 'transcription_engine' in tr)
+    if selected in ('faster-whisper', 'simul-streaming', 'faster-whisper-simul'):
+        qwen = QWEN_LARGE
+    elif selected in ('fun-asr', 'fun-asr-nano') or (
+            selected == 'qwen3-asr' and str(model).startswith('FunAudioLLM/Fun-ASR-')):
+        qwen = QWEN_SMALL
+    elif selected in NEMO_ENGINES and nemo in OLD_NEMO:
+        if nemo in OLD_JA and not cpu:
+            qwen = QWEN_LARGE
+        else:
+            replacement = HAAS if nemo in OLD_JA else PARAKEET_V3
+            engine = 'parakeet-ctc-ja'
+            normalize = True
+            tr.update(model=replacement, nemo_asr_model=replacement)
+    elif selected == 'qwen3-asr' and (model in OLD_QWEN or source.get('qwen3_asr_model') in OLD_QWEN):
+        qwen = QWEN_LARGE
+    if qwen:
+        engine = 'qwen3-asr'
+        normalize = True
+        tr.update(model=qwen, qwen3_asr_model=qwen)
+
+    # Old files store inactive engines' model preferences too.
+    if tr.get('qwen3_asr_model') in OLD_QWEN:
+        tr['qwen3_asr_model'] = QWEN_LARGE
+    if tr.get('nemo_asr_model') in OLD_NEMO:
+        tr['nemo_asr_model'] = HAAS if cpu and tr['nemo_asr_model'] in OLD_JA else PARAKEET_V3
+    if tr.get('nemo_asr_decoding') == 'ctc':
+        tr['nemo_asr_decoding'] = 'tdt'
+    tr.pop('transcription_engine', None)
+    if normalize:
+        tr['backend'] = engine
+        normalize_transcription_engine_flags(tr)
+    else:
+        _remove_obsolete_flags(tr)
+
+
 def normalize_transcription_engine_flags(transcription: Dict[str, Any]) -> None:
     """Make the selected engine authoritative over legacy saved booleans."""
-    selected_engine = transcription.get('backend', 'faster-whisper')
+    _remove_obsolete_flags(transcription)
+    selected_engine = transcription.get('backend', 'qwen3-asr')
     transcription.update({
-        'use_faster_whisper': selected_engine in {'faster-whisper', 'faster-whisper-simul'},
-        'use_simul_streaming': selected_engine in {'simul-streaming', 'faster-whisper-simul'},
         'use_openai_transcription_api': selected_engine == 'openai-api',
         'use_qwen3_asr': selected_engine == 'qwen3-asr',
         'use_sensevoice_asr': selected_engine == 'sensevoice',
-        'use_fun_asr': selected_engine == 'fun-asr-nano',
         'use_nemo_asr': selected_engine == 'parakeet-ctc-ja',
     })
+
 
 class ConfigValidationError(ValueError):
     """A user-editable configuration value failed validation."""
@@ -199,21 +284,16 @@ class ConfigManager:
             'model': 'Qwen/Qwen3-ASR-1.7B',
             'language': 'auto',
             'filters': [],
-            'use_faster_whisper': False,
-            'use_simul_streaming': False,
-            'simul_streaming_encoder': 'whisper',
             'use_openai_transcription_api': False,
             'use_qwen3_asr': True,
             'use_sensevoice_asr': False,
-            'use_fun_asr': False,
             'use_nemo_asr': False,
             'qwen3_asr_model': 'Qwen/Qwen3-ASR-1.7B',
             'qwen3_dtype': 'bfloat16',
             'qwen3_load_in_4bit': False,
             'qwen3_rms_threshold': 0.005,
             'sensevoice_model': 'iic/SenseVoiceSmall',
-            'fun_asr_model': 'FunAudioLLM/Fun-ASR-Nano-2512',
-            'nemo_asr_model': 'nvidia/parakeet-tdt_ctc-0.6b-ja',
+            'nemo_asr_model': HAAS,
             'nemo_asr_device': 'auto',
             'nemo_asr_decoding': 'tdt',
             'nemo_asr_dtype': 'bfloat16',
@@ -511,7 +591,8 @@ class ConfigManager:
             return result
         
         self._validate_structure(config)
-        merged = merge(self.DEFAULT_CONFIG, config)
+        merged = self._enforce_packaged_runtime(merge(self.DEFAULT_CONFIG, config))
+        migrate_asr(merged, config.get('transcription', {}))
         # Preserve absent migration inputs until the old file is migrated.
         terminology = config.get('terminology', {})
         for key in ('schema_version', 'active_categories'):
@@ -566,6 +647,8 @@ class ConfigManager:
         backend = str(translation.get('backend', '') or '').strip().lower()
         terminology = config.setdefault('terminology', {})
         before = self._deep_copy((terminology, transcription))
+        if transcription:
+            migrate_asr(config)
         from backend.core.hy_mt2_glossary_presets import _term_aliases
         rows = terminology.get('glossary_list')
         if not isinstance(rows, list):
@@ -937,20 +1020,16 @@ class ConfigManager:
         return self.config['ui']['windows'].get(window_name, default_states.get(window_name, {}))
     
     def _coerce_transcription_backend(self, requested_backend: Any, runtime_capabilities: Any) -> str:
-        requested = str(requested_backend or '').strip() or 'faster-whisper'
+        requested = str(requested_backend or '').strip() or 'qwen3-asr'
         allowed_local = set(runtime_capabilities.local_asr_engines)
         allowed_remote = set(runtime_capabilities.remote_asr_engines)
         allowed = allowed_local | allowed_remote
         if requested in allowed:
             return requested
-        if requested in {'faster-whisper', 'simul-streaming', 'faster-whisper-simul'} and 'faster-whisper' in allowed:
-            return 'faster-whisper'
         if 'qwen3-asr' in allowed:
             return 'qwen3-asr'
         if 'sensevoice' in allowed:
             return 'sensevoice'
-        if 'faster-whisper' in allowed:
-            return 'faster-whisper'
         if 'openai-api' in allowed:
             return 'openai-api'
         return 'qwen3-asr'
@@ -973,7 +1052,8 @@ class ConfigManager:
         """
         if config is None:
             config = self.config
-        
+        config = dict(config, transcription=dict(config['transcription']))
+        migrate_asr(config)
         input_config, audio_source, url, loopback, use_loopback = self._resolve_audio_source(config)
         (
             transcription_backend, transcription_model, runtime_capabilities,
@@ -1041,16 +1121,12 @@ class ConfigManager:
             runtime_capabilities.profile,
             configured_asr_compute_backend,
         )
-        requested_transcription_backend = config['transcription'].get('backend', 'faster-whisper')
+        requested_transcription_backend = config['transcription'].get('backend', 'qwen3-asr')
         if config['transcription'].get('model') in asr_capabilities.sensevoice_model_ids:
             requested_transcription_backend = 'sensevoice'
-        if config['transcription'].get('model') in asr_capabilities.fun_asr_model_ids:
-            requested_transcription_backend = 'fun-asr-nano'
         if config['transcription'].get('model') in asr_capabilities.parakeet_model_ids:
             requested_transcription_backend = 'parakeet-ctc-ja'
-        if config['transcription'].get('use_fun_asr'):
-            requested_transcription_backend = 'fun-asr-nano'
-        elif config['transcription'].get('use_sensevoice_asr'):
+        if config['transcription'].get('use_sensevoice_asr'):
             requested_transcription_backend = 'sensevoice'
         elif config['transcription'].get('use_nemo_asr'):
             requested_transcription_backend = 'parakeet-ctc-ja'
@@ -1058,12 +1134,6 @@ class ConfigManager:
             requested_transcription_backend = 'qwen3-asr'
         elif config['transcription'].get('use_openai_transcription_api'):
             requested_transcription_backend = 'openai-api'
-        elif config['transcription'].get('use_faster_whisper') and config['transcription'].get('use_simul_streaming'):
-            requested_transcription_backend = 'faster-whisper-simul'
-        elif config['transcription'].get('use_simul_streaming'):
-            requested_transcription_backend = 'simul-streaming'
-        elif config['transcription'].get('use_faster_whisper'):
-            requested_transcription_backend = 'faster-whisper'
 
         transcription_backend = self._coerce_transcription_backend(
             requested_transcription_backend,
@@ -1085,8 +1155,6 @@ class ConfigManager:
         # Qwen3-ASR 使用獨立模型欄位，其他後端沿用一般 model 欄位
         if transcription_backend == 'qwen3-asr':
             requested_qwen3_model = config['transcription'].get('qwen3_asr_model')
-            if requested_qwen3_model == 'neosophie/Qwen3-ASR-1.7B-JA':
-                requested_qwen3_model = 'jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame'
             transcription_model = self._coerce_model_id(
                 requested_qwen3_model,
                 asr_capabilities.qwen3_asr_model_ids,
@@ -1098,24 +1166,14 @@ class ConfigManager:
                 asr_capabilities.sensevoice_model_ids,
                 'iic/SenseVoiceSmall',
             )
-        elif transcription_backend == 'fun-asr-nano':
-            transcription_model = self._coerce_model_id(
-                config['transcription'].get('fun_asr_model'),
-                asr_capabilities.fun_asr_model_ids,
-                'FunAudioLLM/Fun-ASR-Nano-2512',
-            )
         elif transcription_backend == 'parakeet-ctc-ja':
             transcription_model = self._coerce_model_id(
                 config['transcription'].get('nemo_asr_model'),
                 asr_capabilities.parakeet_model_ids,
-                'nvidia/parakeet-tdt_ctc-0.6b-ja',
+                PARAKEET_V3,
             )
         else:
-            transcription_model = self._coerce_model_id(
-                config['transcription'].get('model', 'base'),
-                asr_capabilities.faster_whisper_model_ids,
-                'small',
-            )
+            transcription_model = str(config['transcription'].get('model') or 'base')
         return (
             transcription_backend, transcription_model, runtime_capabilities,
             configured_asr_compute_backend, effective_asr_backend, runtime_device_policy,
@@ -1193,18 +1251,15 @@ class ConfigManager:
             'audio_preprocess': audio_preprocess,
             'audio_agc_max_gain_db': safe_agc_gain if audio_preprocess else None,
             'audio_highpass': audio_highpass and audio_preprocess,
-            'preload_asr_model': transcription_backend in ['qwen3-asr', 'faster-whisper', 'whisper', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja'],
-            'keep_asr_loaded': audio_source != 'file' and transcription_backend in ['qwen3-asr', 'faster-whisper', 'whisper', 'sensevoice', 'fun-asr-nano', 'parakeet-ctc-ja'],
+            'preload_asr_model': transcription_backend in ['qwen3-asr', 'whisper', 'sensevoice', 'parakeet-ctc-ja'],
+            'keep_asr_loaded': audio_source != 'file' and transcription_backend in ['qwen3-asr', 'whisper', 'sensevoice', 'parakeet-ctc-ja'],
             
             # 語音轉文字
             'model': transcription_model,
             'language': transcription_language,
-            'use_faster_whisper': transcription_backend in ['faster-whisper', 'faster-whisper-simul'],
-            'use_simul_streaming': 'simul' in transcription_backend,
             'use_openai_transcription_api': transcription_backend == 'openai-api',
             'use_qwen3_asr': transcription_backend == 'qwen3-asr',
             'use_sensevoice_asr': transcription_backend == 'sensevoice',
-            'use_fun_asr': transcription_backend == 'fun-asr-nano',
             'use_nemo_asr': transcription_backend == 'parakeet-ctc-ja',
             'openai_transcription_model': config['transcription'].get('openai_transcription_model', config['transcription'].get('openai_model', 'whisper-1')),
             'whisper_filters': config['transcription'].get('whisper_filters', []),
@@ -1217,16 +1272,9 @@ class ConfigManager:
             'qwen3_rms_threshold': config['transcription'].get('qwen3_rms_threshold', 0.005),
             'sensevoice_model': transcription_model if transcription_backend == 'sensevoice' else config['transcription'].get('sensevoice_model', 'iic/SenseVoiceSmall'),
             'sensevoice_device': 'cpu' if effective_asr_backend == 'cpu' else 'auto',
-            'fun_asr_model': transcription_model if transcription_backend == 'fun-asr-nano' else config['transcription'].get('fun_asr_model', 'FunAudioLLM/Fun-ASR-Nano-2512'),
-            'fun_asr_device': 'cpu' if effective_asr_backend == 'cpu' else 'auto',
-            'nemo_asr_model': transcription_model if transcription_backend == 'parakeet-ctc-ja' else config['transcription'].get('nemo_asr_model', 'nvidia/parakeet-tdt_ctc-0.6b-ja'),
+            'nemo_asr_model': transcription_model if transcription_backend == 'parakeet-ctc-ja' else (HAAS if effective_asr_backend == 'cpu' else PARAKEET_V3),
             'nemo_asr_device': 'auto',
-            'nemo_asr_decoding': (
-                'ctc'
-                if transcription_backend == 'parakeet-ctc-ja'
-                and transcription_model == 'grider-transwithai/parakeet-ctc-1.1b-ja'
-                else config['transcription'].get('nemo_asr_decoding', 'tdt')
-            ),
+            'nemo_asr_decoding': 'tdt',
             'nemo_asr_dtype': config['transcription'].get('nemo_asr_dtype', 'bfloat16'),
             'asr_corrections_enabled': config['transcription'].get('asr_corrections_enabled', False),
             # Forward the auxiliary switches edited in SettingsView.  Without
@@ -1613,6 +1661,7 @@ class ConfigManager:
             self._validate_structure(updates)
             updates = restore_masked_secrets(updates, secret_source or current)
             updated = self._enforce_packaged_runtime(self._deep_merge(current, updates))
+            migrate_asr(updated, updates.get('transcription', {}))
             incoming_audio = updates.get('audio_slicing_vad', {})
             stored_audio = current.get('audio_slicing_vad', {})
             if any(key not in stored_audio or value != stored_audio[key]
@@ -1717,6 +1766,7 @@ class ConfigManager:
 
     def _persist_locked(self, config):
         updated = self._enforce_packaged_runtime(config)
+        migrate_asr(updated)
         self._normalize_ja_punct_settings(updated)
         from backend.core.hy_mt2_glossary_presets import _term_aliases
         for row in updated.get('terminology', {}).get('glossary_list', []):
@@ -1756,4 +1806,3 @@ class ConfigManager:
                 backup = self._backup_path('bak')
                 self._backup_config(backup)
             return self._persist_locked(self._profile_defaults())
-

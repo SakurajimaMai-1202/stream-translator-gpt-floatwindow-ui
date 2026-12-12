@@ -19,8 +19,6 @@ _DEPENDENT_JAPANESE_TAIL_RE = re.compile(r'(なんて|だって|って|[がを�
 
 OVERLAP_DEDUP_WINDOW_SECONDS = 1.5
 NO_PUNCTUATION_MODEL_IDS = frozenset({
-    "nvidia/parakeet-tdt_ctc-0.6b-ja",
-    "grider-transwithai/parakeet-ctc-1.1b-ja",
     "oboroge0/Haas-ja-v1.0-onnx-quantized",
 })
 _CONTINUATION_RE = re.compile(r"(なんて|だって|って|けど|から|ので|のに|たり|ながら|[てでしがをにへ])$")

@@ -8,7 +8,7 @@ from backend.models.translation import StartTranslationRequest, TranslationTaskR
 from backend.core.translator import active_translations, create_task, get_task, remove_task
 from backend.core.cpu_asr_runtime import cpu_asr_start_update_message
 from backend.core.runtime_profiles import get_asr_capabilities
-from backend.core.config_manager import ConfigManager, normalize_transcription_engine_flags
+from backend.core.config_manager import ConfigManager, migrate_asr, normalize_transcription_engine_flags
 from backend.core.app_sync import publish_app_event
 from backend.core.config_secrets import restore_masked_secrets
 from backend.core.language_identity import same_language
@@ -26,13 +26,11 @@ async def process_audio_targets():
     return {"success": True, "data": await asyncio.to_thread(list_process_audio_targets)}
 
 SENSEVOICE_MODEL_IDS = {"iic/SenseVoiceSmall"}
-FUN_ASR_MODEL_IDS = {"FunAudioLLM/Fun-ASR-Nano-2512", "FunAudioLLM/Fun-ASR-MLT-Nano-2512"}
 PARAKEET_CTC_JA_MODEL_IDS = {
     "oboroge0/Haas-ja-v1.0-onnx-quantized",
     "CohereLabs/cohere-transcribe-2.0",
-    "nvidia/parakeet-tdt_ctc-0.6b-ja",
-    "nvidia/parakeet-tdt_ctc-1.1b",
-    "grider-transwithai/parakeet-ctc-1.1b-ja",
+    "CohereLabs/cohere-transcribe-2.0-nano",
+    "nvidia/parakeet-tdt-0.6b-v3",
 }
 
 
@@ -282,7 +280,6 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
             
         # 轉錄覆蓋
         inferred_sensevoice = False
-        inferred_fun_asr = False
         inferred_parakeet = False
         if request.model:
             current_config['transcription']['model'] = request.model
@@ -290,10 +287,6 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
                 current_config['transcription']['backend'] = 'sensevoice'
                 current_config['transcription']['sensevoice_model'] = request.model
                 inferred_sensevoice = True
-            elif request.model in FUN_ASR_MODEL_IDS:
-                current_config['transcription']['backend'] = 'fun-asr-nano'
-                current_config['transcription']['fun_asr_model'] = request.model
-                inferred_fun_asr = True
             elif request.model in PARAKEET_CTC_JA_MODEL_IDS:
                 current_config['transcription']['backend'] = 'parakeet-ctc-ja'
                 current_config['transcription']['nemo_asr_model'] = request.model
@@ -301,7 +294,7 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
         # 使用 transcription_engine 覆蓋轉錄後端（優先於 backend）
         if request.transcription_engine:
             current_config['transcription']['backend'] = request.transcription_engine
-        elif request.backend and not inferred_sensevoice and not inferred_fun_asr and not inferred_parakeet:
+        elif request.backend and not inferred_sensevoice and not inferred_parakeet:
             current_config['transcription']['backend'] = request.backend
         # Qwen3-ASR 模型覆蓋
         if request.qwen3_asr_model:
@@ -309,19 +302,16 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
         if request.sensevoice_model:
             current_config['transcription']['sensevoice_model'] = request.sensevoice_model
             current_config['transcription']['backend'] = 'sensevoice'
-        if request.fun_asr_model:
-            current_config['transcription']['fun_asr_model'] = request.fun_asr_model
-            current_config['transcription']['backend'] = 'fun-asr-nano'
         if request.nemo_asr_model:
             current_config['transcription']['nemo_asr_model'] = request.nemo_asr_model
             current_config['transcription']['backend'] = 'parakeet-ctc-ja'
         if request.nemo_asr_dtype:
             current_config['transcription']['nemo_asr_dtype'] = request.nemo_asr_dtype
 
-        # The home screen sends the selected engine explicitly. Keep legacy
-        # boolean flags mutually exclusive so a stale saved flag cannot
-        # silently override the engine/model chosen for this task.
-        normalize_transcription_engine_flags(current_config['transcription'])
+        asr_overrides = {key: getattr(request, key) for key in ('model', 'qwen3_asr_model', 'nemo_asr_model')
+                         if getattr(request, key)}
+        if request.transcription_engine or request.backend or request.nemo_asr_model or request.sensevoice_model:
+            asr_overrides['backend'] = current_config['transcription']['backend']
         # 🔧 新增: 覆蓋輸入語言
         if request.input_language:
             current_config['transcription']['language'] = request.input_language
@@ -349,6 +339,13 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
             for section, values in overrides.items():
                 if section in current_config and isinstance(values, dict):
                     current_config[section].update(values)
+                    if section == 'transcription':
+                        asr_overrides.update(values)
+
+        # File jobs can override the compute backend. Resolve legacy selections
+        # only after the final CPU/GPU choice is known.
+        migrate_asr(current_config, asr_overrides)
+        normalize_transcription_engine_flags(current_config['transcription'])
         
         # Compare the final task configuration, including request overrides.
         if same_language(current_config['transcription'].get('language'),
@@ -368,12 +365,8 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
             # Parakeet is not supported by this runtime profile; coerce to a compatible backend
             if 'qwen3-asr' in rt_capabilities.local_asr_engines:
                 new_backend = 'qwen3-asr'
-            elif 'faster-whisper' in rt_capabilities.local_asr_engines:
-                new_backend = 'faster-whisper'
             elif 'sensevoice' in rt_capabilities.local_asr_engines:
                 new_backend = 'sensevoice'
-            elif 'fun-asr-nano' in rt_capabilities.local_asr_engines:
-                new_backend = 'fun-asr-nano'
             elif 'openai-api' in rt_capabilities.remote_asr_engines:
                 new_backend = 'openai-api'
             else:

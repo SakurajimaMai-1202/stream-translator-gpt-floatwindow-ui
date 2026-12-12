@@ -36,8 +36,6 @@ flowchart LR
     subgraph gc["`**Transcription**`"]
         direction LR
         ca("`**Whisper**`")
-        cb("`**Faster-Whisper**`")
-        cc("`**Simul Streaming**`")
         cd("`**OpenAI Transcription API**`")
     end
     subgraph gd["`**Translation**`"]
@@ -64,7 +62,7 @@ Uses [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) to extract audio data from l
 
 Dynamic threshold audio slicing based on [**Silero-VAD**](https://github.com/snakers4/silero-vad) or [**FireRedVAD**](https://github.com/aishield/FireRedVAD) (via `omnivad` library).
 
-Use [**Whisper**](https://github.com/openai/whisper) / [**Faster-Whisper**](https://github.com/SYSTRAN/faster-whisper) /  [**Simul Streaming**](https://github.com/ufal/SimulStreaming) locally or call [**OpenAI Transcription API**](https://platform.openai.com/docs/guides/speech-to-text) remotely for transcription.
+Use [**Whisper**](https://github.com/openai/whisper) locally or call [**OpenAI Transcription API**](https://platform.openai.com/docs/guides/speech-to-text) remotely for transcription.
 
 Use OpenAI's [**GPT API**](https://platform.openai.com/docs/overview) / Google's [**Gemini API**](https://ai.google.dev/gemini-api/docs) for translation.
 
@@ -76,10 +74,9 @@ Finally, the results can be printed to the terminal, saved to a file, or sent to
 
 1. Python >= 3.8 (Recommend >= 3.10)
 2. [**Install CUDA on your system**](https://developer.nvidia.com/cuda-downloads).
-3. [**Install cuDNN to your CUDA dir**](https://developer.nvidia.com/cudnn-downloads) if you want to use **Faster-Whisper**.
-4. [**Install PyTorch (with CUDA) to your Python**](https://pytorch.org/get-started/locally/).
-5. [**Create a Google API key**](https://aistudio.google.com/app/apikey) if you want to use **Gemini API** for translation.
-6. [**Create a OpenAI API key**](https://platform.openai.com/api-keys) if you want to use **OpenAI Transcription API** for transcription or **GPT API** for translation.
+2. [**Install PyTorch (with CUDA) to your Python**](https://pytorch.org/get-started/locally/).
+3. [**Create a Google API key**](https://aistudio.google.com/app/apikey) if you want to use **Gemini API** for translation.
+4. [**Create a OpenAI API key**](https://platform.openai.com/api-keys) if you want to use **OpenAI Transcription API** for transcription or **GPT API** for translation.
 
 **If you are in Windows, you also need to:**
 
@@ -120,18 +117,6 @@ The commands on Colab [![Open In Colab](https://colab.research.google.com/assets
 - Transcribe live streaming (default use **Whisper**):
 
     ```stream-translator-gpt {URL} --model large --language {input_language}```
-
-- Transcribe by **Faster-Whisper**:
-
-    ```stream-translator-gpt {URL} --model large --language {input_language} --use_faster_whisper```
-
-- Transcribe by **SimulStreaming**:
-
-    ```stream-translator-gpt {URL} --model large --language {input_language} --use_simul_streaming```
-
-- Transcribe by **SimulStreaming** with **Faster-Whisper** as the encoder:
-
-    ```stream-translator-gpt {URL} --model large --language {input_language} --use_simul_streaming --use_faster_whisper```
 
 - Transcribe by **OpenAI Transcription API**:
 
@@ -210,10 +195,8 @@ The commands on Colab [![Open In Colab](https://colab.research.google.com/assets
 | `--vad_backend`                         | silero                         | VAD backend used for audio slicing, choose `silero` or `firered`. Note that `firered` requires the `omnivad` dependency.                                                                                            |
 | `--firered_vad_model_path`              |                                | Optional OmniVAD FireRedVAD `.omnivad` model path. If omitted, the bundled OmniVAD default model is used.                                                                                                          |
 | **Transcription Options**               |
-| `--model`                               | small                          | Select Whisper/Faster-Whisper/Simul Streaming model size. See [here](https://github.com/openai/whisper#available-models-and-languages) for available models.                                                       |
+| `--model`                               | small                          | Select Whisper model size. See [here](https://github.com/openai/whisper#available-models-and-languages) for available models.                                                       |
 | `--language`                            | auto                           | Language spoken in the stream. See [here](https://github.com/openai/whisper#available-models-and-languages) for available languages.                                                                               |
-| `--use_faster_whisper`                  |                                | Set this flag to use Faster-Whisper instead of Whisper. If used with --use_simul_streaming, SimulStreaming with Faster-Whisper as the encoder will be used.                                                        |
-| `--use_simul_streaming`                 |                                | Set this flag to use SimulStreaming instead of Whisper. If used with --use_faster_whisper, SimulStreaming with Faster-Whisper as the encoder will be used.                                                         |
 | `--use_openai_transcription_api`        |                                | Set this flag to use OpenAI transcription API instead of the original local Whipser.                                                                                                                               |
 | `--whisper_filters`                     | emoji_filter,repetition_filter | Filters apply to whisper results, separated by ",". We provide emoji_filter, repetition_filter and japanese_stream_filter.                                                                                         |
 | `--transcription_initial_prompt`        |                                | General purpose prompt/glossary for transcription. Format: "Word1, Word2, Word3, ...". This text is always included in the prompt passed to the model.                                                             |

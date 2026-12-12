@@ -11,13 +11,7 @@ QWEN3_LANGUAGES = (
     "da", "fi", "pl", "cs", "fil", "fa", "el", "ro", "hu", "mk",
 )
 
-FUN_ASR_MLT_LANGUAGES = (
-    "zh", "en", "yue", "ja", "ko", "vi", "id", "th", "ms", "fil",
-    "ar", "hi", "bg", "hr", "cs", "da", "nl", "et", "fi", "el",
-    "hu", "ga", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv",
-)
-
-COHERE_MODEL_IDS = ("CohereLabs/cohere-transcribe-2.0",)
+COHERE_MODEL_IDS = ("CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano")
 COHERE_LANGUAGES = ("ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh")
 
 PARAKEET_V3_LANGUAGES = (
@@ -27,11 +21,7 @@ PARAKEET_V3_LANGUAGES = (
 )
 
 SUPPORTED_UI_LANGUAGES = tuple(
-    dict.fromkeys((*QWEN3_LANGUAGES, *FUN_ASR_MLT_LANGUAGES, *PARAKEET_V3_LANGUAGES))
-)
-
-WHISPER_MODEL_IDS = (
-    "tiny", "base", "small", "medium", "large-v2", "large-v3", "large-v3-turbo",
+    dict.fromkeys((*QWEN3_LANGUAGES, *PARAKEET_V3_LANGUAGES))
 )
 
 
@@ -63,58 +53,17 @@ def _entry(
 
 
 ASR_MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
-    **{
-        model_id: _entry(
-            model_id,
-            "faster-whisper",
-            "multilingual",
-            SUPPORTED_UI_LANGUAGES,
-            note="Multilingual Whisper model; auto language detection is available.",
-            supports_context=True,
-        )
-        for model_id in WHISPER_MODEL_IDS
-    },
     "Qwen/Qwen3-ASR-0.6B": _entry(
         "Qwen/Qwen3-ASR-0.6B", "qwen3-asr", "multilingual", QWEN3_LANGUAGES, supports_context=True
     ),
     "Qwen/Qwen3-ASR-1.7B": _entry(
         "Qwen/Qwen3-ASR-1.7B", "qwen3-asr", "multilingual", QWEN3_LANGUAGES, supports_context=True
     ),
-    "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame": _entry(
-        "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame",
-        "qwen3-asr",
-        "fixed",
-        ("ja",),
-        default_language="ja",
-        note="Japanese anime and galgame speech specialist.",
-    ),
     "iic/SenseVoiceSmall": _entry(
         "iic/SenseVoiceSmall",
         "sensevoice",
         "limited",
         ("zh", "yue", "en", "ja", "ko"),
-    ),
-    "FunAudioLLM/Fun-ASR-Nano-2512": _entry(
-        "FunAudioLLM/Fun-ASR-Nano-2512",
-        "fun-asr-nano",
-        "limited",
-        ("zh", "en", "ja"),
-        note="Standard Nano checkpoint: Chinese, English, and Japanese.",
-    ),
-    "FunAudioLLM/Fun-ASR-MLT-Nano-2512": _entry(
-        "FunAudioLLM/Fun-ASR-MLT-Nano-2512",
-        "fun-asr-nano",
-        "multilingual",
-        FUN_ASR_MLT_LANGUAGES,
-        note="MLT checkpoint: 31 languages.",
-    ),
-    "nvidia/parakeet-tdt_ctc-0.6b-ja": _entry(
-        "nvidia/parakeet-tdt_ctc-0.6b-ja",
-        "parakeet-ctc-ja",
-        "fixed",
-        ("ja",),
-        default_language="ja",
-        emits_punctuation=False,
     ),
     # Japanese stream clips contained 。、？ on 2026-12-10, so emits_punctuation=True
     # skips the Japanese punctuation add-on and filler guard.
@@ -133,21 +82,6 @@ ASR_MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
         "multilingual",
         PARAKEET_V3_LANGUAGES,
         note="25-language Parakeet TDT model with automatic language detection; CPU packages use sherpa-onnx INT8.",
-    ),
-    "nvidia/parakeet-tdt_ctc-1.1b": _entry(
-        "nvidia/parakeet-tdt_ctc-1.1b",
-        "parakeet-ctc-ja",
-        "fixed",
-        ("en",),
-        default_language="en",
-    ),
-    "grider-transwithai/parakeet-ctc-1.1b-ja": _entry(
-        "grider-transwithai/parakeet-ctc-1.1b-ja",
-        "parakeet-ctc-ja",
-        "fixed",
-        ("ja",),
-        default_language="ja",
-        emits_punctuation=False,
     ),
 }
 

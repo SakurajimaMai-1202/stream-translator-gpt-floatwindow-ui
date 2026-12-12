@@ -224,7 +224,7 @@ async def _cancel_before_worker_starts(monkeypatch):
         pytest.fail("Cancelled task must not start downloading")
 
     monkeypatch.setattr(manager, "_download_from_hf", unexpected_download)
-    task_id = await manager.start_download("faster-whisper", "tiny")
+    task_id = await manager.start_download("qwen3-asr", "Qwen/Qwen3-ASR-0.6B")
     manager.cancel(task_id)
     await _wait_until(lambda: manager.get_task(task_id).status == "cancelled")
     assert not manager._model_workers
@@ -393,13 +393,12 @@ async def _live_download_is_not_duplicated(monkeypatch):
         raise InterruptedError("Download cancelled")
 
     monkeypatch.setattr(manager, "_download_from_hf", download)
-    task_id = await manager.start_download("faster-whisper", "tiny")
+    task_id = await manager.start_download("qwen3-asr", "Qwen/Qwen3-ASR-0.6B")
     worker = manager._workers[task_id]
     try:
         await asyncio.wait_for(entered.wait(), timeout=1)
-        # The repo alias must claim the same backend model key.
         with pytest.raises(ValueError, match="上一次下載仍在停止中，請稍後再試"):
-            await manager.start_download("faster-whisper", "Systran/faster-whisper-tiny")
+            await manager.start_download("qwen3-asr", "Qwen/Qwen3-ASR-0.6B")
         assert list(manager._workers) == [task_id]
         assert len(manager.list_tasks()) == 1
         assert not worker.done()

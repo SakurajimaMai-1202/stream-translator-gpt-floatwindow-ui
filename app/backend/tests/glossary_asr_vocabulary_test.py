@@ -8,7 +8,7 @@ from backend.core.hy_mt2_glossary_presets import active_user_terms, glossary_asr
 
 def _config(manager, backend, **terminology):
     config = manager.get_config()
-    flags = {"use_qwen3_asr": "qwen3-asr", "use_faster_whisper": "faster-whisper",
+    flags = {"use_qwen3_asr": "qwen3-asr", "use_openai_transcription_api": "openai-api",
              "use_sensevoice_asr": "sensevoice", "use_nemo_asr": "parakeet-ctc-ja"}
     config["transcription"].update({flag: name == backend for flag, name in flags.items()})
     config["transcription"].update({"backend": backend, "transcription_initial_prompt": "手打ち",
@@ -34,7 +34,7 @@ def test_glossary_aliases_become_safe_asr_corrections(tmp_path):
     assert all(rule["canonical"] != "別情境" for rule in rules)
 
 
-@pytest.mark.parametrize("backend, prompted", [("faster-whisper", True), ("qwen3-asr", False),
+@pytest.mark.parametrize("backend, prompted", [("openai-api", True), ("qwen3-asr", False),
                                                ("sensevoice", False), ("parakeet-ctc-ja", False)])
 def test_glossary_originals_reach_only_prompt_capable_asr(tmp_path, backend, prompted):
     manager = ConfigManager(tmp_path / "config.yaml")
@@ -56,11 +56,11 @@ def test_glossary_originals_reach_only_prompt_capable_asr(tmp_path, backend, pro
 def test_prompt_switch_does_not_disable_asr_rules(tmp_path):
     manager = ConfigManager(tmp_path / "config.yaml")
     manager._coerce_transcription_backend = lambda requested, capabilities: requested
-    assert manager.to_main_args(_config(manager, "faster-whisper"))["transcription_initial_prompt"] != "手打ち"
-    args = manager.to_main_args(_config(manager, "faster-whisper", glossary_to_asr_prompt=False))
-    assert args["asr_correction_rules"] == manager.to_main_args(_config(manager, "faster-whisper"))["asr_correction_rules"]
+    assert manager.to_main_args(_config(manager, "openai-api"))["transcription_initial_prompt"] != "手打ち"
+    args = manager.to_main_args(_config(manager, "openai-api", glossary_to_asr_prompt=False))
+    assert args["asr_correction_rules"] == manager.to_main_args(_config(manager, "openai-api"))["asr_correction_rules"]
     assert args["transcription_initial_prompt"] == "手打ち"
-    config = _config(manager, "faster-whisper", use_terminology_glossary=False)
+    config = _config(manager, "openai-api", use_terminology_glossary=False)
     assert manager.to_main_args(config)["transcription_initial_prompt"] == "手打ち"
 
 
@@ -101,7 +101,7 @@ def test_hotwords_only_use_user_rows_and_skip_separators():
 def test_prompt_strips_trailing_separators(tmp_path, typed):
     manager = ConfigManager(tmp_path / "config.yaml")
     manager._coerce_transcription_backend = lambda requested, capabilities: requested
-    config = _config(manager, "faster-whisper")
+    config = _config(manager, "openai-api")
     config["transcription"]["transcription_initial_prompt"] = typed
     assert manager.to_main_args(config)["transcription_initial_prompt"] == "手打ち, リハさん, すいちゃん"
 
@@ -110,7 +110,7 @@ def test_prompt_strips_trailing_separators(tmp_path, typed):
 def test_combined_prompt_budget(tmp_path, length, expected_words):
     manager = ConfigManager(tmp_path / "config.yaml")
     manager._coerce_transcription_backend = lambda requested, capabilities: requested
-    config = _config(manager, "faster-whisper")
+    config = _config(manager, "openai-api")
     typed = "字" * length
     config["transcription"]["transcription_initial_prompt"] = typed
     prompt = manager.to_main_args(config)["transcription_initial_prompt"]
@@ -121,7 +121,7 @@ def test_combined_prompt_budget(tmp_path, length, expected_words):
 def test_migrated_legacy_glossary_keys_follow_scoped_rows(tmp_path):
     manager = ConfigManager(tmp_path / "config.yaml")
     manager._coerce_transcription_backend = lambda requested, capabilities: requested
-    config = _config(manager, "faster-whisper", terminology_glossary={"旧辞書": "舊字典", "リハさん": "Riha"})
+    config = _config(manager, "openai-api", terminology_glossary={"旧辞書": "舊字典", "リハさん": "Riha"})
     config["terminology"].pop("schema_version")
     config, _ = manager._migrate_legacy_config(config)
     assert manager.to_main_args(config)["transcription_initial_prompt"] == "手打ち, リハさん, すいちゃん, 旧辞書"
@@ -131,7 +131,7 @@ def test_asr_prompt_feed_is_opt_in(tmp_path):
     manager = ConfigManager(tmp_path / "config.yaml")
     manager._coerce_transcription_backend = lambda requested, capabilities: requested
     assert manager.get_config()["terminology"]["glossary_to_asr_prompt"] is False
-    config = _config(manager, "faster-whisper")
+    config = _config(manager, "openai-api")
     del config["terminology"]["glossary_to_asr_prompt"]
     # Whisper can echo prompt words as subtitles on BGM or silence.
     assert manager.to_main_args(config)["transcription_initial_prompt"] == "手打ち"

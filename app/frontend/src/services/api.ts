@@ -307,14 +307,19 @@ export interface CpuAsrBenchmarkResult {
 
 let refreshCpuBenchmark = false;
 let cpuAsrBenchmarkRequest: Promise<CpuAsrBenchmarkResult> | undefined;
+// An unavailable result is reused until invalidated (runtime installed), so a slow or missing
+// runtime is not re-measured after every stop.
+let cpuAsrBenchmarkUnavailable: CpuAsrBenchmarkResult | undefined;
 
 export const runtimeApi = {
   invalidateCpuAsrBenchmark() {
     cpuAsrBenchmarkRequest = undefined;
+    cpuAsrBenchmarkUnavailable = undefined;
     refreshCpuBenchmark = true;
   },
   benchmarkCpuAsr(): Promise<CpuAsrBenchmarkResult> {
     if (cpuAsrBenchmarkRequest) return cpuAsrBenchmarkRequest;
+    if (cpuAsrBenchmarkUnavailable) return Promise.resolve(cpuAsrBenchmarkUnavailable);
     const request = axios.post<CpuAsrBenchmarkResult | { data: CpuAsrBenchmarkResult }>(
       `${API_BASE}/asr/cpu-benchmark`, undefined, {
         timeout: 25_000, params: refreshCpuBenchmark ? { refresh: 1 } : undefined,
@@ -327,7 +332,10 @@ export const runtimeApi = {
     void request.then(result => {
       if (cpuAsrBenchmarkRequest !== request) return;
       refreshCpuBenchmark = false;
-      if (!result.available) discard();
+      if (!result.available) {
+        cpuAsrBenchmarkUnavailable = result;
+        discard();
+      }
     }, discard);
     return request;
   },

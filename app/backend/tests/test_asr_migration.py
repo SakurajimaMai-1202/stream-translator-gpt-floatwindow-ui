@@ -76,3 +76,13 @@ def test_saved_engine_priority(tmp_path, saved, expected):
                  "qwen3-asr": "use_qwen3_asr"}[expected]]
     if SMALL in saved.values():
         assert args["model"] == SMALL
+
+
+def test_explicit_engine_override_beats_stale_flags():
+    from backend.core.config_manager import migrate_asr
+    config = {"runtime": {"profile": "cpu"}, "transcription": {
+        "backend": "qwen3-asr", "use_qwen3_asr": True, "asr_compute_backend": "cpu"}}
+    migrate_asr(config, {"transcription_engine": "sensevoice", "use_qwen3_asr": True})
+    tr = config["transcription"]
+    assert tr["backend"] == "sensevoice"
+    assert tr.get("use_sensevoice_asr") is True and not tr.get("use_qwen3_asr")

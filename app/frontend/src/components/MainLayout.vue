@@ -207,7 +207,7 @@ watch(() => route.fullPath, () => {
             <option value="ja">日文</option>
             <option value="zh">中文</option>
             <option value="en">英文</option>
-            <option value="ko" disabled>韓文（請使用進階模式選擇支援模型）</option>
+            <option value="ko">韓文</option>
           </select>
           <span class="mt-3 block text-sm font-normal text-slate-300">
             將準備：{{ interfaceMode.selectedStarterModel?.label || '目前沒有簡單模式相容模型' }}；下載大小未知時會明示未知。

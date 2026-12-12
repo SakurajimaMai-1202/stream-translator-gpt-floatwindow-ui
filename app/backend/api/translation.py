@@ -341,6 +341,9 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
                     current_config[section].update(values)
                     if section == 'transcription':
                         asr_overrides.update(values)
+        # An explicit engine in the request outranks stale use_* flags from override_config.
+        if request.transcription_engine:
+            asr_overrides['transcription_engine'] = request.transcription_engine
 
         # File jobs can override the compute backend. Resolve legacy selections
         # only after the final CPU/GPU choice is known.

@@ -23,7 +23,9 @@ def normalize_base(value):
         url = urlsplit(value)
         if (url.scheme == "https" and url.hostname and url.username is None
                 and url.port != 0 and not re.search(r"[\s\\?#]", value)):
-            return value.rstrip("/")
+            value = value.rstrip("/")
+            # A bare host (e.g. a gateway root) would 404 on /interactions; add the API version.
+            return value + "/v1beta" if not urlsplit(value).path else value
     except ValueError:
         pass
     return DEFAULT_BASE
@@ -100,7 +102,7 @@ class GeminiClient:
         if not key:
             raise AsrError("key", "需要 Google API 金鑰")
         code = (language or "").strip().lower().replace("_", "-")
-        hint = LANGUAGES.get(code, code if re.fullmatch("[a-z]{2}", code) else None)
+        hint = LANGUAGES.get(code, code if re.fullmatch("[a-z]{2,3}", code) else None)
         config = {}
         if hint:
             config["language_codes"] = [hint]

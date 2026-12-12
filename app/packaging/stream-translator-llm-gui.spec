@@ -68,6 +68,8 @@ a = Analysis(
         'clr', 'pythonnet', 'clr_loader', 'clr_loader.ffi', 'clr_loader.netfx', 'cffi',
         # The GUI backend builds worker arguments using this lightweight policy.
         'stream_translator_gpt.translation_policy',
+        # /api/asr/gemini-test imports the REST helper lazily.
+        'stream_translator_gpt.gemini_asr',
         'stream_translator_gpt.request_log',
         # Lightweight ctypes discovery only; capture runs in external runtime.
         'stream_translator_gpt.process_audio_targets',

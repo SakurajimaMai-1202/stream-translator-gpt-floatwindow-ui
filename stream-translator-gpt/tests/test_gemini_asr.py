@@ -73,7 +73,7 @@ def test_request_and_rotation(fake):
         assert engine.transcribe(audio, prompt) == ("こんにちは。", None)
     assert [key for key, _, _ in fake.calls] == ["first", "second", "first"]
     assert fake.clients == [dict(timeout=15, proxy="http://proxy")]
-    assert fake.calls[0][2] == "https://example.test/interactions"
+    assert fake.calls[0][2] == "https://example.test/v1beta/interactions"
     request = fake.calls[0][1]
     assert request["model"] == model
     part, = request["input"]
@@ -145,6 +145,12 @@ def test_classify_reads_list_wrapped_error_from_interactions_endpoint():
     from stream_translator_gpt import gemini_asr
     body = [{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.",
                        "status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}}]
-    error = gemini_asr.classify(httpx.Response(400, json=body), "gemini-transcribe-1", "secret-key", "")
+    error = gemini_asr.classify(httpx.Response(400, json=body), "gemini-transcribe-1", "secret-key", "QUFBQQ==")
     assert error.category == "key"
     assert "secret-key" not in str(error)
+
+
+def test_bare_host_base_url_gets_api_version():
+    from stream_translator_gpt import gemini_asr
+    assert gemini_asr.normalize_base("https://generativelanguage.googleapis.com/") == gemini_asr.DEFAULT_BASE
+    assert gemini_asr.normalize_base("https://gw.example.com/google/v1beta") == "https://gw.example.com/google/v1beta"

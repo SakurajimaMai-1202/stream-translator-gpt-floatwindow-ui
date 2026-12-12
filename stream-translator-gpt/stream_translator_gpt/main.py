@@ -29,7 +29,7 @@ if sys.argv[1:] != ['--cpu_asr_benchmark']:
     )
     from .audio_slicer import AudioSlicer
     from .audio_preprocessor import build_audio_preprocessor
-    from .audio_transcriber import OpenaiWhisper, RemoteOpenaiTranscriber, Qwen3ASRTranscriber, HFTranscriber, NemoASRTranscriber, SenseVoiceTranscriber
+    from .audio_transcriber import OpenaiWhisper, RemoteOpenaiTranscriber, GeminiTranscriber, Qwen3ASRTranscriber, HFTranscriber, NemoASRTranscriber, SenseVoiceTranscriber
     from .llm_translator import LLMClient, ParallelTranslator
     from .translation_policy import get_capabilities, resolve_model_family
     from .result_exporter import ResultExporter
@@ -143,6 +143,8 @@ def main(url, **kwargs):
     openai_api_key = kwargs.get('openai_api_key')
     openai_transcription_api_key = kwargs.get('openai_transcription_api_key') or openai_api_key
     google_api_key = kwargs.get('google_api_key')
+    use_gemini_transcription_api = kwargs.get('use_gemini_transcription_api', False)
+    gemini_transcription_model = kwargs.get('gemini_transcription_model', 'gemini-transcribe-1')
 
     if use_qwen3_asr:
         asr_engine = 'qwen3-asr'
@@ -159,6 +161,9 @@ def main(url, **kwargs):
     elif use_openai_transcription_api:
         asr_engine = 'openai-api'
         asr_model = openai_transcription_model
+    elif use_gemini_transcription_api:
+        asr_engine = 'gemini-api'
+        asr_model = gemini_transcription_model
     else:
         asr_engine = 'whisper'
         asr_model = model
@@ -401,6 +406,11 @@ def main(url, **kwargs):
                                                proxy=processing_proxy,
                                                api_key=openai_transcription_api_key,
                                                **common_args)
+            elif use_gemini_transcription_api:
+                return GeminiTranscriber(
+                    model=gemini_transcription_model, language=language, proxy=processing_proxy,
+                    api_key=kwargs.get('gemini_transcription_api_key') or google_api_key,
+                    base_url=kwargs.get('gemini_transcription_base_url'), **common_args)
             else:
                 return OpenaiWhisper(model=model, language=language, **common_args)
 
@@ -878,6 +888,10 @@ def cli():
         'Language spoken in the stream. Default option is to auto detect the spoken language. See https://github.com/openai/whisper#available-models-and-languages for available languages.'
     )
 
+    parser.add_argument('--use_gemini_transcription_api', action='store_true')
+    parser.add_argument('--gemini_transcription_model', default='gemini-transcribe-1')
+    parser.add_argument('--gemini_transcription_api_key')
+    parser.add_argument('--gemini_transcription_base_url')
     parser.add_argument('--use_openai_transcription_api',
                         action='store_true',
                         help='Set this flag to use OpenAI transcription API instead of the original local Whipser.')
@@ -1252,7 +1266,7 @@ def cli():
                 )
                 sys.exit(1)
 
-    engines = ('use_openai_transcription_api', 'use_qwen3_asr', 'use_hf_asr',
+    engines = ('use_openai_transcription_api', 'use_gemini_transcription_api', 'use_qwen3_asr', 'use_hf_asr',
                'use_nemo_asr', 'use_sensevoice_asr')
     if sum(bool(args[key]) for key in engines) > 1:
         parser.error('Cannot use multiple transcription backends at the same time.')
@@ -1260,6 +1274,13 @@ def cli():
     if args['use_openai_transcription_api'] and not (args['openai_transcription_api_key'] or args['openai_api_key']):
         print(f'{ERROR}Please fill in the OpenAI API key when enabling OpenAI Transcription API')
         sys.exit(1)
+
+    if args['use_gemini_transcription_api']:
+        key = args['gemini_transcription_api_key'] or args['google_api_key'] or ''
+        if not any(part.strip() for part in key.split(',')):
+            parser.error('Gemini 雲端 ASR 需要 Google API 金鑰')
+        if args['preload_asr_model']:
+            parser.error('Gemini ASR is remote and does not need ASR preloading')
 
     if args['keep_asr_loaded'] and not args['preload_asr_model']:
         print(f'{ERROR}--keep_asr_loaded requires --preload_asr_model')

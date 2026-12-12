@@ -62,6 +62,7 @@ transcription:
   language: ja
   filters: []
   use_openai_transcription_api: false
+  use_gemini_transcription_api: false
   use_qwen3_asr: true
   use_sensevoice_asr: false
   use_nemo_asr: false
@@ -86,6 +87,8 @@ transcription:
   disable_transcription_context: false
   transcription_initial_prompt: ''
   openai_transcription_model: whisper-1
+  gemini_transcription_model: gemini-transcribe-1
+  google_api_key: ''  # 留空則沿用翻譯的 Gemini 金鑰
 translation:
   openai_api_key: ''
   google_api_key: ''

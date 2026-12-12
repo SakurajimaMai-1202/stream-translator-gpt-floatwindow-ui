@@ -51,7 +51,7 @@ _CAPABILITIES: dict[RuntimeProfile, RuntimeCapabilities] = {
         parakeet_model_ids=("nvidia/parakeet-tdt-0.6b-v3",),
         parakeet_note="CUDA inference through NVIDIA NeMo.",
         local_asr_engines=("qwen3-asr", "sensevoice", "parakeet-ctc-ja"),
-        remote_asr_engines=("openai-api",),
+        remote_asr_engines=("openai-api", "gemini-api"),
     ),
     "cpu": RuntimeCapabilities(
         profile="cpu",
@@ -71,7 +71,7 @@ _CAPABILITIES: dict[RuntimeProfile, RuntimeCapabilities] = {
         parakeet_model_ids=("nvidia/parakeet-tdt-0.6b-v3", "oboroge0/Haas-ja-v1.0-onnx-quantized", "CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"),
         parakeet_note="Quantized CPU inference through sherpa-onnx; independent from NVIDIA NeMo/CUDA.",
         local_asr_engines=("qwen3-asr", "sensevoice", "parakeet-ctc-ja"),
-        remote_asr_engines=("openai-api",),
+        remote_asr_engines=("openai-api", "gemini-api"),
     ),
     "rocm": RuntimeCapabilities(
         profile="rocm",
@@ -91,7 +91,7 @@ _CAPABILITIES: dict[RuntimeProfile, RuntimeCapabilities] = {
         parakeet_model_ids=(),
         parakeet_note="NVIDIA Parakeet depends on NVIDIA NeMo/CUDA and is not exposed in ROCm packages.",
         local_asr_engines=("qwen3-asr", "sensevoice"),
-        remote_asr_engines=("openai-api",),
+        remote_asr_engines=("openai-api", "gemini-api"),
     ),
 }
 

@@ -8,7 +8,8 @@ from backend.models.translation import StartTranslationRequest, TranslationTaskR
 from backend.core.translator import active_translations, create_task, get_task, remove_task
 from backend.core.cpu_asr_runtime import cpu_asr_start_update_message
 from backend.core.runtime_profiles import get_asr_capabilities
-from backend.core.config_manager import ConfigManager, migrate_asr, normalize_transcription_engine_flags
+from backend.core.config_manager import (ConfigManager, GEMINI_ASR_KEY_ERROR, migrate_asr,
+                                         normalize_transcription_engine_flags)
 from backend.core.app_sync import publish_app_event
 from backend.core.config_secrets import restore_masked_secrets
 from backend.core.language_identity import same_language
@@ -372,6 +373,8 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
                 new_backend = 'sensevoice'
             elif 'openai-api' in rt_capabilities.remote_asr_engines:
                 new_backend = 'openai-api'
+            elif 'gemini-api' in rt_capabilities.remote_asr_engines:
+                new_backend = 'gemini-api'
             else:
                 new_backend = 'qwen3-asr'
             current_config['transcription']['backend'] = new_backend
@@ -383,6 +386,8 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
             current_config['transcription'].pop('nemo_asr_dtype', None)
 
         cli_args = await asyncio.to_thread(get_config_manager().to_main_args, current_config)
+        if cli_args.get('use_gemini_transcription_api') and not cli_args.get('gemini_transcription_api_key'):
+            raise HTTPException(status_code=400, detail=GEMINI_ASR_KEY_ERROR)
         update_message = await asyncio.to_thread(cpu_asr_start_update_message, cli_args)
         if update_message:
             raise HTTPException(status_code=400, detail=update_message)

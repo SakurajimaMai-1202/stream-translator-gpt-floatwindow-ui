@@ -37,6 +37,7 @@ _ASR_READY_EVENT = "__ST_ASR_READY__"
 _SENSITIVE_ARG_NAMES = {
     "--openai_api_key",
     "--openai_transcription_api_key",
+    "--gemini_transcription_api_key",
     "--google_api_key",
     "--discord_webhook_url",
     "--telegram_token",
@@ -117,6 +118,12 @@ def _collect_command_secrets(cmd: List[str]) -> List[str]:
                 )
             except ValueError:
                 pass
+    for index, arg in enumerate(cmd):
+        name, separator, value = arg.partition("=")
+        if name == "--gemini_transcription_api_key":
+            if not separator and index + 1 < len(cmd):
+                value = cmd[index + 1]
+            secrets.update(part.strip() for part in value.split(","))
     return sorted((secret for secret in secrets if secret), key=len, reverse=True)
 
 
@@ -701,6 +708,7 @@ class TranslationContext:
             'disable_vad', 'vad_every_n_frames',
             'audio_preprocess', 'disable_audio_agc', 'audio_agc_max_gain_db', 'audio_highpass',
             'model', 'language',
+            'use_gemini_transcription_api', 'gemini_transcription_model', 'gemini_transcription_api_key',
             'use_openai_transcription_api', 'use_qwen3_asr', 'openai_transcription_model', 'openai_transcription_api_key', 'whisper_filters',
             'transcription_initial_prompt', 'disable_transcription_context', 'qwen3_context',
             'qwen3_load_in_4bit', 'qwen3_dtype', 'qwen3_rms_threshold',
@@ -757,6 +765,7 @@ class TranslationContext:
                 'use_nemo_asr',
                 'use_hf_asr',
                 'use_openai_transcription_api',
+                'use_gemini_transcription_api',
             )
             if self.config.get(key)
         }

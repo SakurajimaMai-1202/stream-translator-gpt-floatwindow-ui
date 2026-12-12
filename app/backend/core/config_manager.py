@@ -119,6 +119,14 @@ def _remove_obsolete_flags(tr):
             tr.pop(key)
 
 
+GEMINI_ASR_KEY_ERROR = 'Gemini 雲端 ASR 需要 Google API 金鑰'
+
+
+def _gemini_asr_key(transcription, resolved):
+    keys = str(transcription.get('google_api_key') or '').strip() or resolved.get('google_api_key', '')
+    return ','.join(key.strip() for key in keys.split(',') if key.strip())
+
+
 def _saved_engine(source):
     engine = source.get('transcription_engine')
     if engine:
@@ -127,6 +135,7 @@ def _saved_engine(source):
         ('use_fun_asr', 'fun-asr'), ('use_sensevoice_asr', 'sensevoice'),
         ('use_nemo_asr', 'parakeet-ctc-ja'), ('use_qwen3_asr', 'qwen3-asr'),
         ('use_openai_transcription_api', 'openai-api'),
+        ('use_gemini_transcription_api', 'gemini-api'),
     ):
         if source.get(flag):
             return name
@@ -201,6 +210,7 @@ def normalize_transcription_engine_flags(transcription: Dict[str, Any]) -> None:
     _remove_obsolete_flags(transcription)
     selected_engine = transcription.get('backend', 'qwen3-asr')
     transcription.update({
+        'use_gemini_transcription_api': selected_engine == 'gemini-api',
         'use_openai_transcription_api': selected_engine == 'openai-api',
         'use_qwen3_asr': selected_engine == 'qwen3-asr',
         'use_sensevoice_asr': selected_engine == 'sensevoice',
@@ -294,6 +304,9 @@ class ConfigManager:
             'language': 'auto',
             'filters': [],
             'use_openai_transcription_api': False,
+            'use_gemini_transcription_api': False,
+            'gemini_transcription_model': 'gemini-transcribe-1',
+            'google_api_key': '',
             'use_qwen3_asr': True,
             'use_sensevoice_asr': False,
             'use_nemo_asr': False,
@@ -963,6 +976,13 @@ class ConfigManager:
         translation_backend = self.config.get('translation', {}).get('backend', '')
         transcription_config = self.config.get('transcription', {})
 
+        if (_saved_engine(transcription_config) == 'gemini-api'
+                and not _gemini_asr_key(transcription_config, resolved_api_keys)):
+            warnings.append({
+                'level': 'error', 'message': GEMINI_ASR_KEY_ERROR,
+                'action': 'setting', 'page': 'transcription',
+            })
+
         if (transcription_config.get('use_openai_transcription_api')
                 and not str(transcription_config.get('openai_api_key', '') or '').strip()):
             warnings.append({
@@ -1041,6 +1061,8 @@ class ConfigManager:
             return 'sensevoice'
         if 'openai-api' in allowed:
             return 'openai-api'
+        if 'gemini-api' in allowed:
+            return 'gemini-api'
         return 'qwen3-asr'
 
     def _coerce_model_id(self, requested_model: Any, allowed_models: tuple[str, ...], fallback: str) -> str:
@@ -1084,6 +1106,9 @@ class ConfigManager:
         backend = self._apply_backend_model(config, args, resolved_api_keys)
         self._apply_model_family(config, args, translation_config, backend, vocabulary)
         args['google_api_key'] = resolved_api_keys.get('google_api_key', '')
+        if transcription_backend == 'gemini-api':
+            args['gemini_transcription_model'] = transcription_model
+            args['gemini_transcription_api_key'] = _gemini_asr_key(config['transcription'], resolved_api_keys)
         args['openai_transcription_api_key'] = str(
             config.get('transcription', {}).get('openai_api_key', '')
             or config.get('general', {}).get('openai_api_key', '')
@@ -1143,6 +1168,8 @@ class ConfigManager:
             requested_transcription_backend = 'qwen3-asr'
         elif config['transcription'].get('use_openai_transcription_api'):
             requested_transcription_backend = 'openai-api'
+        elif config['transcription'].get('use_gemini_transcription_api'):
+            requested_transcription_backend = 'gemini-api'
 
         transcription_backend = self._coerce_transcription_backend(
             requested_transcription_backend,
@@ -1162,7 +1189,9 @@ class ConfigManager:
             qwen3_dtype = asr_capabilities.qwen3_default_dtype
         qwen3_device_map = 'cpu' if effective_asr_backend == 'cpu' else 'auto'
         # Qwen3-ASR 使用獨立模型欄位，其他後端沿用一般 model 欄位
-        if transcription_backend == 'qwen3-asr':
+        if transcription_backend == 'gemini-api':
+            transcription_model = str(config['transcription'].get('gemini_transcription_model') or '').strip() or 'gemini-transcribe-1'
+        elif transcription_backend == 'qwen3-asr':
             requested_qwen3_model = config['transcription'].get('qwen3_asr_model')
             transcription_model = self._coerce_model_id(
                 requested_qwen3_model,
@@ -1229,7 +1258,8 @@ class ConfigManager:
             'process_start_time': str(input_config.get('process_start_time') or '') if audio_source == 'process_audio' else '',
             'device_recording_interval': input_config.get('device_recording_interval', 0.1),
             'runtime_profile': runtime_capabilities.profile,
-            'asr_compute_backend': configured_asr_compute_backend,
+            # Cloud ASR uses the packaged runtime, never the optional sherpa sidecar.
+            'asr_compute_backend': 'auto' if transcription_backend == 'gemini-api' else configured_asr_compute_backend,
             'runtime_device_policy': runtime_device_policy,
             'runtime_allow_integrated_gpu': runtime_allow_integrated_gpu,
             
@@ -1266,6 +1296,7 @@ class ConfigManager:
             # 語音轉文字
             'model': transcription_model,
             'language': transcription_language,
+            'use_gemini_transcription_api': transcription_backend == 'gemini-api',
             'use_openai_transcription_api': transcription_backend == 'openai-api',
             'use_qwen3_asr': transcription_backend == 'qwen3-asr',
             'use_sensevoice_asr': transcription_backend == 'sensevoice',

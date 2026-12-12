@@ -1,3 +1,4 @@
+import base64
 import os
 import io
 import sys
@@ -9,6 +10,7 @@ import logging
 import contextlib
 import tempfile
 import gc
+import warnings
 import zlib
 from abc import abstractmethod
 from datetime import datetime, timezone
@@ -19,7 +21,7 @@ from scipy.io.wavfile import write as write_audio
 import numpy as np
 
 from . import filters
-from .common import TranslationTask, SAMPLE_RATE, LoopWorkerBase, sec2str, ApiKeyPool, INFO, WARNING
+from .common import TranslationTask, SAMPLE_RATE, LoopWorkerBase, sec2str, ApiKeyPool, ERROR, INFO, WARNING
 from .torch_setup import disable_nnpack
 from .asr_postprocessor import (
     ASRTermCorrector,
@@ -40,12 +42,6 @@ FILTER_CONTEXT_SYMBOLS = os.environ.get("STREAM_TRANSLATOR_CONTEXT_SYMBOL_FILTER
 def compression_ratio(text: str) -> float:
     encoded = text.encode('utf-8')
     return len(encoded) / len(zlib.compress(encoded)) if encoded else 0.0
-
-try:
-    import torch
-    disable_nnpack(torch)
-except ImportError:
-    pass
 
 
 def _filter_text(text: str, whisper_filters: str | None):
@@ -214,6 +210,9 @@ class AudioTranscriber(LoopWorkerBase):
                         dynamic_context = ""
 
             initial_prompt = f"{self.constant_prompt} {dynamic_context}".strip()
+            if self.asr_engine == 'gemini-api':
+                # Previous speech is context, never a vocabulary term.
+                initial_prompt = self.constant_prompt
             if not initial_prompt:
                 initial_prompt = None
 
@@ -320,6 +319,7 @@ class OpenaiWhisper(AudioTranscriber):
 
     def __init__(self, model: str, language: str, **kwargs) -> None:
         super().__init__(**kwargs)
+        disable_nnpack()
         import whisper
 
         print(f'{INFO}Loading Whisper model: {model}')
@@ -404,10 +404,126 @@ class RemoteOpenaiTranscriber(AudioTranscriber):
         return result, None
 
 
+GEMINI_ASR_LANGUAGES = {
+    'ja': 'ja-JP', 'zh': 'cmn-Hans-CN', 'ko': 'ko-KR', 'en': 'en-US', 'yue': 'yue-Hant-HK',
+}
+
+
+def _gemini_transcript(text):
+    text = (text or '').strip()
+    remainder = re.sub(r'\[[^\]]*\]|\([^)]*\)|【[^】]*】|（[^）]*）', '', text)
+    if not any(ch.isalnum() for ch in remainder):
+        return ''
+
+    return text
+
+
+class GeminiTranscriber(AudioTranscriber):
+    TIMEOUT_MS = 15_000
+
+    def __init__(self, model='gemini-transcribe-1', language='auto', proxy=None,
+                 api_key=None, base_url=None, **kwargs):
+        kwargs.setdefault('asr_engine', 'gemini-api')
+        kwargs.setdefault('asr_model', model)
+        super().__init__(**kwargs)
+        self.model = model
+        self.language = (language or '').strip()
+        self.proxy = proxy
+        self.base_url = (base_url or '').strip()
+        self._keys = [key.strip() for key in (api_key or '').split(',') if key.strip()]
+        self._index = 0
+        self._clients = {}
+        self._missing_interactions = False
+        self._last_quota_warning = -math.inf
+
+    def _client(self, genai):
+        if not self._keys:
+            raise ValueError('Missing Google API key')
+        key = self._keys[self._index]
+        self._index = (self._index + 1) % len(self._keys)
+        identity = (key, self.base_url, self.TIMEOUT_MS, self.proxy)
+        if identity not in self._clients:
+            options = {'timeout': self.TIMEOUT_MS}
+            if self.base_url:
+                options['base_url'] = self.base_url
+            if self.proxy:
+                options['client_args'] = {'proxy': self.proxy}
+            self._clients[identity] = genai.Client(api_key=key, http_options=options)
+        return self._clients[identity]
+
+    def loop(self, input_queue, output_queue):
+        try:
+            super().loop(input_queue, output_queue)
+        finally:
+            self.close()
+
+    def close(self):
+        for client in self._clients.values():
+            with contextlib.suppress(Exception):
+                client.close()
+        self._clients.clear()
+
+    def transcribe(self, audio, initial_prompt=None):
+        try:
+            from google import genai
+
+            if self._missing_interactions:
+                return '', None
+            client = self._client(genai)
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    'ignore', message=r'^Interactions usage is experimental and may change in future versions\.$',
+                    category=UserWarning,
+                )
+                interactions = getattr(client, 'interactions', None)
+            if interactions is None:
+                self._missing_interactions = True
+                print(f'{ERROR}Gemini 雲端 ASR 需要較新的 google-genai 套件')
+                return '', None
+
+            config = {}
+            language = GEMINI_ASR_LANGUAGES.get(self.language.lower())
+            if language:
+                config['language_codes'] = [language]
+            terms = (term.strip() for term in re.split(r'[,，、;；\n]', initial_prompt or ''))
+            vocabulary = list(dict.fromkeys(term for term in terms if term))[:100]
+            if vocabulary:
+                config['custom_vocabulary'] = vocabulary
+
+            buffer = io.BytesIO()
+            write_audio(buffer, SAMPLE_RATE, audio)
+            response = interactions.create(
+                model=self.model,
+                input=[{'type': 'audio', 'mime_type': 'audio/wav',
+                        'data': base64.b64encode(buffer.getvalue()).decode('ascii')}],
+                generation_config={'transcription_config': config},
+            )
+            # google-genai 1.68 and 1.75 expose text parts in outputs.
+            if hasattr(response, 'output_text'):
+                text = response.output_text
+            else:
+                text = ''.join(part.text or '' for part in response.outputs or [] if part.type == 'text')
+            return _gemini_transcript(text), None
+        except Exception as exc:
+            # SDK errors can contain credentials and the serialized request.
+            quota = (str(getattr(exc, 'code', '')) == '429' or
+                     str(getattr(exc, 'status_code', '')) == '429' or
+                     re.search(r'429|quota|resource_exhausted', str(exc), re.I))
+            if quota:
+                now = time.monotonic()
+                if now - self._last_quota_warning >= 30:
+                    self._last_quota_warning = now
+                    print(f'{WARNING}Gemini ASR quota exceeded (429).')
+            else:
+                print(f'{WARNING}Gemini ASR request failed.')
+            return '', None
+
+
 class HFTranscriber(AudioTranscriber):
 
     def __init__(self, model: str, language: str, proxy: str = None, **kwargs) -> None:
         super().__init__(**kwargs)
+        disable_nnpack()
         from transformers import pipeline
 
         if proxy:
@@ -465,6 +581,7 @@ class NemoASRTranscriber(AudioTranscriber):
         os.environ.setdefault('MPLCONFIGDIR', str(Path(tempfile.gettempdir()) / 'stream-translator-matplotlib'))
         try:
             import torch
+            disable_nnpack(torch)
             from nemo.collections.asr.models import ASRModel
         except ImportError as exc:
             raise ImportError(
@@ -684,6 +801,7 @@ class SenseVoiceTranscriber(AudioTranscriber):
         if proxy:
             _apply_hf_proxy(proxy)
         try:
+            disable_nnpack()
             from funasr import AutoModel
         except ImportError as exc:
             raise ImportError(
@@ -867,6 +985,7 @@ class Qwen3ASRTranscriber(AudioTranscriber):
 
         try:
             import torch
+            disable_nnpack(torch)
             Qwen3ASRModel = _load_qwen3_asr_model_class()
         except ImportError as e:
             raise ImportError(

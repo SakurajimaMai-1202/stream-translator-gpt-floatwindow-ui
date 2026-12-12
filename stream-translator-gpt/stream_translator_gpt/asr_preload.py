@@ -86,6 +86,8 @@ def build_asr_config(options: dict[str, Any]) -> ASRConfig:
     backend = "whisper"
     if options.get("use_openai_transcription_api"):
         backend = "openai_api"
+    elif options.get("use_gemini_transcription_api"):
+        raise ValueError("Gemini ASR is remote and does not need ASR preloading.")
     elif options.get("use_hf_asr"):
         backend = "hf"
     elif options.get("use_qwen3_asr"):

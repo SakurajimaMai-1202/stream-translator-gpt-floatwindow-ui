@@ -110,7 +110,7 @@ PRESET_ASR_VARIANTS_FLAT = frozenset(
 # its context out as the transcript (see qwen3_context in config_manager), so
 # like the others it relies on corrections instead.
 ASR_PROMPT_BACKENDS = frozenset({
-    "whisper", "openai-api",
+    "whisper", "openai-api", "gemini-api",
 })
 
 

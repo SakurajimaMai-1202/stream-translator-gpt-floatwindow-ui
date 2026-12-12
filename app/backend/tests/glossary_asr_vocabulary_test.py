@@ -8,7 +8,7 @@ from backend.core.hy_mt2_glossary_presets import active_user_terms, glossary_asr
 
 def _config(manager, backend, **terminology):
     config = manager.get_config()
-    flags = {"use_qwen3_asr": "qwen3-asr", "use_openai_transcription_api": "openai-api",
+    flags = {"use_gemini_transcription_api": "gemini-api", "use_qwen3_asr": "qwen3-asr", "use_openai_transcription_api": "openai-api",
              "use_sensevoice_asr": "sensevoice", "use_nemo_asr": "parakeet-ctc-ja"}
     config["transcription"].update({flag: name == backend for flag, name in flags.items()})
     config["transcription"].update({"backend": backend, "transcription_initial_prompt": "手打ち",
@@ -34,7 +34,7 @@ def test_glossary_aliases_become_safe_asr_corrections(tmp_path):
     assert all(rule["canonical"] != "別情境" for rule in rules)
 
 
-@pytest.mark.parametrize("backend, prompted", [("openai-api", True), ("qwen3-asr", False),
+@pytest.mark.parametrize("backend, prompted", [("gemini-api", True), ("openai-api", True), ("qwen3-asr", False),
                                                ("sensevoice", False), ("parakeet-ctc-ja", False)])
 def test_glossary_originals_reach_only_prompt_capable_asr(tmp_path, backend, prompted):
     manager = ConfigManager(tmp_path / "config.yaml")

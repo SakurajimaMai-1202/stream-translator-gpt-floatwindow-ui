@@ -107,6 +107,17 @@ def test_hf_snapshot_counts_blob_once_and_deletes(manager, tmp_path):
     assert not list(model.parent.iterdir())
 
 
+def test_retry_with_dangling_snapshot_link(manager, tmp_path):
+    model = tmp_path / HF_PATH
+    (model / "blobs").mkdir(parents=True)
+    (model / "blobs" / "abc").write_bytes(b"123")
+    snapshot_link(model, os.path.join("..", "..", "blobs", "abc"))
+    (model / "blobs" / "abc").unlink()  # an interrupted rmtree removed the blob first
+
+    assert manager.delete_legacy_models([HF])[0]["status"] == "deleted"
+    assert not model.exists()
+
+
 def test_refuse_snapshot_link_outside_model(manager, tmp_path):
     model = tmp_path / HF_PATH
     outside = model.with_name(model.name + "-extra") / "weights"

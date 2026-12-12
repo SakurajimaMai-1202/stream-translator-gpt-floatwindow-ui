@@ -851,6 +851,10 @@ class ModelDownloadManager:
                             raise _LegacyLinkError
                         try:
                             target = Path(os.path.realpath(entry.path, strict=True))
+                        except FileNotFoundError:
+                            # A dangling file link (its blob already removed by an interrupted
+                            # cleanup) points at nothing; unlinking it cannot touch other files.
+                            continue
                         except OSError as exc:
                             raise _LegacyLinkError from exc
                         if not target.is_relative_to(root) or not target.is_file():

@@ -5,6 +5,7 @@ import fnmatch
 import hashlib
 import logging
 import os
+import re
 import shutil
 import signal
 import stat
@@ -67,30 +68,68 @@ class LegacyDownloadActiveError(RuntimeError):
 
 def _is_link(info: os.stat_result) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
     )
 
 
-def _legacy_targets():
-    # Snapshot storage once for the batch. The app's HF hub is always storage/hub.
-    storage = get_model_storage_root()
-    return {
-        **{f"hf:{repo}": ("hf", label, storage / "hub" / ("models--" + repo.replace("/", "--")))
-           for repo, label in LEGACY_HF.items()},
-        **{f"sherpa:{bundle}": ("sherpa", label, storage / "sherpa-onnx" / bundle)
-           for bundle, label in LEGACY_SHERPA.items()},
-    }
-
-
-def _check_legacy_directory(path: Path) -> None:
-    storage = path.parent.parent
-    if storage.resolve().is_relative_to((Path.home() / ".cache").resolve()):
+def _checked_storage_root(storage: Path) -> Path:
+    root = storage.resolve(strict=True)
+    if root.is_relative_to((Path.home() / ".cache").resolve()):
         raise ValueError("不可清理使用者快取")
+    return root
+
+
+def _legacy_targets(storage: Path):
+    hub = storage / "hub"
+    sherpa = storage / "sherpa-onnx"
+    targets = {
+        f"hf:{repo}": ("hf", label, hub / ("models--" + repo.replace("/", "--")))
+        for repo, label in LEGACY_HF.items()
+    }
+    for bundle, label in LEGACY_SHERPA.items():
+        targets[f"sherpa:{bundle}"] = ("sherpa", label, sherpa / bundle)
+        for suffix in (".tar.bz2", ".tar.bz2.part"):
+            name = bundle + suffix
+            targets[f"archive:{name}"] = ("archive", f"{label}（{suffix}）", sherpa / name)
+
+    try:
+        _checked_storage_root(storage)
+    except (OSError, ValueError, RuntimeError):
+        return targets
+
+    # Only discover retries beside their original allow-listed directory.
+    for root in (hub, sherpa):
+        allowed = {path.name: label for kind, label, path in targets.values()
+                   if path.parent == root and kind in ("hf", "sherpa")}
+        try:
+            if _is_link(os.lstat(storage)) or _is_link(os.lstat(root)):
+                continue
+            names = os.listdir(root)
+        except OSError:
+            continue
+        for name in names:
+            match = re.fullmatch(r"[.]deleted-legacy-(.+)-([0-9a-f]{32})", name)
+            if match and match[1] in allowed:
+                label = allowed[match[1]] + "（上次未刪完，可重試）"
+                targets[f"retry:{match[1]}:{match[2]}"] = ("retry", label, root / name)
+    return targets
+
+
+class _LegacyLinkError(ValueError):
+    pass
+
+
+def _check_legacy_directory(storage: Path, path: Path, *, archive=False) -> os.stat_result:
+    root = _checked_storage_root(storage)
     for part in (storage, path.parent, path):
         info = os.lstat(part)
-        if os.path.islink(part) or _is_link(info) or not stat.S_ISDIR(info.st_mode):
-            raise ValueError("拒絕處理連結、重新分析點或非目錄項目")
-    path.resolve(strict=True).relative_to(path.parent.resolve(strict=True))
+        if _is_link(info):
+            raise _LegacyLinkError
+        expected = stat.S_ISREG if archive and part == path else stat.S_ISDIR
+        if not expected(info.st_mode):
+            raise ValueError("項目類型不符")
+    path.resolve(strict=True).relative_to(root)
+    return info
 
 
 SHERPA_CPU_BUNDLES = {
@@ -779,72 +818,103 @@ class ModelDownloadManager:
 
     def _directory_size(self, path: Path) -> int:
         size_bytes = 0
+        try:
+            for root, _, files in os.walk(path):
+                for file_name in files:
+                    fp = Path(root) / file_name
+                    try:
+                        size_bytes += fp.stat().st_size
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+        return size_bytes
+
+    @staticmethod
+    def _legacy_directory_size(path: Path, *, reject_links=False) -> int:
+        size = 0
         pending = [path]
         while pending:
             directory = pending.pop()
-            try:
-                if _is_link(os.lstat(directory)):
-                    continue
-                with os.scandir(directory) as entries:
-                    for entry in entries:
-                        try:
-                            info = entry.stat(follow_symlinks=False)
-                        except OSError:
-                            continue
-                        if _is_link(info):
-                            continue
-                        if stat.S_ISDIR(info.st_mode):
-                            pending.append(entry.path)
-                        elif stat.S_ISREG(info.st_mode):
-                            size_bytes += info.st_size
-            except OSError:
-                continue
-        return size_bytes
+            if _is_link(os.lstat(directory)):
+                raise _LegacyLinkError
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    info = entry.stat(follow_symlinks=False)
+                    if _is_link(info):
+                        if reject_links:
+                            raise _LegacyLinkError
+                    elif stat.S_ISDIR(info.st_mode):
+                        pending.append(Path(entry.path))
+                    elif stat.S_ISREG(info.st_mode):
+                        size += info.st_size
+        return size
 
     def list_legacy_models(self) -> List[dict]:
+        storage = get_model_storage_root()
         models = []
-        for key, (kind, label, path) in _legacy_targets().items():
+        for key, (kind, label, path) in _legacy_targets(storage).items():
+            manual = False
             try:
-                _check_legacy_directory(path)
+                info = _check_legacy_directory(storage, path, archive=kind == "archive")
+                size = info.st_size if kind == "archive" else self._legacy_directory_size(path)
+            except _LegacyLinkError:
+                # For a linked cache, probe only the fixed name, never size its contents.
+                try:
+                    info = os.lstat(path)
+                except OSError:
+                    continue
+                expected = stat.S_ISREG if kind == "archive" else stat.S_ISDIR
+                if not _is_link(info) and not expected(info.st_mode):
+                    continue
+                manual = True
+                size = None
+                label += "（此路徑是連結，請手動刪除）"
             except (OSError, ValueError, RuntimeError):
                 continue
-            models.append(dict(id=key, kind=kind, label=label, path=str(path),
-                               size_bytes=self._directory_size(path)))
+            models.append(dict(id=key, kind=kind, label=label, size_bytes=size, manual_only=manual))
         return models
 
     def delete_legacy_models(self, ids: List[str]) -> List[dict]:
-        targets = _legacy_targets()
         results = []
         pending = []
         with self._lock:
             if self._model_workers:
                 raise LegacyDownloadActiveError("模型下載中，請等待下載結束後再刪除舊模型。")
+            storage = get_model_storage_root()
+            targets = _legacy_targets(storage)
             for key in ids:
                 result = {"id": key, "status": "error"}
                 results.append(result)
                 if key not in targets:
                     result["message"] = "不允許刪除此模型"
                     continue
-                path = targets[key][2]
+                kind, _, path = targets[key]
                 try:
-                    _check_legacy_directory(path)
-                    tombstone = path.with_name(f".deleted-{uuid.uuid4().hex}")
-                    path.rename(tombstone)
-                    pending.append((result, tombstone))
+                    _check_legacy_directory(storage, path, archive=kind == "archive")
+                    if kind == "archive":
+                        path.unlink()
+                        result["status"] = "deleted"
+                        continue
+                    if kind != "retry":
+                        self._legacy_directory_size(path, reject_links=True)
+                        tombstone = path.with_name(f".deleted-legacy-{path.name}-{uuid.uuid4().hex}")
+                        path.rename(tombstone)
+                        path = tombstone
+                    pending.append((result, path))
                 except FileNotFoundError:
                     result["status"] = "not_found"
                 except (OSError, ValueError, RuntimeError):
-                    result["message"] = "目錄不安全或無法移除，請檢查連結與存取權限。"
+                    result["message"] = "無法移除，請檢查連結與存取權限。"
 
         for result, tombstone in pending:
             try:
-                # Recheck after detaching. rmtree unlinks HF snapshot links and
-                # removes Windows junctions without descending into their targets.
-                _check_legacy_directory(tombstone)
+                _check_legacy_directory(storage, tombstone)
+                self._legacy_directory_size(tombstone, reject_links=True)
                 shutil.rmtree(tombstone)
                 result["status"] = "deleted"
             except (OSError, ValueError, RuntimeError):
-                result["message"] = f"未能完全清除，請檢查 {tombstone}"
+                result["message"] = "未能完全清除，請檢查連結與存取權限後重試。"
         return results
 
     def get_storage_info(self) -> dict:

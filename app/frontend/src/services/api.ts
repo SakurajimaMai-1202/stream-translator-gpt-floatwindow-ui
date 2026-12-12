@@ -605,9 +605,9 @@ export interface DownloadedModelInfo {
 export interface LegacyModel {
   id: string;
   label: string;
-  kind: 'hf' | 'sherpa' | 'modelscope';
-  size_bytes: number;
-  path: string;
+  kind: 'hf' | 'sherpa' | 'archive' | 'retry';
+  size_bytes: number | null;
+  manual_only: boolean;
 }
 
 export interface LegacyDeleteResult {

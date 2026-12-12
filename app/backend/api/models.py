@@ -1,7 +1,8 @@
 import asyncio
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from typing import Literal
+from pydantic import BaseModel, Field, field_validator
 from pathlib import Path
 import os
 
@@ -88,16 +89,45 @@ async def list_downloaded_models():
 
 
 class LegacyDeleteRequest(BaseModel):
-    ids: list[str]
+    ids: list[str] = Field(min_length=1, max_length=50)
+
+    @field_validator("ids")
+    @classmethod
+    def unique_ids(cls, ids: list[str]) -> list[str]:
+        if len(set(ids)) != len(ids):
+            raise ValueError("模型 ID 不可重複")
+        return ids
 
 
-@router.get("/legacy")
+class LegacyModel(BaseModel):
+    id: str
+    label: str
+    kind: Literal["hf", "sherpa", "archive", "retry"]
+    size_bytes: int | None
+    manual_only: bool
+
+
+class LegacyListResponse(BaseModel):
+    models: list[LegacyModel]
+
+
+class LegacyDeleteResult(BaseModel):
+    id: str
+    status: Literal["deleted", "not_found", "error"]
+    message: str | None = None
+
+
+class LegacyDeleteResponse(BaseModel):
+    results: list[LegacyDeleteResult]
+
+
+@router.get("/legacy", response_model=LegacyListResponse)
 async def list_legacy_models():
     models = await asyncio.to_thread(get_model_download_manager().list_legacy_models)
     return {"models": models}
 
 
-@router.post("/legacy/delete")
+@router.post("/legacy/delete", response_model=LegacyDeleteResponse, response_model_exclude_none=True)
 async def delete_legacy_models(request: LegacyDeleteRequest):
     try:
         results = await asyncio.to_thread(get_model_download_manager().delete_legacy_models, request.ids)

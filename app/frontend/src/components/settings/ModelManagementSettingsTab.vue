@@ -10,12 +10,18 @@ const {
 } = useSettingsTabBindings();
 
 const legacyModels = ref<LegacyModel[]>([]);
+function legacySizeText(bytes: number) {
+  return bytes < 1024 ** 3
+    ? `${(bytes / 1024 ** 2).toFixed(2)} MB`
+    : `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+const deletable = computed(() => legacyModels.value.filter(item => !item.manual_only));
 const legacySize = computed(() =>
-  (legacyModels.value.reduce((sum, item) => sum + item.size_bytes, 0) / 1024 ** 3).toFixed(2)
+  legacySizeText(deletable.value.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0))
 );
 const deleting = ref(false);
 const downloadActive = computed(() => modelDownloadStore.activeTasks.length > 0);
-const deleteErrors = ref<string[]>([]);
+const deleteErrors = ref<Record<string, string>>({});
 const loadError = ref('');
 let loadVersion = 0;
 
@@ -30,14 +36,17 @@ async function loadLegacyModels() {
   }
 }
 
-watch(() => modelDownloadStore.storageInfo?.storage_path, () => {
+watch(() => modelDownloadStore.storageInfo?.storage_path, path => {
+  if (!path) return;
   legacyModels.value = [];
-  deleteErrors.value = [];
+  deleteErrors.value = {};
   void loadLegacyModels();
 }, { immediate: true });
 
 async function refreshModels() {
-  await Promise.all([modelDownloadStore.refreshAll(), loadLegacyModels()]);
+  const path = modelDownloadStore.storageInfo?.storage_path;
+  await modelDownloadStore.refreshAll();
+  if (path && path === modelDownloadStore.storageInfo?.storage_path) await loadLegacyModels();
 }
 
 async function deleteLegacy(items: LegacyModel[]) {
@@ -45,17 +54,20 @@ async function deleteLegacy(items: LegacyModel[]) {
   const target = items.length === 1 ? `「${items[0].label}」` : `全部 ${items.length} 個舊模型`;
   if (!confirm(`確定要刪除${target}嗎？刪除後無法復原。`)) return;
   deleting.value = true;
-  deleteErrors.value = [];
+  deleteErrors.value = {};
   try {
-    const results = await modelApi.deleteLegacyModels(items.map(item => item.id));
-    for (const result of results) {
-      if (result.status !== 'error') continue;
-      const label = items.find(item => item.id === result.id)?.label ?? result.id;
-      deleteErrors.value.push(`${label}：${result.message || '刪除失敗'}`);
+    for (let offset = 0; offset < items.length; offset += 50) {
+      const batch = items.slice(offset, offset + 50);
+      const results = await modelApi.deleteLegacyModels(batch.map(item => item.id));
+      for (const result of results) {
+        if (result.status !== 'error') continue;
+        const label = batch.find(item => item.id === result.id)?.label ?? result.id;
+        deleteErrors.value[result.id] = `${label}：${result.message || '刪除失敗'}`;
+      }
     }
   } catch (error) {
-    deleteErrors.value = [isAxiosError(error) && error.response?.status === 409
-      ? '模型下載中，請等待下載結束後再刪除舊模型。' : '舊模型刪除失敗，請稍後再試。'];
+    deleteErrors.value.batch = isAxiosError(error) && error.response?.status === 409
+      ? '模型下載中，請等待下載結束後再刪除舊模型。' : '舊模型刪除失敗，請稍後再試。';
   } finally {
     await refreshModels();
     deleting.value = false;
@@ -168,17 +180,17 @@ async function deleteLegacy(items: LegacyModel[]) {
                 </div>
               </div>
             </div>
-            <div v-if="loadError || deleteErrors.length" role="alert" class="text-red-300 text-sm break-all">
+            <div v-if="loadError || Object.keys(deleteErrors).length" role="alert" class="text-red-300 text-sm break-all">
               <p v-if="loadError">{{ loadError }}</p>
-              <p v-for="message in deleteErrors" :key="message">{{ message }}</p>
+              <p v-for="(message, id) in deleteErrors" :key="id">{{ message }}</p>
             </div>
             <section v-if="legacyModels.length" class="bg-white/5 rounded-xl p-5 border border-white/10 space-y-3" :aria-busy="deleting">
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 class="text-lg font-semibold text-blue-300">已不再支援的舊模型</h3>
-                  <p class="text-sm text-white/70">共 {{ legacyModels.length }} 個，佔 {{ legacySize }} GB</p>
+                  <p class="text-sm text-white/70">共 {{ legacyModels.length }} 個<span v-if="deletable.length">，可刪除項目佔 {{ legacySize }}</span></p>
                 </div>
-                <button type="button" :disabled="deleting || downloadActive" @click="deleteLegacy(legacyModels)"
+                <button v-if="deletable.length" type="button" :disabled="deleting || downloadActive" @click="deleteLegacy(deletable)"
                   class="px-3 py-1.5 rounded-lg text-sm bg-red-500/20 hover:bg-red-500/30 text-red-200 disabled:opacity-50">
                   全部刪除
                 </button>
@@ -189,8 +201,8 @@ async function deleteLegacy(items: LegacyModel[]) {
               </p>
               <div v-for="item in legacyModels" :key="item.id" class="flex items-center gap-3 p-3 rounded-lg bg-black/20 border border-white/10">
                 <span class="flex-1 break-words">{{ item.label }}</span>
-                <span class="text-sm text-white/70">{{ modelDownloadStore.formatSize(item.size_bytes) }}</span>
-                <button type="button" :disabled="deleting || downloadActive" @click="deleteLegacy([item])"
+                <span v-if="item.size_bytes !== null" class="text-sm text-white/70">{{ legacySizeText(item.size_bytes) }}</span>
+                <button v-if="!item.manual_only" type="button" :disabled="deleting || downloadActive" @click="deleteLegacy([item])"
                   class="px-3 py-1.5 rounded-lg text-sm bg-red-500/20 hover:bg-red-500/30 text-red-200 disabled:opacity-50">
                   刪除
                 </button>

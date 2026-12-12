@@ -3,7 +3,8 @@ import os
 import subprocess
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from backend.core import model_download_manager as downloads
 
@@ -37,7 +38,7 @@ def test_legacy_scope_and_mixed_delete(manager, tmp_path):
     listed = {item["id"]: item for item in manager.list_legacy_models()}
     assert set(listed) == {HF, f"sherpa:{BUNDLE}"}
     assert listed[HF]["size_bytes"] == 3
-    assert listed[HF]["path"] == str(tmp_path / HF_PATH)
+    assert "path" not in listed[HF]
     ids = ["hf:../unknown", "hf:Qwen/Qwen3-ASR-1.7B", "unknown", HF, f"{HF}-extra", HF]
     results = manager.delete_legacy_models(ids)
     assert [r["id"] for r in results] == ids
@@ -72,7 +73,9 @@ def test_refuse_linked_model_or_cache(manager, tmp_path, name):
     link = tmp_path / name
     link.parent.mkdir(exist_ok=True)
     directory_link(link, target)
-    assert manager.list_legacy_models() == []
+    row, = manager.list_legacy_models()
+    assert row["id"] == HF and row["manual_only"] and row["size_bytes"] is None
+    assert row["label"].endswith("（此路徑是連結，請手動刪除）")
     assert manager.delete_legacy_models([HF])[0]["status"] == "error"
     assert link.is_dir()
 
@@ -85,7 +88,8 @@ def test_size_skips_nested_links(manager, tmp_path):
     (kept / "weights").write_bytes(b"123")
     directory_link(model / "nested", kept)
     assert manager.list_legacy_models()[0]["size_bytes"] == 0
-    assert manager.delete_legacy_models([HF])[0]["status"] == "deleted"
+    assert manager.delete_legacy_models([HF])[0]["status"] == "error"
+    assert (model / "nested").is_dir()
     assert (kept / "weights").read_bytes() == b"123"
 
 
@@ -105,7 +109,7 @@ def test_cleanup_failure_does_not_stop_batch(manager, tmp_path, monkeypatch):
     rmtree = downloads.shutil.rmtree
 
     def cleanup(path):
-        assert path.name.startswith(".deleted-")
+        assert path.name.startswith(".deleted-legacy-")
         if path.parent.name == "hub":
             raise PermissionError
         rmtree(path)
@@ -114,6 +118,16 @@ def test_cleanup_failure_does_not_stop_batch(manager, tmp_path, monkeypatch):
     failed, deleted = manager.delete_legacy_models([HF, f"sherpa:{BUNDLE}"])
     assert failed["status"] == "error" and failed["message"]
     assert deleted["status"] == "deleted"
+    assert str(tmp_path) not in failed["message"]
+    retry, = manager.list_legacy_models()
+    tombstone, = (tmp_path / "hub").iterdir()
+    assert retry["id"] == f"retry:{(tmp_path / HF_PATH).name}:{tombstone.name[-32:]}"
+    assert retry["kind"] == "retry"
+    assert retry["label"] == "Faster Whisper tiny（上次未刪完，可重試）"
+    monkeypatch.setattr(downloads.shutil, "rmtree", rmtree)
+    assert manager.delete_legacy_models([retry["id"]])[0]["status"] == "deleted"
+    assert not tombstone.exists()
+    assert manager.list_legacy_models() == []
 
 
 def test_download_blocks_legacy_delete(manager, tmp_path, monkeypatch):
@@ -126,3 +140,80 @@ def test_download_blocks_legacy_delete(manager, tmp_path, monkeypatch):
         asyncio.run(models.delete_legacy_models(models.LegacyDeleteRequest(ids=[HF])))
     assert error.value.status_code == 409
     assert (tmp_path / HF_PATH).is_dir()
+
+
+def test_retry_requires_exact_name_and_root(manager, tmp_path):
+    name = (tmp_path / HF_PATH).name
+    token = "a" * 32
+    for root, dirname, suffix in [
+        ("hub", name, token + "x"), ("hub", "unknown", token), ("sherpa-onnx", name, token),
+    ]:
+        (tmp_path / root / f".deleted-legacy-{dirname}-{suffix}").mkdir(parents=True)
+        assert manager.delete_legacy_models([f"retry:{dirname}:{suffix}"])[0]["status"] == "error"
+    assert manager.list_legacy_models() == []
+
+
+@pytest.mark.parametrize("bundle", downloads.LEGACY_SHERPA)
+def test_archives_only_regular_files(manager, tmp_path, bundle):
+    root = tmp_path / "sherpa-onnx"
+    root.mkdir()
+    paths = [root / (bundle + suffix) for suffix in (".tar.bz2", ".tar.bz2.part")]
+    for path in paths:
+        path.write_bytes(b"123")
+    ids = [f"archive:{path.name}" for path in paths]
+    assert {(m["id"], m["kind"], m["size_bytes"]) for m in manager.list_legacy_models()} == {
+        (key, "archive", 3) for key in ids
+    }
+    assert [r["status"] for r in manager.delete_legacy_models(ids)] == ["deleted", "deleted"]
+    assert not any(root.iterdir())
+    paths[0].mkdir()
+    assert manager.list_legacy_models() == []
+    assert manager.delete_legacy_models(ids[:1])[0]["status"] == "error"
+    assert paths[0].is_dir()
+
+
+def test_ignore_file_at_directory_target(manager, tmp_path):
+    path = tmp_path / HF_PATH
+    path.parent.mkdir()
+    path.write_bytes(b"keep")
+    assert manager.list_legacy_models() == []
+    assert manager.delete_legacy_models([HF])[0]["status"] == "error"
+    assert path.read_bytes() == b"keep"
+
+
+def test_no_windows_stat_constant(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.delattr(downloads.stat, "FILE_ATTRIBUTE_REPARSE_POINT", raising=False)
+    assert not downloads._is_link(os.lstat(tmp_path))
+    assert downloads._is_link(SimpleNamespace(st_mode=0, st_file_attributes=0x400))
+
+
+def test_legacy_api(manager, tmp_path, monkeypatch):
+    from backend.api import models
+
+    monkeypatch.setattr(models, "get_model_download_manager", lambda: manager)
+    app = FastAPI()
+    app.include_router(models.router, prefix="/api")
+    (tmp_path / HF_PATH).mkdir(parents=True)
+    url = "/api/models/legacy"
+    with TestClient(app) as client:
+        response = client.get(url)
+        assert response.status_code == 200
+        assert response.json() == {"models": [{
+            "id": HF, "label": "Faster Whisper tiny", "kind": "hf",
+            "size_bytes": 0, "manual_only": False,
+        }]}
+        for ids in ([HF, HF], [HF] + [str(i) for i in range(50)]):
+            assert client.post(url + "/delete", json={"ids": ids}).status_code == 422
+        response = client.post(url + "/delete", json={"ids": [HF]})
+        assert response.json() == {"results": [{"id": HF, "status": "deleted"}]}
+
+
+def test_containment_uses_supplied_storage_root(tmp_path):
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    outside = tmp_path / HF_PATH
+    outside.mkdir(parents=True)
+    with pytest.raises(ValueError):
+        downloads._check_legacy_directory(storage, outside)

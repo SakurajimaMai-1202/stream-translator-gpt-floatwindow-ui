@@ -628,14 +628,15 @@ class TranslationContext:
         # 檢查是否在打包環境中
         is_frozen = getattr(sys, 'frozen', False)
         cwd = str(settings.BASE_DIR.parent)
-        profile_python = _resolve_profile_python(
-            str(self.config.get('runtime_profile') or ''),
-            str(self.config.get('asr_compute_backend') or 'auto'),
-        )
-        
+        profile = str(self.config.get('runtime_profile') or '')
+        compute = str(self.config.get('asr_compute_backend') or 'auto').lower()
+        if self.config.get('use_gemini_transcription_api'):
+            # Cloud ASR uses the profile runtime, never the optional CPU sidecar.
+            compute = 'cpu' if profile == 'cpu' else 'gpu'
+        profile_python = _resolve_profile_python(profile, compute)
         if profile_python:
             logger.info(f"Using runtime profile Python: {profile_python}")
-            if is_frozen and str(self.config.get('asr_compute_backend') or 'auto').lower() == 'cpu':
+            if is_frozen and compute == 'cpu':
                 from backend.core.cpu_asr_runtime import sidecar_engine_mismatch_message
                 mismatch = sidecar_engine_mismatch_message(
                     self.config.get('runtime_profile'), self.config.get('asr_compute_backend'))
@@ -647,7 +648,7 @@ class TranslationContext:
                 _validate_cpu_asr_runtime(profile_python)
             cmd = _build_source_python_command(profile_python, cwd)
         elif is_frozen:
-            if str(self.config.get('asr_compute_backend') or 'auto').lower() == 'cpu':
+            if compute == 'cpu':
                 raise RuntimeError(
                     "CPU ASR sidecar is not installed. Install the optional sherpa-onnx CPU ASR runtime "
                     "or select GPU ASR in transcription settings."
@@ -709,6 +710,7 @@ class TranslationContext:
             'audio_preprocess', 'disable_audio_agc', 'audio_agc_max_gain_db', 'audio_highpass',
             'model', 'language',
             'use_gemini_transcription_api', 'gemini_transcription_model', 'gemini_transcription_api_key',
+            'gemini_transcription_base_url', 'gemini_transcription_vocabulary',
             'use_openai_transcription_api', 'use_qwen3_asr', 'openai_transcription_model', 'openai_transcription_api_key', 'whisper_filters',
             'transcription_initial_prompt', 'disable_transcription_context', 'qwen3_context',
             'qwen3_load_in_4bit', 'qwen3_dtype', 'qwen3_rms_threshold',

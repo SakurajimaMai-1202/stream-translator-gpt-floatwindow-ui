@@ -34,7 +34,7 @@ def test_glossary_aliases_become_safe_asr_corrections(tmp_path):
     assert all(rule["canonical"] != "別情境" for rule in rules)
 
 
-@pytest.mark.parametrize("backend, prompted", [("gemini-api", True), ("openai-api", True), ("qwen3-asr", False),
+@pytest.mark.parametrize("backend, prompted", [("gemini-api", False), ("openai-api", True), ("qwen3-asr", False),
                                                ("sensevoice", False), ("parakeet-ctc-ja", False)])
 def test_glossary_originals_reach_only_prompt_capable_asr(tmp_path, backend, prompted):
     manager = ConfigManager(tmp_path / "config.yaml")
@@ -42,6 +42,10 @@ def test_glossary_originals_reach_only_prompt_capable_asr(tmp_path, backend, pro
     manager._coerce_transcription_backend = lambda requested, capabilities: requested
     args = manager.to_main_args(_config(manager, backend))
     prompt = args["transcription_initial_prompt"]
+    if backend == "gemini-api":
+        terms = json.loads(args["gemini_transcription_vocabulary"])
+        assert terms[0] == "リハさん"
+        assert not {"手打ち", "らスイちゃ", "別情境"} & set(terms)
     if prompted:
         words = prompt.split(", ")
         assert words[:2] == ["手打ち", "リハさん"]
@@ -173,3 +177,18 @@ def test_new_installs_ship_general_livestream_terms(tmp_path):
     assert {"canonical": "ノンデリ", "aliases": ["のんでり"]} in rules
     # 面言 would rewrite 当面言わない; it must not ship as a built-in variant.
     assert all("面言" not in rule["aliases"] for rule in rules)
+
+
+def test_gemini_structured_glossary(tmp_path):
+    manager = ConfigManager(tmp_path / "config.yaml")
+    terms = ["A、B,C", "A、B,C", "x" * 80, *[f"word-{i}" for i in range(120)]]
+    cfg = _config(manager, "gemini-api", glossary_list=[
+        {"original": word, "translated": "詞", "scope": "all"} for word in terms])
+    args = manager.to_main_args(cfg)
+    words = json.loads(args["gemini_transcription_vocabulary"])
+    assert len(set(words)) == len(words) == 100
+    assert words[:2] == ["A、B,C", "x" * 60]
+    for gate in ("glossary_to_asr_prompt", "use_terminology_glossary"):
+        cfg["terminology"][gate] = False
+        assert "gemini_transcription_vocabulary" not in manager.to_main_args(cfg)
+        cfg["terminology"][gate] = True

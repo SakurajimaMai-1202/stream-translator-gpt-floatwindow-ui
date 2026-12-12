@@ -2,6 +2,7 @@ import ipaddress
 import logging
 import socket
 
+from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, Request
 from . import config
 from . import translation
@@ -17,6 +18,12 @@ from backend.core.system_check import check_ffmpeg
 
 logger = logging.getLogger(__name__)
 
+
+class GeminiTestRequest(BaseModel):
+    model: str
+    key: str | None = None
+
+
 def register_routes(app: FastAPI):
     """註冊所有路由"""
     app.state.public_server_status = {"running": False, "error": "", "port": 8765}
@@ -28,6 +35,37 @@ def register_routes(app: FastAPI):
     app.include_router(runtime.router, prefix="/api")
     app.include_router(cookies.router, prefix="/api")
     app.include_router(readiness.router, prefix="/api")
+
+    @app.post("/api/asr/gemini-test")
+    def gemini_test(request: Request, body: GeminiTestRequest):
+        from backend.core import admin_auth
+        from backend.core.config_manager import _gemini_asr_key, GEMINI_ASR_KEY_ERROR
+        from backend.core.config_secrets import restore_masked_secrets
+        from stream_translator_gpt.gemini_asr import GeminiClient, asr_error, wav_bytes
+
+        token = admin_auth.get_admin_token()
+        if not token or admin_auth.is_remote_client(request) or not (
+            admin_auth.token_matches(request.headers.get(admin_auth.TOKEN_HEADER), token)
+            or admin_auth.token_matches(request.cookies.get(admin_auth.TOKEN_COOKIE), token)
+        ):
+            raise HTTPException(status_code=403)
+        manager = get_config_manager()
+        cfg = manager.get_config()
+        incoming = {} if body.key is None else {"google_api_key": body.key.strip()}
+        transcription = restore_masked_secrets(incoming, cfg.get("transcription", {}))
+        key = _gemini_asr_key(transcription, manager._resolve_translation_api_keys(cfg)).split(",")[0]
+        if not key:
+            return {"ok": False, "message": GEMINI_ASR_KEY_ERROR}
+        translation_cfg = cfg.get("translation", {})
+        try:
+            client = GeminiClient(translation_cfg.get("gemini_base_url"), translation_cfg.get("processing_proxy"))
+            try:
+                client.transcribe(body.model.strip() or "gemini-transcribe-1", key, wav_bytes(bytes(32000)))
+            finally:
+                client.close()
+        except Exception as exc:
+            return {"ok": False, "message": str(asr_error(exc))}
+        return {"ok": True, "message": "Gemini 雲端 ASR：轉錄測試成功"}
 
     @app.post("/api/asr/cpu-benchmark")
     def cpu_benchmark(request: Request, refresh: int = 0):

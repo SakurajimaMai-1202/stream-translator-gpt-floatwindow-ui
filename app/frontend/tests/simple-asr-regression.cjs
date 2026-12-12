@@ -28,6 +28,29 @@ const { simpleAsrModel, simpleAsrLanguages, SIMPLE_V3_LANGUAGES } = loadUtility(
 });
 const { asrModelLabel } = loadUtility('asrModelLabels.ts');
 
+assert.deepEqual(Array.from(capabilities.GEMINI_ASR_MODELS), ['gemini-transcribe-1', 'gemini-3.5-transcribe']);
+const sourceOf = file => fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
+const labels = sourceOf('utils/asrModelLabels.ts');
+assert.ok(labels.indexOf('gemini-transcribe-1') < labels.indexOf('gemini-3.5-transcribe'));
+const settings = sourceOf('components/settings/TranscriptionSettingsTab.vue');
+assert.match(settings, /測試 Gemini 轉錄/);
+assert.match(settings, /translationApi\.testGeminiAsr\([\s\S]*?settings\.gemini_transcription_model[\s\S]*?settings\.google_api_key/);
+assert.match(settings, /只有開啟「把正確寫法加入 ASR 提示詞」/);
+assert.doesNotMatch(settings, /US\$0\.2/);
+assert.match(sourceOf('services/api.ts'), /axios\.post\(.*\/asr\/gemini-test.*\{ model, key \}/);
+const home = sourceOf('views/HomeView.vue');
+const check = home.match(/if \((selectedTranscriptionEngine\.value === 'gemini-api'\s+&& [^{}]+?)\) \{\s+warnings\.push\(\{\s+level: 'error',\s+message: 'Gemini 雲端 ASR/);
+assert.ok(check);
+for (const [engine, dedicated, fallback, expected] of [
+  ['gemini-api', ' ', '', true], ['gemini-api', 'masked', '', false],
+  ['gemini-api', '', 'masked', false], ['openai-api', '', '', false],
+]) {
+  assert.equal(vm.runInNewContext(check[1], {
+    selectedTranscriptionEngine: { value: engine },
+    config: { transcription: { google_api_key: dedicated }, translation: { google_api_key: fallback } },
+  }), expected);
+}
+
 const cohere2b = 'CohereLabs/cohere-transcribe-2.0';
 const nano = 'CohereLabs/cohere-transcribe-2.0-nano';
 const haas = 'oboroge0/Haas-ja-v1.0-onnx-quantized';

@@ -1107,6 +1107,8 @@ class ConfigManager:
         self._apply_model_family(config, args, translation_config, backend, vocabulary)
         args['google_api_key'] = resolved_api_keys.get('google_api_key', '')
         if transcription_backend == 'gemini-api':
+            from stream_translator_gpt.gemini_asr import normalize_base
+            args['gemini_transcription_base_url'] = normalize_base(translation_config.get('gemini_base_url'))
             args['gemini_transcription_model'] = transcription_model
             args['gemini_transcription_api_key'] = _gemini_asr_key(config['transcription'], resolved_api_keys)
         args['openai_transcription_api_key'] = str(
@@ -1225,10 +1227,12 @@ class ConfigManager:
         runtime_allow_integrated_gpu, qwen3_dtype, qwen3_device_map,
     ):
         # 基本參數對映
-        transcription_language = coerce_model_language(
-            transcription_model,
-            config['transcription'].get('language', 'auto'),
-        )
+        requested = config['transcription'].get('language', 'auto')
+        if transcription_backend == 'gemini-api':
+            # Cloud models (including custom IDs) accept open-ended language hints.
+            transcription_language = str(requested or 'auto').strip().lower().replace('_', '-')
+        else:
+            transcription_language = coerce_model_language(transcription_model, requested)
         audio_slicing = config.get('audio_slicing_vad')
         if not isinstance(audio_slicing, dict):
             audio_slicing = {}
@@ -1258,8 +1262,7 @@ class ConfigManager:
             'process_start_time': str(input_config.get('process_start_time') or '') if audio_source == 'process_audio' else '',
             'device_recording_interval': input_config.get('device_recording_interval', 0.1),
             'runtime_profile': runtime_capabilities.profile,
-            # Cloud ASR uses the packaged runtime, never the optional sherpa sidecar.
-            'asr_compute_backend': 'auto' if transcription_backend == 'gemini-api' else configured_asr_compute_backend,
+            'asr_compute_backend': configured_asr_compute_backend,
             'runtime_device_policy': runtime_device_policy,
             'runtime_allow_integrated_gpu': runtime_allow_integrated_gpu,
             
@@ -1329,7 +1332,7 @@ class ConfigManager:
     def _apply_asr_context(self, config, args, transcription_backend):
         # Resolve once so every engine feed shares the same session vocabulary.
         from backend.core.hy_mt2_glossary_presets import ASR_PROMPT_BACKENDS, session_vocabulary
-        vocabulary = session_vocabulary(config)
+        vocabulary = session_vocabulary(config, structured_asr=transcription_backend == 'gemini-api')
         terminology_config = config.get('terminology', {})
         args['asr_correction_rules'] = json.dumps(
             vocabulary['asr_rules'],
@@ -1337,14 +1340,19 @@ class ConfigManager:
         if (terminology_config.get('use_terminology_glossary', True)
                 and terminology_config.get('glossary_to_asr_prompt', False)
                 and transcription_backend in ASR_PROMPT_BACKENDS):
-            typed = str(args.get('transcription_initial_prompt') or '').strip().rstrip(',，、 ')
-            words, used = [], len(typed)
-            for word in vocabulary['hotwords']:
-                if used + len(word) + 2 > 300:
-                    break
-                words.append(word)
-                used += len(word) + 2
-            args['transcription_initial_prompt'] = ', '.join(([typed] if typed else []) + words)
+            if transcription_backend == 'gemini-api':
+                from stream_translator_gpt.gemini_asr import parse_vocabulary
+                args['gemini_transcription_vocabulary'] = json.dumps(
+                    parse_vocabulary(vocabulary['hotwords']), ensure_ascii=False)
+            else:
+                typed = str(args.get('transcription_initial_prompt') or '').strip().rstrip(',，、 ')
+                words, used = [], len(typed)
+                for word in vocabulary['hotwords']:
+                    if used + len(word) + 2 > 300:
+                        break
+                    words.append(word)
+                    used += len(word) + 2
+                args['transcription_initial_prompt'] = ', '.join(([typed] if typed else []) + words)
 
         # Qwen3-ASR 語言格式轉換：短碼 → 完整名稱
         if transcription_backend == 'qwen3-asr':

@@ -123,7 +123,7 @@ def _term_aliases(item: dict) -> list[str]:
     return list(dict.fromkeys(name.strip() for name in names if isinstance(name, str) and name.strip()))
 
 
-def session_vocabulary(config: dict) -> dict:
+def session_vocabulary(config: dict, *, structured_asr: bool = False) -> dict:
     """Resolve all session feeds from the same categories and enabled rows."""
     terminology = config.get("terminology", {})
     categories = {"all", *terminology.get("active_categories", [])}
@@ -180,7 +180,7 @@ def session_vocabulary(config: dict) -> dict:
             rules.append({"canonical": canonical, "aliases": safe})
     misheard = {alias for _, aliases in candidates for alias in aliases}
     return {"translation_terms": terms, "asr_rules": rules, "active_categories": categories,
-            "hotwords": glossary_hotwords(user, categories, misheard, max_chars=300)}
+            "hotwords": glossary_hotwords(user, categories, misheard, max_chars=None if structured_asr else 300)}
 
 
 def glossary_asr_rules(terminology: dict, categories) -> list[dict]:
@@ -188,7 +188,7 @@ def glossary_asr_rules(terminology: dict, categories) -> list[dict]:
     return session_vocabulary({"terminology": {**terminology, "active_categories": active}})["asr_rules"]
 
 
-def glossary_hotwords(terminology: dict, preset, misheard=frozenset(), max_chars: int = 200) -> list[str]:
+def glossary_hotwords(terminology: dict, preset, misheard=frozenset(), max_chars: int | None = 200) -> list[str]:
     """Glossary originals for ASR prompts: this scope's rows, then active global words.
 
     Some originals are themselves a misheard spelling kept for translation;
@@ -198,7 +198,13 @@ def glossary_hotwords(terminology: dict, preset, misheard=frozenset(), max_chars
     ordered = [item.get("original") for item in scoped + [item for item in rows if item not in scoped]]
     words, used = [], 0
     for word in dict.fromkeys(str(value or "").strip() for value in ordered):
-        if not word or any(char in word for char in ",，、") or word in PRESET_ASR_VARIANTS_FLAT or word in misheard:
+        if not word or word in PRESET_ASR_VARIANTS_FLAT or word in misheard:
+            continue
+        if max_chars is None:
+            # Structured vocabulary preserves separators inside a term.
+            words.append(word)
+            continue
+        if any(char in word for char in ",，、"):
             continue
         if used + len(word) + 2 > max_chars:
             break

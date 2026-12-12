@@ -546,7 +546,7 @@ export interface StartTranslationRequest {
   device_index?: number;
   model?: string;
   backend?: string;
-  transcription_engine?: string;  // 轉錄引擎: qwen3-asr/openai-api/...
+  transcription_engine?: string;  // 轉錄引擎: qwen3-asr/sensevoice/parakeet-ctc-ja/openai-api/gemini-api
   qwen3_asr_model?: string;       // Qwen3-ASR 模型名稱
   sensevoice_model?: string;       // SenseVoice 模型名稱
   nemo_asr_model?: string;         // NVIDIA Parakeet / NeMo 模型名稱
@@ -629,6 +629,10 @@ const taskStatusListeners = new Map<string, TaskStatusListener>();
 let startingTranslation = false;
 
 export const translationApi = {
+  async testGeminiAsr(model: string, key = ''): Promise<{ ok: boolean; message: string }> {
+    const response = await axios.post(`${API_BASE}/asr/gemini-test`, { model, key }, { timeout: 20_000 });
+    return response.data;
+  },
   async testGemini(apiKey: string, model = 'gemini-2.5-flash-lite'): Promise<void> {
     await axios.post(`${API_BASE}/translation/test-gemini`, { api_key: apiKey, model });
   },

@@ -410,6 +410,7 @@ def main(url, **kwargs):
                 return GeminiTranscriber(
                     model=gemini_transcription_model, language=language, proxy=processing_proxy,
                     api_key=kwargs.get('gemini_transcription_api_key') or google_api_key,
+                    vocabulary=kwargs.get('gemini_transcription_vocabulary'),
                     base_url=kwargs.get('gemini_transcription_base_url'), **common_args)
             else:
                 return OpenaiWhisper(model=model, language=language, **common_args)
@@ -892,6 +893,7 @@ def cli():
     parser.add_argument('--gemini_transcription_model', default='gemini-transcribe-1')
     parser.add_argument('--gemini_transcription_api_key')
     parser.add_argument('--gemini_transcription_base_url')
+    parser.add_argument('--gemini_transcription_vocabulary')
     parser.add_argument('--use_openai_transcription_api',
                         action='store_true',
                         help='Set this flag to use OpenAI transcription API instead of the original local Whipser.')

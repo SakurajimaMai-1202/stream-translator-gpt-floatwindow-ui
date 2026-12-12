@@ -672,6 +672,15 @@ const configWarnings = computed<ConfigWarning[]>(() => {
     });
   }
 
+  if (selectedTranscriptionEngine.value === 'gemini-api'
+      && !config.transcription?.google_api_key?.trim() && !config.translation?.google_api_key?.trim()) {
+    warnings.push({
+      level: 'error',
+      message: 'Gemini 雲端 ASR 需要 Google API 金鑰',
+      page: 'transcription'
+    });
+  }
+
   if (config.transcription?.use_openai_transcription_api && !config.transcription?.openai_api_key) {
     warnings.push({
       level: 'error',

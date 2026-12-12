@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { DEFAULT_GEMINI_ASR_MODEL, GEMINI_ASR_MODELS } from '../../utils/asrCapabilities';
-import { defineAsyncComponent } from 'vue';
+import { translationApi } from '../../services/api';
+import { defineAsyncComponent, ref } from 'vue';
 import UiSelect from '../UiSelect.vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
 import { asrEngineLabel, asrModelLabel } from '../../utils/asrModelLabels';
@@ -9,6 +10,23 @@ const {
   canUseGeminiAsr,
   asrComputeBackendLocked, asrComputeBackendOptions, canUseOpenAiAsr, canUseParakeet, canUseQwen3Asr, canUseSenseVoice, cpuAsrRuntimeAvailable, effectiveAsrComputeBackend, effectiveAsrRuntimeLabel, ignoredRuntimeDevices, isAsrEngineSelected, isSherpaOnnxMode, isTranscriptionLanguageLocked, localConfig, packageProfileLabel, parakeetModelOptions, qwen3AsrModelOptions, qwen3DtypeOptions, runtimeCapabilities, runtimeDeviceLine, runtimeDevicePolicyOptions, runtimeDiagnosticNotice, runtimeSelection, runtimeStatus, runtimeStatusLabel, selectAsrEngine, selectedRuntimeDevice, senseVoiceModelOptions, store, testOpenAiAsrConnection, testingGpt, transcriptionLanguageOptions
 } = useSettingsTabBindings();
+
+const testingGeminiAsr = ref(false);
+const geminiResult = ref<{ ok: boolean; message: string } | null>(null);
+async function testGeminiAsr() {
+  testingGeminiAsr.value = true;
+  geminiResult.value = null;
+  try {
+    const settings = localConfig.value.transcription;
+    geminiResult.value = await translationApi.testGeminiAsr(
+      settings.gemini_transcription_model || DEFAULT_GEMINI_ASR_MODEL, settings.google_api_key || '',
+    );
+  } catch {
+    geminiResult.value = { ok: false, message: '無法測試 Gemini 轉錄，請確認本機連線。' };
+  } finally {
+    testingGeminiAsr.value = false;
+  }
+}
 </script>
 
 <template>
@@ -235,7 +253,13 @@ const {
                       placeholder="留空則沿用翻譯的 Gemini 金鑰"
                       class="mt-2 w-full px-4 py-2 bg-white/5 border border-white/20 rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-blue-400" />
                   </label>
-                  <p class="text-white/60 text-sm">每段語音會上傳到 Google 轉錄；延遲比本機高，會產生 API 費用（約每小時 US$0.2）。術語表的詞會當成自訂詞彙送出。</p>
+                  <button type="button" :disabled="testingGeminiAsr" @click="testGeminiAsr"
+                    class="bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/30 font-semibold px-4 py-2 rounded-lg text-xs disabled:opacity-50">
+                    {{ testingGeminiAsr ? '測試中…' : '測試 Gemini 轉錄' }}
+                  </button>
+                  <p v-if="geminiResult" role="status" class="text-sm break-words"
+                    :class="geminiResult.ok ? 'text-green-300' : 'text-red-300'">{{ geminiResult.message }}</p>
+                  <p class="text-white/60 text-sm">每段語音會上傳至 Gemini 轉錄，依 Google 計價。測試會送出 1 秒靜音。只有開啟「把正確寫法加入 ASR 提示詞」時，才會送出術語表中的自訂詞彙。</p>
                 </div>
                 <UiSelect v-else-if="localConfig.transcription.use_sensevoice_asr"
                   v-model="localConfig.transcription.sensevoice_model"

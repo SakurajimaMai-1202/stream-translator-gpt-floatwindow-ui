@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { DEFAULT_GEMINI_ASR_MODEL, GEMINI_ASR_MODELS } from '../../utils/asrCapabilities';
 import { defineAsyncComponent } from 'vue';
 import UiSelect from '../UiSelect.vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
-import { asrEngineLabel } from '../../utils/asrModelLabels';
+import { asrEngineLabel, asrModelLabel } from '../../utils/asrModelLabels';
 const WhisperFilterSettings = defineAsyncComponent(() => import('../WhisperFilterSettings.vue'));
 const {
+  canUseGeminiAsr,
   asrComputeBackendLocked, asrComputeBackendOptions, canUseOpenAiAsr, canUseParakeet, canUseQwen3Asr, canUseSenseVoice, cpuAsrRuntimeAvailable, effectiveAsrComputeBackend, effectiveAsrRuntimeLabel, ignoredRuntimeDevices, isAsrEngineSelected, isSherpaOnnxMode, isTranscriptionLanguageLocked, localConfig, packageProfileLabel, parakeetModelOptions, qwen3AsrModelOptions, qwen3DtypeOptions, runtimeCapabilities, runtimeDeviceLine, runtimeDevicePolicyOptions, runtimeDiagnosticNotice, runtimeSelection, runtimeStatus, runtimeStatusLabel, selectAsrEngine, selectedRuntimeDevice, senseVoiceModelOptions, store, testOpenAiAsrConnection, testingGpt, transcriptionLanguageOptions
 } = useSettingsTabBindings();
 </script>
@@ -146,6 +148,14 @@ const {
                 </label>
 
                 <label
+                  @click.prevent="canUseGeminiAsr && selectAsrEngine('gemini-api')"
+                  :class="['flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/10 transition', canUseGeminiAsr ? 'cursor-pointer hover:bg-white/10' : 'opacity-45 cursor-not-allowed']"
+                >
+                  <input :checked="isAsrEngineSelected('gemini-api')" :disabled="!canUseGeminiAsr" type="checkbox" class="w-5 h-5 accent-blue-500 mt-0.5 pointer-events-none" />
+                  <span class="text-white font-medium">使用 {{ asrEngineLabel('gemini-api') }}</span>
+                </label>
+
+                <label
                   @click.prevent="canUseQwen3Asr && selectAsrEngine('qwen3-asr')"
                   :class="['flex items-start gap-3 p-3 bg-white/5 rounded-lg border border-white/10 transition', canUseQwen3Asr ? 'cursor-pointer hover:bg-white/10' : 'opacity-45 cursor-not-allowed']"
                 >
@@ -212,6 +222,21 @@ const {
                   type="text" 
                   placeholder="whisper-1"
                   class="w-full px-4 py-2 bg-white/5 border border-white/20 rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-blue-400" />
+                <div v-else-if="localConfig.transcription.use_gemini_transcription_api" class="space-y-3">
+                  <input v-model.trim="localConfig.transcription.gemini_transcription_model"
+                    type="text" list="gemini-asr-model-presets" :placeholder="DEFAULT_GEMINI_ASR_MODEL" aria-label="Gemini 轉錄模型"
+                    class="w-full px-4 py-2 bg-white/5 border border-white/20 rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-blue-400" />
+                  <datalist id="gemini-asr-model-presets">
+                    <option v-for="model in GEMINI_ASR_MODELS" :key="model" :value="model" :label="asrModelLabel(model)" />
+                  </datalist>
+                  <label class="block text-white/70 font-semibold">
+                    Gemini ASR API 金鑰
+                    <input v-model.trim="localConfig.transcription.google_api_key" type="password"
+                      placeholder="留空則沿用翻譯的 Gemini 金鑰"
+                      class="mt-2 w-full px-4 py-2 bg-white/5 border border-white/20 rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-blue-400" />
+                  </label>
+                  <p class="text-white/60 text-sm">每段語音會上傳到 Google 轉錄；延遲比本機高，會產生 API 費用（約每小時 US$0.2）。術語表的詞會當成自訂詞彙送出。</p>
+                </div>
                 <UiSelect v-else-if="localConfig.transcription.use_sensevoice_asr"
                   v-model="localConfig.transcription.sensevoice_model"
                   :options="senseVoiceModelOptions" />

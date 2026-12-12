@@ -33,6 +33,7 @@ import { useAppSyncEvents } from '../composables/useAppSyncEvents';
 import type { JaPunctAddonStatus } from '../services/api';
 import {
   coerceLanguageForModel, COHERE_MODEL_IDS, CPU_ONLY_PARAKEET_MODELS,
+  DEFAULT_GEMINI_ASR_MODEL, REMOTE_ASR_ENGINES,
   COHERE_2B_MODEL_ID, COHERE_NANO_MODEL_ID, LOCAL_ASR_ENGINES, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, getAsrEngine, migrateAsrSettings,
 } from '../utils/asrCapabilities';
 
@@ -247,6 +248,7 @@ const selectedAsrModelId = computed(() => {
   if (selectedTranscriptionEngine.value === 'qwen3-asr') return selectedQwen3AsrModel.value;
   if (selectedTranscriptionEngine.value === 'sensevoice') return selectedSenseVoiceModel.value;
   if (selectedTranscriptionEngine.value === 'parakeet-ctc-ja') return selectedParakeetModel.value;
+  if (selectedTranscriptionEngine.value === 'gemini-api') return selectedGeminiTranscriptionModel.value;
   return selectedOpenAiTranscriptionModel.value;
 });
 const selectedAsrCapability = computed(() =>
@@ -355,6 +357,7 @@ onUnmounted(() => {
 });
 
 const selectedOpenAiTranscriptionModel = ref('whisper-1');
+const selectedGeminiTranscriptionModel = ref<string>(DEFAULT_GEMINI_ASR_MODEL);
 const selectedInputLanguage = ref('auto');
 const selectedOutputLanguage = ref('Traditional Chinese');
 const selectedBackend = ref('gpt');
@@ -452,10 +455,10 @@ const allowedLocalAsrEngines = computed<string[]>(() =>
     ? runtimeCapabilities.value.local_asr_engines.filter(engine => LOCAL_ASR_ENGINES.includes(engine))
     : LOCAL_ASR_ENGINES
 );
-const allowedRemoteAsrEngines = computed<string[]>(() =>
+const allowedRemoteAsrEngines = computed<readonly string[]>(() =>
   runtimeCapabilities.value?.remote_asr_engines?.length
     ? runtimeCapabilities.value.remote_asr_engines
-    : ['openai-api']
+    : REMOTE_ASR_ENGINES
 );
 const allowedTranscriptionEngines = computed<string[]>(() => [
   ...allowedLocalAsrEngines.value,
@@ -536,6 +539,7 @@ function buildHomeConfigSnapshotFromConfig(cfg: Config): string {
     selectedSenseVoiceModel: (typeof transcription.sensevoice_model === 'string' && transcription.sensevoice_model) || 'iic/SenseVoiceSmall',
     selectedParakeetModel: (typeof transcription.nemo_asr_model === 'string' && transcription.nemo_asr_model) || PARAKEET_V3_MODEL_ID,
     selectedOpenAiTranscriptionModel: (typeof transcription.openai_transcription_model === 'string' && transcription.openai_transcription_model) || 'whisper-1',
+    selectedGeminiTranscriptionModel: (typeof transcription.gemini_transcription_model === 'string' && transcription.gemini_transcription_model.trim()) || DEFAULT_GEMINI_ASR_MODEL,
     selectedInputLanguage: normalizeInputLanguage(typeof transcription.language === 'string' ? transcription.language : undefined),
     selectedOutputLanguage: cfg.translation?.target_language || 'Traditional Chinese',
     selectedBackend: cfg.translation?.backend || 'gpt',
@@ -556,6 +560,7 @@ function buildHomeConfigSnapshotFromRefs(): string {
     selectedSenseVoiceModel: selectedSenseVoiceModel.value,
     selectedParakeetModel: selectedParakeetModel.value,
     selectedOpenAiTranscriptionModel: selectedOpenAiTranscriptionModel.value,
+    selectedGeminiTranscriptionModel: selectedGeminiTranscriptionModel.value,
     selectedInputLanguage: selectedInputLanguage.value,
     selectedOutputLanguage: selectedOutputLanguage.value,
     selectedBackend: selectedBackend.value,
@@ -583,6 +588,7 @@ async function persistHomeConfigToBackend(requireSuccess = false) {
       sensevoice_model: selectedSenseVoiceModel.value,
       nemo_asr_model: selectedParakeetModel.value,
       openai_transcription_model: selectedOpenAiTranscriptionModel.value,
+      gemini_transcription_model: selectedGeminiTranscriptionModel.value,
       nemo_asr_dtype: store.config.transcription?.nemo_asr_dtype || 'bfloat16',
       language: !interfaceMode.isSimple && engine === 'parakeet-ctc-ja'
         ? parakeetLanguageForModel(selectedParakeetModel.value)
@@ -592,6 +598,7 @@ async function persistHomeConfigToBackend(requireSuccess = false) {
       use_sensevoice_asr: engine === 'sensevoice',
       use_nemo_asr: engine === 'parakeet-ctc-ja',
       use_openai_transcription_api: engine === 'openai-api',
+      use_gemini_transcription_api: engine === 'gemini-api',
     };
     const inputPatch = {
       ...store.config.input,
@@ -783,6 +790,7 @@ async function applyConfigToRefs(cfg: Config) {
     selectedSenseVoiceModel.value = (typeof transcription.sensevoice_model === 'string' && transcription.sensevoice_model) || 'iic/SenseVoiceSmall';
     selectedParakeetModel.value = (typeof transcription.nemo_asr_model === 'string' && transcription.nemo_asr_model) || PARAKEET_V3_MODEL_ID;
     selectedOpenAiTranscriptionModel.value = (typeof transcription.openai_transcription_model === 'string' && transcription.openai_transcription_model) || 'whisper-1';
+    selectedGeminiTranscriptionModel.value = (typeof transcription.gemini_transcription_model === 'string' && transcription.gemini_transcription_model.trim()) || DEFAULT_GEMINI_ASR_MODEL;
     selectedTranscriptionEngine.value = getAsrEngine(transcription);
     selectedInputLanguage.value = normalizeInputLanguage(typeof transcription.language === 'string' ? transcription.language : undefined);
     coerceRuntimeLimitedSelections();
@@ -1037,6 +1045,7 @@ onMounted(async () => {
       selectedSenseVoiceModel,
       selectedParakeetModel,
       selectedOpenAiTranscriptionModel,
+      selectedGeminiTranscriptionModel,
       selectedInputLanguage,
       selectedOutputLanguage,
       selectedBackend,
@@ -1358,7 +1367,7 @@ provideHomeContext({
   loadProcessAudioTargets, addLog, loadDevices, onAudioSourceChange,
   qwen3AsrModels, parakeetModels, selectedAsrModelId, selectedAsrCapability,
   selectedTranscriptionEngine, selectedAsrComputeBackend, selectedQwen3AsrModel, selectedSenseVoiceModel,
-  selectedParakeetModel, selectedOpenAiTranscriptionModel, selectedInputLanguage, selectedOutputLanguage,
+  selectedParakeetModel, selectedOpenAiTranscriptionModel, selectedGeminiTranscriptionModel, selectedInputLanguage, selectedOutputLanguage,
   selectedBackend, translationEnabled, sameLanguageSelected, runtimeCapabilities, allowedTranscriptionEngines,
   simpleCpuBenchmarkChecking, simpleNanoRecommendation, rememberSimpleCohereChoice,
   allowedQwen3AsrModels, allowedParakeetModels, modelDownloadStore, selectedDownloadEngine,

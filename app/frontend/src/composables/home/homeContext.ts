@@ -72,6 +72,7 @@ export interface HomeContext {
   simpleNanoRecommendation: ComputedRef<string>;
   rememberSimpleCohereChoice: (choice: 'nano' | '2b') => void;
   selectedOpenAiTranscriptionModel: Ref<string>;
+  selectedGeminiTranscriptionModel: Ref<string>;
   selectedInputLanguage: Ref<string>;
   selectedOutputLanguage: Ref<string>;
   selectedBackend: Ref<string>;

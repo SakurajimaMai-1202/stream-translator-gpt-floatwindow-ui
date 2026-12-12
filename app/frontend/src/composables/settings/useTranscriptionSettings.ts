@@ -2,7 +2,11 @@ import { asrModelLabel } from '../../utils/asrModelLabels';
 import { computed, type Ref } from 'vue';
 import type { useTranslationStore } from '../../stores/translation';
 import type { UiSelectOption } from '../../components/UiSelect.vue';
-import { ASR_ENGINE_FLAGS, ASR_LANGUAGE_OPTIONS, LOCAL_ASR_ENGINES, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, getAsrEngine, migrateAsrSettings, type AsrEngine, CPU_ONLY_PARAKEET_MODELS, COHERE_MODEL_IDS, coerceLanguageForModel, isModelLanguageCompatible, languageOptionsForModel } from '../../utils/asrCapabilities';
+import {
+  ASR_ENGINE_FLAGS, ASR_LANGUAGE_OPTIONS, COHERE_MODEL_IDS, CPU_ONLY_PARAKEET_MODELS,
+  DEFAULT_GEMINI_ASR_MODEL, LOCAL_ASR_ENGINES, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, REMOTE_ASR_ENGINES,
+  coerceLanguageForModel, getAsrEngine, isModelLanguageCompatible, languageOptionsForModel, migrateAsrSettings, type AsrEngine,
+} from '../../utils/asrCapabilities';
 
 export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnType<typeof useTranslationStore>) {
   const allQwenModels = QWEN_ASR_MODELS;
@@ -117,6 +121,7 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
     if (transcription.use_qwen3_asr) return transcription.qwen3_asr_model;
     if (transcription.use_sensevoice_asr) return transcription.sensevoice_model;
     if (transcription.use_nemo_asr) return transcription.nemo_asr_model;
+    if (transcription.use_gemini_transcription_api) return transcription.gemini_transcription_model || DEFAULT_GEMINI_ASR_MODEL;
     return transcription.openai_transcription_model;
   });
   const selectedSettingsAsrCapability = computed(() =>
@@ -139,15 +144,16 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
       ? runtimeCapabilities.value.local_asr_engines
       : LOCAL_ASR_ENGINES
   );
-  const allowedRemoteAsrEngines = computed<string[]>(() =>
+  const allowedRemoteAsrEngines = computed<readonly string[]>(() =>
     runtimeCapabilities.value?.remote_asr_engines?.length
       ? runtimeCapabilities.value.remote_asr_engines
-      : ['openai-api']
+      : REMOTE_ASR_ENGINES
   );
   const canUseQwen3Asr = computed(() => allowedLocalAsrEngines.value.includes('qwen3-asr'));
   const canUseSenseVoice = computed(() => allowedLocalAsrEngines.value.includes('sensevoice'));
   const canUseParakeet = computed(() => allowedLocalAsrEngines.value.includes('parakeet-ctc-ja'));
   const canUseOpenAiAsr = computed(() => allowedRemoteAsrEngines.value.includes('openai-api'));
+  const canUseGeminiAsr = computed(() => allowedRemoteAsrEngines.value.includes('gemini-api'));
   const allowedQwen3AsrModels = computed<string[]>(() =>
     runtimeCapabilities.value?.qwen3_asr_model_ids?.length
       ? runtimeCapabilities.value.qwen3_asr_model_ids.filter(model => allQwenModels.includes(model))
@@ -219,6 +225,11 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
     if (!canUseOpenAiAsr.value) {
       transcription.use_openai_transcription_api = false;
     }
+    if (!canUseGeminiAsr.value) {
+      transcription.use_gemini_transcription_api = false;
+    }
+    transcription.gemini_transcription_model = (typeof transcription.gemini_transcription_model === 'string'
+      && transcription.gemini_transcription_model.trim()) || DEFAULT_GEMINI_ASR_MODEL;
     if (!allowedQwen3AsrModels.value.includes(transcription.qwen3_asr_model)) {
       transcription.qwen3_asr_model = allowedQwen3AsrModels.value[0] || 'Qwen/Qwen3-ASR-0.6B';
     }
@@ -241,6 +252,7 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
     else if (canUseSenseVoice.value) selectAsrEngine('sensevoice');
     else if (canUseParakeet.value) selectAsrEngine('parakeet-ctc-ja');
     else if (canUseOpenAiAsr.value) selectAsrEngine('openai-api');
+    else if (canUseGeminiAsr.value) selectAsrEngine('gemini-api');
   }
 
   function isAsrEngineSelected(engine: AsrEngine): boolean {
@@ -280,6 +292,7 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
     canUseSenseVoice,
     canUseParakeet,
     canUseOpenAiAsr,
+    canUseGeminiAsr,
     allowedQwen3AsrModels,
     allowedSenseVoiceModels,
     allowedParakeetModels,

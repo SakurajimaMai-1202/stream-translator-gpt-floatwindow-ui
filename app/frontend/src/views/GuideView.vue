@@ -69,6 +69,7 @@ function goToHome() {
             <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('sensevoice') }}</td><td class="px-4 py-3">中、粵、英、日、韓多語言</td><td class="px-4 py-3">體積小、啟動快、內建標點</td><td class="px-4 py-3">中文 CPU 首選 SenseVoice Small（簡單模式中文預設），GPU／CPU 皆可使用</td></tr>
             <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('qwen3-asr') }}</td><td class="px-4 py-3">30 語即時轉錄</td><td class="px-4 py-3">辨識能力強、內建標點</td><td class="px-4 py-3">重視準確度可選 1.7B，重視速度可選 0.6B</td></tr>
             <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('openai-api') }}</td><td class="px-4 py-3">免下載本機模型、無本機算力需求</td><td class="px-4 py-3">雲端推論、支援 whisper-1 與 gpt-4o-transcribe</td><td class="px-4 py-3">需於「轉錄選項」填入 OpenAI ASR API Key，依官方用量計費</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('gemini-api') }}</td><td class="px-4 py-3">免下載本機模型、無本機算力需求</td><td class="px-4 py-3">雲端推論，預設使用 gemini-transcribe-1</td><td class="px-4 py-3">可於「轉錄選項」填入 Google API 金鑰，留空則沿用翻譯的 Gemini 金鑰</td></tr>
           </tbody>
         </table>
       </div>

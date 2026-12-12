@@ -27,7 +27,7 @@ import { useTranscriptionMutex } from '../composables/useTranscriptionMutex';
 import { useStatusSync } from '../composables/useStatusSync';
 import { useAppSyncEvents } from '../composables/useAppSyncEvents';
 import { runtimeApi, serverApi, type AppUpdateStatus } from '../services/api';
-import { coerceLanguageForModel,  } from '../utils/asrCapabilities';
+import { coerceLanguageForModel, DEFAULT_GEMINI_ASR_MODEL } from '../utils/asrCapabilities';
 
 const testingGpt = ref(false);
 const testingGemini = ref(false);
@@ -151,11 +151,13 @@ const localConfig = ref<any>({
   },
   transcription: {
     openai_api_key: '',
+    google_api_key: '',
     asr_compute_backend: 'auto',
     language: 'auto',
     transcription_initial_prompt: '',
     disable_transcription_context: false,
     use_openai_transcription_api: false,
+    use_gemini_transcription_api: false,
     use_qwen3_asr: false,
     use_sensevoice_asr: false,
     use_nemo_asr: false,
@@ -173,6 +175,7 @@ const localConfig = ref<any>({
     asr_corrections_case_sensitive: false,
     asr_correction_rules: [],
     openai_transcription_model: 'whisper-1',
+    gemini_transcription_model: DEFAULT_GEMINI_ASR_MODEL,
     whisper_filters: ['emoji_filter', 'repetition_filter']
   },
   translation: {

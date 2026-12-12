@@ -51,6 +51,11 @@ assert.deepEqual(languageOptionsForModel(undefined, nano), languageOptionsForMod
 for (const [saved, expected] of [
   [{ backend: 'qwen3-asr', use_sensevoice_asr: true }, 'sensevoice'],
   [{ backend: 'sensevoice', use_openai_transcription_api: true }, 'openai-api'],
+  [{ backend: 'sensevoice', use_gemini_transcription_api: true }, 'gemini-api'],
+  [{ backend: 'gemini-api' }, 'gemini-api'],
+  [{ use_gemini_transcription_api: true, use_openai_transcription_api: true }, 'openai-api'],
+  [{ use_gemini_transcription_api: true, use_qwen3_asr: true }, 'qwen3-asr'],
+  [{ transcription_engine: 'gemini_api', use_openai_transcription_api: true }, 'gemini-api'],
   [{ backend: 'faster-whisper', use_qwen3_asr: true, qwen3_asr_model: qwen06 }, 'qwen3-asr'],
   [{ backend: 'faster-whisper', use_qwen3_asr: true, model: qwen06 }, 'qwen3-asr'],
   [{ use_openai_transcription_api: true, use_qwen3_asr: true }, 'qwen3-asr'],
@@ -60,6 +65,9 @@ for (const [saved, expected] of [
   const migrated = migrateAsrSettings(saved, 'cpu');
   assert.equal(migrated.backend, expected);
   assert.equal(getAsrEngine(migrated), expected);
+  for (const [engine, flag] of Object.entries(capabilities.ASR_ENGINE_FLAGS)) {
+    assert.equal(migrated[flag], engine === expected);
+  }
   if (saved.qwen3_asr_model || saved.model) assert.equal(migrated.qwen3_asr_model, qwen06);
 }
 

@@ -1,4 +1,6 @@
 const ASR_MODEL_DISPLAY = new Map<string, [label: string, description: string]>([
+  ['gemini-transcribe-1', ['Gemini Transcribe 1（建議）', '']],
+  ['gemini-3.5-transcribe', ['Gemini 3.5 Transcribe（上一代）', '']],
   ['Qwen/Qwen3-ASR-1.7B', ['Qwen3-ASR 1.7B（30 語・推薦）', 'GPU／CPU 皆可，內建標點']],
   ['Qwen/Qwen3-ASR-0.6B', ['Qwen3-ASR 0.6B（30 語・較快）', '比 1.7B 快，GPU／CPU 皆可']],
   ['iic/SenseVoiceSmall', ['SenseVoice Small（中粵英日韓）', '速度快，GPU／CPU 皆可，內建標點']],
@@ -13,6 +15,7 @@ const ASR_ENGINE_LABELS = new Map<string, string>([
   ['sensevoice', 'SenseVoice'],
   ['parakeet-ctc-ja', 'Parakeet／Haas／Cohere'],
   ['openai-api', 'OpenAI API（雲端）'],
+  ['gemini-api', 'Gemini 雲端 ASR'],
 ]);
 
 export function asrModelLabel(modelId: string): string {

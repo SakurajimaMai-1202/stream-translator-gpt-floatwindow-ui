@@ -11,6 +11,9 @@ export const QWEN_ASR_MODELS = ['Qwen/Qwen3-ASR-1.7B', 'Qwen/Qwen3-ASR-0.6B'];
 export const SENSEVOICE_MODEL_ID = 'iic/SenseVoiceSmall';
 export const PARAKEET_V3_MODEL_ID = 'nvidia/parakeet-tdt-0.6b-v3';
 export const LOCAL_ASR_ENGINES = ['qwen3-asr', 'sensevoice', 'parakeet-ctc-ja'];
+export const REMOTE_ASR_ENGINES = ['openai-api', 'gemini-api'] as const;
+export const DEFAULT_GEMINI_ASR_MODEL = 'gemini-transcribe-1';
+export const GEMINI_ASR_MODELS = [DEFAULT_GEMINI_ASR_MODEL, 'gemini-3.5-transcribe'];
 export const CPU_ONLY_PARAKEET_MODELS = [HAAS_MODEL_ID, ...COHERE_MODEL_IDS];
 
 export const ASR_ENGINE_FLAGS = {
@@ -18,6 +21,7 @@ export const ASR_ENGINE_FLAGS = {
   'parakeet-ctc-ja': 'use_nemo_asr',
   'qwen3-asr': 'use_qwen3_asr',
   'openai-api': 'use_openai_transcription_api',
+  'gemini-api': 'use_gemini_transcription_api',
 } as const;
 export type AsrEngine = keyof typeof ASR_ENGINE_FLAGS;
 const ASR_ENGINE_IDS = Object.keys(ASR_ENGINE_FLAGS) as AsrEngine[];

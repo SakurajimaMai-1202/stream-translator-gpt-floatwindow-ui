@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
 import { translationApi, configApi, runtimeApi, type Config, type AudioSource, type RuntimeStatus, type SubtitleLatencyTrace, type LatencyWindowSnapshot } from '../services/api';
-import { CPU_ONLY_PARAKEET_MODELS, getAsrEngine, migrateAsrSettings, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, SENSEVOICE_MODEL_ID } from '../utils/asrCapabilities';
+import { CPU_ONLY_PARAKEET_MODELS, DEFAULT_GEMINI_ASR_MODEL, getAsrEngine, migrateAsrSettings, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, SENSEVOICE_MODEL_ID } from '../utils/asrCapabilities';
 
 export interface HomeInputState {
   urlInput: string;
@@ -259,6 +259,7 @@ export const useTranslationStore = defineStore('translation', () => {
         sensevoice: SENSEVOICE_MODEL_ID,
         'parakeet-ctc-ja': parakeetModel,
         'openai-api': typeof transcription.openai_transcription_model === 'string' ? transcription.openai_transcription_model : 'whisper-1',
+        'gemini-api': (typeof transcription.gemini_transcription_model === 'string' && transcription.gemini_transcription_model.trim()) || DEFAULT_GEMINI_ASR_MODEL,
       };
       const response = await translationApi.start({
         audio_source: 'url',

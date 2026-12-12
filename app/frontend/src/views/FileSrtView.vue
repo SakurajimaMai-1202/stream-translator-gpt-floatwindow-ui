@@ -18,7 +18,11 @@ import UiSelect from '../components/UiSelect.vue';
 import { useNativePicker } from '../composables/useNativePicker';
 import { readinessApi, translationApi, type Config } from '../services/api';
 import { asrEngineLabel, asrModelLabel } from '../utils/asrModelLabels';
-import { CPU_ONLY_PARAKEET_MODELS, HAAS_MODEL_ID, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, getAsrEngine, migrateAsrSettings, coerceLanguageForModel, findAsrCapability, languageOptionsForModel } from '../utils/asrCapabilities';
+import {
+  ASR_ENGINE_FLAGS, CPU_ONLY_PARAKEET_MODELS, GEMINI_ASR_MODELS, HAAS_MODEL_ID,
+  PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, REMOTE_ASR_ENGINES, coerceLanguageForModel,
+  findAsrCapability, getAsrEngine, languageOptionsForModel, migrateAsrSettings, type AsrEngine,
+} from '../utils/asrCapabilities';
 import { useTranslationStore } from '../stores/translation';
 
 const store = useTranslationStore();
@@ -46,9 +50,10 @@ const asrEngines = {
   sensevoice: { label: asrEngineLabel('sensevoice'), key: 'sensevoice_model', models: ['iic/SenseVoiceSmall'] },
   'parakeet-ctc-ja': { label: asrEngineLabel('parakeet-ctc-ja'), key: 'nemo_asr_model', models: [PARAKEET_V3_MODEL_ID, ...CPU_ONLY_PARAKEET_MODELS] },
   'openai-api': { label: asrEngineLabel('openai-api'), key: 'openai_transcription_model', models: ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'] },
+  'gemini-api': { label: asrEngineLabel('gemini-api'), key: 'gemini_transcription_model', models: GEMINI_ASR_MODELS },
 } as const;
-type AsrEngine = keyof typeof asrEngines;
 const engineIds = Object.keys(asrEngines) as AsrEngine[];
+const remoteEngines = new Set<AsrEngine>(REMOTE_ASR_ENGINES);
 const engine = ref<AsrEngine>('qwen3-asr');
 const models = reactive<Partial<Record<AsrEngine, string>>>({});
 const asrModel = computed({
@@ -60,15 +65,14 @@ const inputLanguage = ref('auto');
 const runtime = computed(() => store.runtimeStatus);
 const gpuCapabilities = computed(() => runtime.value?.capabilities);
 const canUseGpu = computed(() => !!runtime.value && runtime.value.profile !== 'cpu');
-const cpuEngineOptions: AsrEngine[] = ['qwen3-asr', 'sensevoice', 'parakeet-ctc-ja', 'openai-api'];
 const cpuModels: Partial<Record<AsrEngine, string[]>> = {
   'parakeet-ctc-ja': ['nvidia/parakeet-tdt-0.6b-v3', ...CPU_ONLY_PARAKEET_MODELS],
   'qwen3-asr': ['Qwen/Qwen3-ASR-0.6B', 'Qwen/Qwen3-ASR-1.7B'],
 };
 const engineOptions = computed(() => {
-  if (computeBackend.value === 'cpu') return cpuEngineOptions;
+  if (computeBackend.value === 'cpu') return engineIds;
   return engineIds.filter(id => {
-    const supported = id === 'openai-api' ? gpuCapabilities.value?.remote_asr_engines : gpuCapabilities.value?.local_asr_engines;
+    const supported = remoteEngines.has(id) ? gpuCapabilities.value?.remote_asr_engines : gpuCapabilities.value?.local_asr_engines;
     return !supported || supported.includes(id);
   });
 });
@@ -82,9 +86,9 @@ const modelOptions = computed(() => {
   const knownModels: readonly string[] = asrEngines[engine.value].models;
   const supportedModels = available?.filter(id => knownModels.includes(id));
   const options = [...(available ? supportedModels ?? [] : knownModels)];
-  if (engine.value === 'openai-api') {
-    const saved = config.value?.transcription?.openai_transcription_model;
-    if (saved && !options.includes(saved)) options.push(saved);
+  if (remoteEngines.has(engine.value)) {
+    const saved = config.value?.transcription?.[asrEngines[engine.value].key];
+    if (typeof saved === 'string' && saved && !options.includes(saved)) options.push(saved);
   }
   if (computeBackend.value === 'gpu') return options.filter(id => !CPU_ONLY_PARAKEET_MODELS.includes(id));
   return options;
@@ -299,10 +303,7 @@ async function startConversion() {
           backend: engine.value,
           asr_compute_backend: computeBackend.value,
           language,
-          use_qwen3_asr: engine.value === 'qwen3-asr',
-          use_sensevoice_asr: engine.value === 'sensevoice',
-          use_nemo_asr: engine.value === 'parakeet-ctc-ja',
-          use_openai_transcription_api: engine.value === 'openai-api',
+          ...Object.fromEntries(engineIds.map(id => [ASR_ENGINE_FLAGS[id], id === engine.value])),
           [asrEngines[engine.value].key]: asrModel.value,
         },
         translation: {

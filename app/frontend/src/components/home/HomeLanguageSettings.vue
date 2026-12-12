@@ -4,9 +4,10 @@ import { ref, computed, watch } from 'vue';
 import { configApi, translationApi } from '../../services/api';
 import UiSelect, { type UiSelectOption } from '../UiSelect.vue';
 import { simpleAsrModel, simpleAsrLanguages } from '../../utils/simpleAsr';
-import { CPU_ONLY_PARAKEET_MODELS, isModelLanguageCompatible, languageOptionsForModel } from '../../utils/asrCapabilities';
+import { CPU_ONLY_PARAKEET_MODELS, GEMINI_ASR_MODELS, isModelLanguageCompatible, languageOptionsForModel } from '../../utils/asrCapabilities';
 import { useHomeContext } from '../../composables/home/homeContext';
 const {
+  selectedGeminiTranscriptionModel,
   router, interfaceMode, store, qwen3AsrModels, parakeetModels, selectedAsrModelId, selectedAsrCapability, selectedTranscriptionEngine, selectedAsrComputeBackend, selectedQwen3AsrModel, selectedSenseVoiceModel, selectedParakeetModel, selectedOpenAiTranscriptionModel, selectedInputLanguage, selectedOutputLanguage, selectedBackend, translationEnabled, sameLanguageSelected, runtimeCapabilities, allowedTranscriptionEngines, allowedQwen3AsrModels, allowedParakeetModels
 } = useHomeContext();
 
@@ -100,7 +101,8 @@ const allTranscriptionEngineOptions: UiSelectOption[] = [
   { value: 'qwen3-asr', label: asrEngineLabel('qwen3-asr'), group: '本機 ASR' },
   { value: 'sensevoice', label: asrEngineLabel('sensevoice'), group: '本機 ASR' },
   { value: 'parakeet-ctc-ja', label: asrEngineLabel('parakeet-ctc-ja'), group: '本機 ASR' },
-  { value: 'openai-api', label: asrEngineLabel('openai-api'), group: '遠端 ASR' }
+  { value: 'openai-api', label: asrEngineLabel('openai-api'), group: '遠端 ASR' },
+  { value: 'gemini-api', label: asrEngineLabel('gemini-api'), group: '遠端 ASR' },
 ];
 
 const qwen3AsrModelOptions = computed<UiSelectOption[]>(() =>
@@ -182,6 +184,10 @@ const backendOptions = computed<UiSelectOption[]>(() => {
 });
 
 const OPENAI_TRANSCRIPTION_MODELS = ['whisper-1', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe'];
+
+const geminiTranscriptionModelOptions = computed<UiSelectOption[]>(() =>
+  [...new Set([...GEMINI_ASR_MODELS, selectedGeminiTranscriptionModel.value])].map(value => ({ value, label: asrModelLabel(value) }))
+);
 
 const openAiTranscriptionModelOptions = computed<UiSelectOption[]>(() => {
   const current = selectedOpenAiTranscriptionModel.value;
@@ -377,6 +383,13 @@ const simpleModelId = computed(() => simpleAsrModel(selectedInputLanguage.value)
                       v-else-if="selectedTranscriptionEngine === 'openai-api'"
                       v-model="selectedOpenAiTranscriptionModel"
                       :options="openAiTranscriptionModelOptions"
+                      :disabled="store.isRunning"
+                      button-class="bg-white/5 border border-white/10 text-xs rounded-lg"
+                    />
+                    <UiSelect
+                      v-else-if="selectedTranscriptionEngine === 'gemini-api'"
+                      v-model="selectedGeminiTranscriptionModel"
+                      :options="geminiTranscriptionModelOptions"
                       :disabled="store.isRunning"
                       button-class="bg-white/5 border border-white/10 text-xs rounded-lg"
                     />

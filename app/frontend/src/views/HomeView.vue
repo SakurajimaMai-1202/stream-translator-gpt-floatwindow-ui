@@ -1124,6 +1124,21 @@ async function handleStart() {
     return;
   }
 
+  // Simple mode: finish the speed check before offering the 2B download, so a weak PC is not
+  // asked to download 2B only to be told afterwards that Nano suits it better.
+  if (simpleUsesCohere.value && !interfaceMode.cohereChoice && !selectedAsrModelDownloaded.value) {
+    try {
+      const result = await runtimeApi.benchmarkCpuAsr();
+      simpleCpuBenchmark.value = result;
+      if (result.available && result.recommended_model === COHERE_NANO_MODEL_ID) {
+        store.errorMessage = '這台電腦建議改用 Cohere Nano，請先在上方選擇要使用的模型再開始';
+        return;
+      }
+    } catch {
+      // The check is advisory; continue with Cohere 2B.
+    }
+  }
+
   if (selectedDownloadEngine.value && !selectedAsrModelDownloaded.value) {
     const confirmed = window.confirm(
       `尚未下載 ASR 模型「${selectedAsrModelId.value}」。\n\n要現在下載嗎？下載完成後會自動繼續啟動即時轉譯。`

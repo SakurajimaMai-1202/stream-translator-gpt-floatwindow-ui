@@ -8,6 +8,7 @@ import os
 import subprocess
 import socket
 import time
+import threading
 import logging
 import re
 import codecs
@@ -15,7 +16,7 @@ from pathlib import Path
 from backend.core.admin_auth import TOKEN_ENV, get_admin_token
 from backend.core.admin_host import get_admin_host
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QProcess, QProcessEnvironment, QTimer, pyqtSignal, QObject
+from PyQt6.QtCore import QProcess, QProcessEnvironment, QTimer, pyqtSignal, pyqtSlot, QObject, Qt
 
 logger = logging.getLogger(__name__)
 
@@ -70,12 +71,18 @@ class _Utf8LineDecoder:
             self._pending = lines.pop()
         return [line.rstrip("\r") for line in lines if line.rstrip("\r")]
 
+def _startup_probe_delay_ms(failed_attempts: int) -> int:
+    delays = (100, 200, 400, 800, 1000)
+    return delays[min(failed_attempts, len(delays) - 1)]
+
+
 class BackendProcess(QObject):
     """FastAPI 後端程序管理器"""
     
     started = pyqtSignal()
     stopped = pyqtSignal()
     error = pyqtSignal(str)
+    _startup_probe_finished = pyqtSignal(object, bool)
     
     def __init__(self, backend_dir: Path, port: int = 8000):
         super().__init__()
@@ -88,6 +95,9 @@ class BackendProcess(QObject):
         self._stdout_decoder = _Utf8LineDecoder()
         self._stderr_decoder = _Utf8LineDecoder()
         self._stop_requested = False
+        self._startup_probe_finished.connect(
+            self._on_startup_probe_finished, Qt.ConnectionType.QueuedConnection
+        )
         
     def start(self):
         """啟動後端程序"""
@@ -153,7 +163,7 @@ class BackendProcess(QObject):
         self.process.start()
         
         # 等待後端啟動
-        QTimer.singleShot(2000, self._check_startup)
+        self._schedule_startup_probe()
         
     def stop(self):
         """停止後端程序"""
@@ -171,9 +181,27 @@ class BackendProcess(QObject):
             self.process.deleteLater()
             self.process = None
         
-    def _check_startup(self):
-        """檢查後端是否成功啟動"""
-        if self._check_backend_health():
+    def _schedule_startup_probe(self):
+        process = self.process
+        QTimer.singleShot(
+            _startup_probe_delay_ms(self._start_attempts),
+            lambda: self._check_startup(process),
+        )
+
+    def _check_startup(self, process):
+        if process is not self.process or self._stop_requested:
+            return
+
+        def probe():
+            self._startup_probe_finished.emit(process, self._check_backend_health())
+
+        threading.Thread(target=probe, daemon=True).start()
+
+    @pyqtSlot(object, bool)
+    def _on_startup_probe_finished(self, process, healthy):
+        if process is not self.process or self._stop_requested:
+            return
+        if healthy:
             logger.info("後端啟動成功")
             self.started.emit()
         else:
@@ -190,7 +218,7 @@ class BackendProcess(QObject):
                     self._startup_timeout_seconds,
                     self._start_attempts,
                 )
-                QTimer.singleShot(2000, self._check_startup)
+                self._schedule_startup_probe()
             else:
                 error_msg = f"後端在 {self._startup_timeout_seconds} 秒內未完成啟動，請檢查日誌"
                 logger.error(error_msg)
@@ -200,8 +228,8 @@ class BackendProcess(QObject):
         """檢查後端健康狀態"""
         try:
             import urllib.request
-            response = urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/health", timeout=2)
-            return response.status == 200
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/health", timeout=2) as response:
+                return response.status == 200
         except Exception as e:
             logger.debug(f"後端健康檢查失敗: {e}")
             return False

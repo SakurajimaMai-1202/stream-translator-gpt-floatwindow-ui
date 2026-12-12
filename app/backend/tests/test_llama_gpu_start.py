@@ -2,11 +2,13 @@
 import asyncio
 import io
 from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from fastapi import Request
 
 from backend.api import llama
+from backend.core import external_process, llama_devices
 
 
 @pytest.fixture
@@ -31,9 +33,9 @@ def launch(monkeypatch, tmp_path):
     monkeypatch.setattr(llama, "_server_start_lock", asyncio.Lock())
     monkeypatch.setattr(llama, "popen_external", popen)
     monkeypatch.setattr(llama, "assign_process", lambda process: captured.setdefault("assigned", process))
-    monkeypatch.setattr(llama, "_flash_attn_args", lambda *args: [])
-    monkeypatch.setattr(llama, "supports_device_selection", lambda *args: True)
-    monkeypatch.setattr(llama, "gpu_logging_args", lambda *args: ["--verbosity", "4"])
+    monkeypatch.setattr(llama_devices, "run_external", lambda *args, **kwargs: SimpleNamespace(
+        stdout="--device --verbosity", stderr="",
+    ))
     monkeypatch.setattr(llama, "configure_dedicated_file_logger", lambda *args: llama.logger)
     devices = [dict(id="Vulkan0", name="Intel Arc Graphics", memory_mb=15000, is_integrated=True, eligible=False),
                dict(id="Vulkan1", name="AMD Radeon RX 7600", memory_mb=8192, is_integrated=False, eligible=True)]
@@ -43,6 +45,36 @@ def launch(monkeypatch, tmp_path):
         request = Request({"type": "http", "client": ("127.0.0.1", 12345), "headers": []})
         return asyncio.run(llama.start_server(config, llama.BackgroundTasks(), request))
     return start, captured
+
+
+def test_launch_shares_help_probe_and_invalidates_when_runtime_changes(launch, monkeypatch):
+    start, captured = launch
+    monkeypatch.setattr(llama_devices, "run_external", external_process.run_external)
+    monkeypatch.setattr(llama, "_is_index_translate_model", lambda *args: True)
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.returncode = 0
+    process.communicate.return_value = (
+        "--device --verbosity --flash-attn [on|off|auto]",
+        "--load-mode MODE --reasoning [on|off|auto]",
+    )
+    popen = Mock(return_value=process)
+    monkeypatch.setattr(external_process.subprocess, "Popen", popen)
+
+    start(n_gpu_layers=99, no_mmap=True, flash_attn="off")
+    cmd = captured["cmd"]
+    assert cmd[cmd.index("--verbosity") + 1] == "4"
+    assert cmd[cmd.index("--flash-attn") + 1] == "off"
+    assert cmd[cmd.index("--load-mode") + 1] == "none"
+    assert cmd[cmd.index("--reasoning") + 1] == "off"
+    assert popen.call_count == 1
+    assert popen.call_args.args[0] == [cmd[0], "--help"]
+
+    from pathlib import Path
+    Path(cmd[0]).write_bytes(b"updated runtime")
+    monkeypatch.setattr(llama, "llama_state", llama.LlamaState())
+    start(n_gpu_layers=99, no_mmap=True)
+    assert popen.call_count == 2
 
 
 def test_auto_discrete_single_device_and_sanitized_env(launch, monkeypatch):

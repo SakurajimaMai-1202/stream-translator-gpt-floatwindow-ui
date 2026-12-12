@@ -135,3 +135,16 @@ def test_backend_relay_levels_and_frontend_unchanged(caplog):
         for prefix, line, default, expected in cases:
             relay(prefix, line, default)
             assert caplog.records[-1].levelno == expected
+
+
+def test_backend_startup_probe_backoff():
+    # Load the schedule without importing PyQt6.
+    import ast
+
+    source = ast.parse((APP_DIR / "services.py").read_text(encoding="utf-8"))
+    schedule = next(node for node in source.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "_startup_probe_delay_ms")
+    namespace = {}
+    exec(compile(ast.Module(body=[schedule], type_ignores=[]), "services.py", "exec"), namespace)
+    delay = namespace["_startup_probe_delay_ms"]
+    assert [delay(attempt) for attempt in range(7)] == [100, 200, 400, 800, 1000, 1000, 1000]

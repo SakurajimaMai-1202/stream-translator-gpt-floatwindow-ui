@@ -15,14 +15,13 @@ import os
 import threading
 import time
 import socket
-from functools import lru_cache
 from backend.config import settings
 from backend.core.hardware_detector import default_llama_gpu_layers
 from backend.core.external_process import run_external, popen_external
 from backend.core.process_lifecycle import assign_process
 from backend.core.llama_runtime_installer import active_runtime_executable, installer, list_latest_variants, llama_root
 from backend.core.llama_model_installer import model_installer
-from backend.core.llama_devices import enumerate_devices, select_device, supports_device_selection, update_gpu_evidence, gpu_logging_args, llama_child_env
+from backend.core.llama_devices import enumerate_devices, select_device, supports_device_selection, update_gpu_evidence, gpu_logging_args, llama_child_env, runtime_help
 from backend.core.logging_setup import configure_dedicated_file_logger
 from backend.core.portable_paths import get_app_root
 
@@ -44,6 +43,7 @@ class LlamaState:
         
 llama_state = LlamaState()
 _server_start_lock = asyncio.Lock()
+_SERVER_BUSY_DETAIL = "伺服器正在啟動或停止中，請稍後再試"
 
 
 def _select_server_error(current: Optional[str], line: str) -> Optional[str]:
@@ -76,21 +76,10 @@ def _is_index_translate_model(model_path: str | Path) -> bool:
     return "indextranslate" in compact_name
 
 
-@lru_cache(maxsize=8)
 def _disable_thinking_args(server_exe: str) -> List[str]:
     """Return the server-wide thinking switch supported by this llama.cpp build."""
     try:
-        result = run_external(
-            [server_exe, "--help"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5, env=llama_child_env(),
-            check=False,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-        help_text = f"{result.stdout}\n{result.stderr}".lower()
+        help_text = runtime_help(server_exe).lower()
         # Newer builds deprecate enable_thinking via chat-template-kwargs.
         if "--reasoning [on|off" in help_text:
             return ["--reasoning", "off"]
@@ -125,21 +114,10 @@ def _effective_memory_options(
     return _normalize_flash_attn_mode(flash_attn), no_mmap
 
 
-@lru_cache(maxsize=24)
 def _flash_attn_args(server_exe: str, mode: FlashAttentionMode = "auto") -> List[str]:
     """Return the Flash Attention syntax supported by this llama.cpp build."""
     try:
-        result = run_external(
-            [server_exe, "--help"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5, env=llama_child_env(),
-            check=False,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-        help_text = f"{result.stdout}\n{result.stderr}".lower()
+        help_text = runtime_help(server_exe).lower()
         if "--flash-attn [on|off|auto]" in help_text:
             return ["--flash-attn", mode]
     except Exception as exc:
@@ -150,21 +128,10 @@ def _flash_attn_args(server_exe: str, mode: FlashAttentionMode = "auto") -> List
     return ["--flash-attn"] if mode == "on" else []
 
 
-@lru_cache(maxsize=8)
 def _no_mmap_args(server_exe: str) -> List[str]:
     """Return the no-mmap syntax supported by this llama.cpp build."""
     try:
-        result = run_external(
-            [server_exe, "--help"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5, env=llama_child_env(),
-            check=False,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-        help_text = f"{result.stdout}\n{result.stderr}".lower()
+        help_text = runtime_help(server_exe).lower()
         if "--load-mode mode" in help_text:
             return ["--load-mode", "none"]
         if "--no-mmap" in help_text:
@@ -383,7 +350,7 @@ async def start_server(config: ServerConfig, background_tasks: BackgroundTasks, 
     啟動 llama.cpp 伺服器
     """
     if _server_start_lock.locked():
-        raise HTTPException(status_code=409, detail="伺服器正在啟動中")
+        raise HTTPException(status_code=409, detail=_SERVER_BUSY_DETAIL)
     async with _server_start_lock:
         return await _start_server(config, background_tasks, request)
 
@@ -458,18 +425,20 @@ async def _start_server(config: ServerConfig, background_tasks: BackgroundTasks,
         cmd.extend(await asyncio.to_thread(gpu_logging_args, str(server_exe)))
 
     # 進階選項
-    cmd.extend(_flash_attn_args(str(server_exe), effective_flash_attn))
+    cmd.extend(await asyncio.to_thread(_flash_attn_args, str(server_exe), effective_flash_attn))
+    mmap_args = []
     if effective_no_mmap:
-        cmd.extend(_no_mmap_args(str(server_exe)))
+        mmap_args = await asyncio.to_thread(_no_mmap_args, str(server_exe))
+        cmd.extend(mmap_args)
     if _is_index_translate_model(model_path):
-        cmd.extend(_disable_thinking_args(str(server_exe)))
+        cmd.extend(await asyncio.to_thread(_disable_thinking_args, str(server_exe)))
     
     try:
         process_logger = configure_dedicated_file_logger("llama.server", "llama")
         if _is_hymt_model(model_path):
             compatibility_message = (
                 "Hy-MT 1.x/Hy-MT2 compatibility override applied: Flash Attention disabled, mmap disabled "
-                f"({' '.join(_no_mmap_args(str(server_exe)))})."
+                f"({' '.join(mmap_args)})."
             )
             logger.info(compatibility_message)
             process_logger.info(compatibility_message)
@@ -560,7 +529,7 @@ async def _start_server(config: ServerConfig, background_tasks: BackgroundTasks,
                 try:
                     process.kill()
                 finally:
-                    process.wait(timeout=5)
+                    await asyncio.to_thread(process.wait, timeout=5)
             except Exception:
                 logger.exception("Failed to clean up llama-server after startup failure")
             finally:
@@ -577,7 +546,7 @@ async def _start_server(config: ServerConfig, background_tasks: BackgroundTasks,
 async def stop_server():
     """停止 llama.cpp 伺服器"""
     if _server_start_lock.locked():
-        raise HTTPException(status_code=409, detail="伺服器正在啟動中，請稍後再停止")
+        raise HTTPException(status_code=409, detail=_SERVER_BUSY_DETAIL)
     if not llama_state.is_running:
         raise HTTPException(status_code=400, detail="伺服器未執行")
     
@@ -585,27 +554,28 @@ async def stop_server():
     if process is None:
         raise HTTPException(status_code=409, detail="此伺服器並非由本應用程式啟動，請手動關閉伺服器")
 
-    try:
-        process.terminate()
+    async with _server_start_lock:
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+            process.terminate()
+            try:
+                await asyncio.to_thread(process.wait, timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                await asyncio.to_thread(process.wait, timeout=5)
 
-        if llama_state.server_process is process:
-            llama_state.server_process = None
-            llama_state.is_running = False
-            llama_state.is_ready = False  # 重置就緒狀態
-            llama_state.server_url = None
-            llama_state.current_model = None
-            llama_state.gpu_selection = {}
-        
-        return {"status": "stopped"}
-        
-    except Exception as e:
-        logger.error(f"Failed to stop server: {e}")
-        raise HTTPException(status_code=500, detail=f"停止伺服器失敗: {str(e)}")
+            if llama_state.server_process is process or llama_state.server_process is None:
+                llama_state.server_process = None
+                llama_state.is_running = False
+                llama_state.is_ready = False  # 重置就緒狀態
+                llama_state.server_url = None
+                llama_state.current_model = None
+                llama_state.gpu_selection = {}
+
+            return {"status": "stopped"}
+
+        except Exception as e:
+            logger.error(f"Failed to stop server: {e}")
+            raise HTTPException(status_code=500, detail=f"停止伺服器失敗: {str(e)}")
 
 
 @router.get("/server/status", response_model=ServerStatus)

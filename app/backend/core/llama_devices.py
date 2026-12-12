@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import subprocess
+from threading import Lock
 from functools import lru_cache
 from pathlib import Path
 
@@ -65,33 +66,34 @@ def enumerate_devices(server_exe: str, allow_integrated_gpu: bool = False) -> di
         return dict(devices=[], error=str(exc), server_exe=server_exe)
 
 
-def supports_device_selection(server_exe: str) -> bool:
+_runtime_help_lock = Lock()
+
+
+def runtime_help(server_exe: str) -> str:
     try:
         stat = Path(server_exe).stat()
-    except OSError:
-        return False
-    return "--device" in _runtime_help(server_exe, stat.st_mtime_ns, stat.st_size)
+        # Serialize cold lookups so concurrent callers share the same subprocess.
+        with _runtime_help_lock:
+            return _runtime_help(server_exe, stat.st_mtime_ns, stat.st_size)
+    except (OSError, subprocess.TimeoutExpired):
+        logger.debug("讀取 llama.cpp 說明失敗", exc_info=True)
+        return ""
+
+
+def supports_device_selection(server_exe: str) -> bool:
+    return "--device" in runtime_help(server_exe)
 
 
 def gpu_logging_args(server_exe: str) -> list[str]:
-    try:
-        stat = Path(server_exe).stat()
-        help_text = _runtime_help(server_exe, stat.st_mtime_ns, stat.st_size)
-        return ["--verbosity", "4"] if "--verbosity" in help_text else []
-    except OSError:
-        return []
+    return ["--verbosity", "4"] if "--verbosity" in runtime_help(server_exe) else []
 
 
 @lru_cache(maxsize=24)
 def _runtime_help(server_exe: str, mtime_ns: int, size: int) -> str:
-    try:
-        result = run_external([server_exe, "--help"], capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", timeout=5, env=llama_child_env(),
-                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-        return (result.stdout or "") + (result.stderr or "")
-    except (OSError, subprocess.TimeoutExpired):
-        logger.debug("讀取 llama.cpp 說明失敗", exc_info=True)
-        return ""
+    result = run_external([server_exe, "--help"], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=5, env=llama_child_env(),
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    return (result.stdout or "") + "\n" + (result.stderr or "")
 
 
 def select_device(devices: list[dict], requested: str = "auto", expected_name: str = "") -> dict:

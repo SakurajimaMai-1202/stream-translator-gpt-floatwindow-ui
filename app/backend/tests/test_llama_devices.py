@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -5,7 +6,27 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from backend.core import llama_devices
 from backend.core.llama_devices import parse_devices, select_device, update_gpu_evidence
+
+
+def test_runtime_help_retries_timeout_then_caches_success(monkeypatch, tmp_path):
+    server_exe = tmp_path / "llama-server.exe"
+    server_exe.touch()
+    calls = []
+
+    def run_help(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return SimpleNamespace(stdout="--device", stderr="--verbosity")
+
+    monkeypatch.setattr(llama_devices, "run_external", run_help)
+
+    assert llama_devices.runtime_help(str(server_exe)) == ""
+    assert llama_devices.runtime_help(str(server_exe)) == "--device\n--verbosity"
+    assert llama_devices.runtime_help(str(server_exe)) == "--device\n--verbosity"
+    assert calls == [[str(server_exe), "--help"]] * 2
 
 
 def test_runtime_ids_and_integrated_arc_are_not_os_indices():

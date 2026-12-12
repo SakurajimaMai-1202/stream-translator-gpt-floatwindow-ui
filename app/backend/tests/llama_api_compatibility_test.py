@@ -7,6 +7,7 @@ import pytest
 from fastapi import Request
 
 from backend.api import llama
+from backend.core import llama_devices
 from backend.api import config as config_api
 
 
@@ -248,10 +249,10 @@ def test_resource_status_parses_first_gpu_and_reuses_cache(monkeypatch, stdout, 
     assert first["gpu_percent"] == 32.0
 
 
-def test_flash_attention_uses_explicit_value_for_new_runtime(monkeypatch):
-    llama._flash_attn_args.cache_clear()
+def test_flash_attention_uses_explicit_value_for_new_runtime(monkeypatch, tmp_path):
+    (tmp_path / "new-llama-server.exe").touch()
     monkeypatch.setattr(
-        llama,
+        llama_devices,
         "run_external",
         lambda *args, **kwargs: SimpleNamespace(
             stdout="--flash-attn [on|off|auto] set Flash Attention use",
@@ -259,13 +260,13 @@ def test_flash_attention_uses_explicit_value_for_new_runtime(monkeypatch):
         ),
     )
 
-    assert llama._flash_attn_args("new-llama-server.exe", "auto") == ["--flash-attn", "auto"]
+    assert llama._flash_attn_args(str(tmp_path / "new-llama-server.exe"), "auto") == ["--flash-attn", "auto"]
 
 
-def test_flash_attention_uses_boolean_switch_for_old_runtime(monkeypatch):
-    llama._flash_attn_args.cache_clear()
+def test_flash_attention_uses_boolean_switch_for_old_runtime(monkeypatch, tmp_path):
+    (tmp_path / "old-llama-server.exe").touch()
     monkeypatch.setattr(
-        llama,
+        llama_devices,
         "run_external",
         lambda *args, **kwargs: SimpleNamespace(
             stdout="--flash-attn enable Flash Attention",
@@ -273,14 +274,14 @@ def test_flash_attention_uses_boolean_switch_for_old_runtime(monkeypatch):
         ),
     )
 
-    assert llama._flash_attn_args("old-llama-server.exe", "on") == ["--flash-attn"]
-    assert llama._flash_attn_args("old-llama-server.exe", "auto") == []
+    assert llama._flash_attn_args(str(tmp_path / "old-llama-server.exe"), "on") == ["--flash-attn"]
+    assert llama._flash_attn_args(str(tmp_path / "old-llama-server.exe"), "auto") == []
 
 
-def test_no_mmap_uses_load_mode_none_for_new_runtime(monkeypatch):
-    llama._no_mmap_args.cache_clear()
+def test_no_mmap_uses_load_mode_none_for_new_runtime(monkeypatch, tmp_path):
+    (tmp_path / "new-llama-server.exe").touch()
     monkeypatch.setattr(
-        llama,
+        llama_devices,
         "run_external",
         lambda *args, **kwargs: SimpleNamespace(
             stdout="--load-mode MODE model loading mode",
@@ -288,13 +289,13 @@ def test_no_mmap_uses_load_mode_none_for_new_runtime(monkeypatch):
         ),
     )
 
-    assert llama._no_mmap_args("new-llama-server.exe") == ["--load-mode", "none"]
+    assert llama._no_mmap_args(str(tmp_path / "new-llama-server.exe")) == ["--load-mode", "none"]
 
 
-def test_no_mmap_uses_legacy_switch_for_old_runtime(monkeypatch):
-    llama._no_mmap_args.cache_clear()
+def test_no_mmap_uses_legacy_switch_for_old_runtime(monkeypatch, tmp_path):
+    (tmp_path / "old-llama-server.exe").touch()
     monkeypatch.setattr(
-        llama,
+        llama_devices,
         "run_external",
         lambda *args, **kwargs: SimpleNamespace(
             stdout="--mmap, --no-mmap whether to memory-map model",
@@ -302,13 +303,13 @@ def test_no_mmap_uses_legacy_switch_for_old_runtime(monkeypatch):
         ),
     )
 
-    assert llama._no_mmap_args("old-llama-server.exe") == ["--no-mmap"]
+    assert llama._no_mmap_args(str(tmp_path / "old-llama-server.exe")) == ["--no-mmap"]
 
 
-def test_index_translate_disables_thinking_with_reasoning_off(monkeypatch):
-    llama._disable_thinking_args.cache_clear()
+def test_index_translate_disables_thinking_with_reasoning_off(monkeypatch, tmp_path):
+    (tmp_path / "newest-llama-server.exe").touch()
     monkeypatch.setattr(
-        llama,
+        llama_devices,
         "run_external",
         lambda *args, **kwargs: SimpleNamespace(
             stdout="-rea,  --reasoning [on|off|auto]        Use reasoning/thinking in the chat\n"
@@ -317,13 +318,13 @@ def test_index_translate_disables_thinking_with_reasoning_off(monkeypatch):
         ),
     )
 
-    assert llama._disable_thinking_args("newest-llama-server.exe") == ["--reasoning", "off"]
+    assert llama._disable_thinking_args(str(tmp_path / "newest-llama-server.exe")) == ["--reasoning", "off"]
 
 
-def test_index_translate_disables_thinking_with_chat_template_kwargs(monkeypatch):
-    llama._disable_thinking_args.cache_clear()
+def test_index_translate_disables_thinking_with_chat_template_kwargs(monkeypatch, tmp_path):
+    (tmp_path / "new-llama-server.exe").touch()
     monkeypatch.setattr(
-        llama,
+        llama_devices,
         "run_external",
         lambda *args, **kwargs: SimpleNamespace(
             stdout="--chat-template-kwargs STRING sets additional params\n--reasoning-budget N token budget",
@@ -331,27 +332,27 @@ def test_index_translate_disables_thinking_with_chat_template_kwargs(monkeypatch
         ),
     )
 
-    assert llama._disable_thinking_args("new-llama-server.exe") == [
+    assert llama._disable_thinking_args(str(tmp_path / "new-llama-server.exe")) == [
         "--chat-template-kwargs", '{"enable_thinking": false}',
     ]
 
 
-def test_index_translate_falls_back_to_reasoning_budget_or_nothing(monkeypatch):
-    llama._disable_thinking_args.cache_clear()
+def test_index_translate_falls_back_to_reasoning_budget_or_nothing(monkeypatch, tmp_path):
+    (tmp_path / "mid-llama-server.exe").touch()
+    (tmp_path / "old-llama-server.exe").touch()
     monkeypatch.setattr(
-        llama,
+        llama_devices,
         "run_external",
         lambda *args, **kwargs: SimpleNamespace(stdout="--reasoning-budget N token budget", stderr=""),
     )
-    assert llama._disable_thinking_args("mid-llama-server.exe") == ["--reasoning-budget", "0"]
+    assert llama._disable_thinking_args(str(tmp_path / "mid-llama-server.exe")) == ["--reasoning-budget", "0"]
 
-    llama._disable_thinking_args.cache_clear()
     monkeypatch.setattr(
-        llama,
+        llama_devices,
         "run_external",
         lambda *args, **kwargs: SimpleNamespace(stdout="-m FNAME model path", stderr=""),
     )
-    assert llama._disable_thinking_args("old-llama-server.exe") == []
+    assert llama._disable_thinking_args(str(tmp_path / "old-llama-server.exe")) == []
 
 
 def test_index_translate_model_detection():
@@ -480,7 +481,7 @@ def test_concurrent_server_starts_spawn_once_and_stop_rejects_starting(monkeypat
                 with pytest.raises(llama.HTTPException) as stopped:
                     await llama.stop_server()
                 assert stopped.value.status_code == 409
-                assert "啟動中" in stopped.value.detail
+                assert stopped.value.detail == "伺服器正在啟動或停止中，請稍後再試"
                 assert processes == []
                 return await llama.start_server(config, llama.BackgroundTasks(), request)
             finally:
@@ -493,7 +494,7 @@ def test_concurrent_server_starts_spawn_once_and_stop_rejects_starting(monkeypat
         assert results[0]["status"] == "started"
         assert isinstance(results[1], llama.HTTPException)
         assert results[1].status_code == 409
-        assert "啟動中" in results[1].detail
+        assert results[1].detail == "伺服器正在啟動或停止中，請稍後再試"
         assert len(processes) == 1
         assert llama.llama_state.server_process is processes[0]
         assert not llama._server_start_lock.locked()
@@ -508,12 +509,22 @@ def test_concurrent_server_starts_spawn_once_and_stop_rejects_starting(monkeypat
 def test_failed_start_kills_waits_and_allows_retry(monkeypatch, tmp_path):
     import asyncio
     import pytest
+    import threading
+
+    waits = []
 
     config, request, processes, thread = _fake_server_launch(monkeypatch, tmp_path)
     original_start = thread.start
 
     def fail_monitor(self):
         if self.target.__name__ == "monitor_process":
+            wait = processes[0].wait
+
+            def record_wait(timeout):
+                waits.append(threading.get_ident())
+                return wait(timeout)
+
+            processes[0].wait = record_wait
             raise RuntimeError("monitor thread failed")
         original_start(self)
 
@@ -523,6 +534,7 @@ def test_failed_start_kills_waits_and_allows_retry(monkeypatch, tmp_path):
         with pytest.raises(llama.HTTPException) as failed:
             await llama.start_server(config, llama.BackgroundTasks(), request)
         assert failed.value.status_code == 500
+        assert len(waits) == 1 and waits[0] != threading.get_ident()
         assert processes[0].events == ["kill", ("wait", 5)]
         assert llama.llama_state.server_process is None
         assert not llama.llama_state.is_running
@@ -575,6 +587,37 @@ def test_failed_start_does_not_clear_newer_process_state(monkeypatch, tmp_path):
     assert llama.llama_state.is_running
     assert llama.llama_state.is_ready
     assert not llama._server_start_lock.locked()
+
+
+def test_stop_waits_off_event_loop_and_kills_on_timeout(monkeypatch):
+    import asyncio
+    import threading
+
+    state = llama.LlamaState()
+    state.is_running = state.is_ready = True
+    events = []
+    wait_threads = []
+
+    def wait(timeout):
+        events.append(("wait", timeout))
+        wait_threads.append(threading.get_ident())
+        if len(wait_threads) == 1:
+            raise subprocess.TimeoutExpired("llama-server", timeout)
+        return 0
+
+    state.server_process = SimpleNamespace(
+        terminate=lambda: events.append("terminate"),
+        kill=lambda: events.append("kill"),
+        wait=wait,
+    )
+    monkeypatch.setattr(llama, "llama_state", state)
+    monkeypatch.setattr(llama, "_server_start_lock", asyncio.Lock())
+
+    assert asyncio.run(llama.stop_server()) == {"status": "stopped"}
+    assert events == ["terminate", ("wait", 5), "kill", ("wait", 5)]
+    assert all(thread_id != threading.get_ident() for thread_id in wait_threads)
+    assert state.server_process is None
+    assert not state.is_running and not state.is_ready
 
 
 def test_stop_adopted_external_server_preserves_state(monkeypatch):

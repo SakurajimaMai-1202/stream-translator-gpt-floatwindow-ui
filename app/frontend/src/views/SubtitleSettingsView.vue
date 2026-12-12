@@ -81,6 +81,8 @@ async function saveSettings() {
     }
     console.log('字幕外觀已同步到後端');
   } catch (e) {
+    // Keep the unsaved fields so the next partial PATCH still carries them.
+    pendingSettings = { ...changes, ...pendingSettings };
     console.error('儲存字幕設定到後端失敗:', e);
   }
 }

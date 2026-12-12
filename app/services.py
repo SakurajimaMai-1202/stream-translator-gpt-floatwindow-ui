@@ -212,7 +212,9 @@ class BackendProcess(QObject):
                 logger.error(error_msg)
                 self.error.emit(error_msg)
             elif elapsed < self._startup_timeout_seconds:
-                logger.warning(
+                # Short backoff probes fail several times during a normal start; warn only when slow.
+                log = logger.debug if elapsed < 10 else logger.warning
+                log(
                     "後端尚未就緒，將繼續等待（%.0f/%d 秒，第 %d 次檢查）",
                     elapsed,
                     self._startup_timeout_seconds,

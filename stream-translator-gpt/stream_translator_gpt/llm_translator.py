@@ -327,17 +327,21 @@ class LLMClient():
             clients = (*self._openai_clients.values(), *self._gemini_clients.values())
             self._openai_clients.clear()
             self._gemini_clients.clear()
-        self.print_shadow_summary()
+        self.print_shadow_summary(skip_if_unchanged=True)
         for client in clients:
             close = getattr(client, "close", None)
             if callable(close):
                 close()
 
-    def print_shadow_summary(self):
+    def print_shadow_summary(self, skip_if_unchanged=False):
         with self._shadow_counts_lock:
             counts = " ".join(f"{event}={self._shadow_counts[event]}" for event in (
                 "fixed_term_normalization_mismatch", "finish_reason_length", "long_repetition_shadow",
             ))
+            # close() after the pipeline's own end-of-stream summary would only repeat it.
+            if skip_if_unchanged and counts == getattr(self, "_shadow_summary_last_printed", None):
+                return
+            self._shadow_summary_last_printed = counts
             print(f"[INFO] Translation shadow diagnostics {counts}", file=sys.stderr, flush=True)
 
     def translate_preview(self, text: str, context=None, diagnostic_glossary=None):

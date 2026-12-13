@@ -197,7 +197,7 @@ async def delete_ja_punct_addon():
 
 @router.get("/cpu-asr-sidecar")
 async def get_cpu_asr_sidecar_status():
-    return {"success": True, "data": cpu_asr_sidecar_manager.status()}
+    return {"success": True, "data": await asyncio.to_thread(cpu_asr_sidecar_manager.status)}
 
 
 @router.post("/cpu-asr-sidecar/install")
@@ -205,7 +205,7 @@ async def install_cpu_asr_sidecar():
     try:
         return {
             "success": True,
-            "data": cpu_asr_sidecar_manager.start(),
+            "data": await asyncio.to_thread(cpu_asr_sidecar_manager.start),
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -213,7 +213,7 @@ async def install_cpu_asr_sidecar():
 
 @router.post("/cpu-asr-sidecar/cancel")
 async def cancel_cpu_asr_sidecar_install():
-    return {"success": True, "data": cpu_asr_sidecar_manager.cancel()}
+    return {"success": True, "data": await asyncio.to_thread(cpu_asr_sidecar_manager.cancel)}
 
 
 @router.post("/cpu-asr-sidecar/import")

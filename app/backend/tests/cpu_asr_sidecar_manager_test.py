@@ -103,14 +103,32 @@ class CpuAsrSidecarManagerTest(unittest.TestCase):
                  mock.patch.object(manager, '_validate_runtime') as validate:
                 status = manager.status()
                 self.assertFalse(status['healthy'])
+                self.assertTrue(status['engine_outdated'])
                 self.assertIn('翻譯引擎與主程式版本不一致', status['health_error'])
                 validate.assert_not_called()
+                with mock.patch.object(
+                    sidecar_module,
+                    'engine_fingerprint',
+                    side_effect=lambda path: None if path == target / package else 'main fingerprint',
+                ):
+                    unreadable = manager.status()
+                self.assertTrue(unreadable['installed'])
+                self.assertFalse(unreadable['healthy'])
+                self.assertEqual(unreadable['health_error'], status['health_error'])
+                self.assertFalse(unreadable['engine_outdated'])
+                validate.assert_not_called()
                 engine.write_text('current', encoding='utf-8')
-                self.assertTrue(manager.status()['healthy'])
+                status = manager.status()
+                self.assertTrue(status['healthy'])
+                self.assertFalse(status['engine_outdated'])
                 self.assertTrue(manager.status()['healthy'])
                 validate.assert_called_once_with(target)
                 main.write_text('next release', encoding='utf-8')
                 self.assertFalse(manager.status()['healthy'])
+                (target / 'python.exe').unlink()
+                status = manager.status()
+                self.assertFalse(status['installed'])
+                self.assertFalse(status['engine_outdated'])
 
     def test_asset_url_uses_app_version_despite_older_runtime_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -152,6 +170,35 @@ class CpuAsrSidecarManagerTest(unittest.TestCase):
                     manager.status()
                 self.assertEqual(recover.call_count, 1)
                 self.assertIsNone(manager._worker)
+
+    def test_first_use_recovery_publishes_refreshed_health(self):
+        for recovery_error in (None, PermissionError("in use")):
+            with self.subTest(recovery_error=recovery_error), tempfile.TemporaryDirectory() as temporary:
+                target = Path(temporary) / "target"
+                target.mkdir()
+                (target / "python.exe").touch()
+                target.with_name("target.backup").mkdir()
+                manager = sidecar_module.CpuAsrSidecarManager()
+                published = []
+
+                def publish(payload, *, state, force):
+                    published.append((payload(), force))
+
+                with mock.patch.object(sidecar_module, "get_cpu_asr_runtime_path", return_value=target), \
+                     mock.patch.object(manager, "_recover_runtime", side_effect=recovery_error), \
+                     mock.patch.object(manager, "_validate_runtime") as validate, \
+                     mock.patch.object(manager._events, "publish", side_effect=publish):
+                    initial = manager.status()
+                    worker = manager._worker
+                    if worker is not None:
+                        worker.join(5)
+                        self.assertFalse(worker.is_alive())
+                    self.assertFalse(initial["healthy"])
+                    self.assertEqual(len(published), 1)
+                    payload, forced = published[0]
+                    self.assertTrue(forced)
+                    self.assertTrue(payload["data"]["healthy"])
+                    validate.assert_called_once_with(target)
 
     def test_recovery_validation_does_not_block_status_or_allow_install(self):
         for first_use in ("status", "start", "import"):
@@ -543,11 +590,11 @@ class CpuAsrSidecarManagerTest(unittest.TestCase):
             manifest.write_text("{}", encoding="utf-8")
             manager = sidecar_module.CpuAsrSidecarManager()
             with mock.patch.object(manager, "_validate_runtime") as validate:
-                self.assertEqual(manager._runtime_health(runtime), (True, ""))
-                self.assertEqual(manager._runtime_health(runtime), (True, ""))
+                self.assertEqual(manager._runtime_health(runtime), (True, "", False))
+                self.assertEqual(manager._runtime_health(runtime), (True, "", False))
                 self.assertEqual(validate.call_count, 1)
                 manifest.write_text('{"profile":"cpu"}', encoding="utf-8")
-                self.assertEqual(manager._runtime_health(runtime), (True, ""))
+                self.assertEqual(manager._runtime_health(runtime), (True, "", False))
                 self.assertEqual(validate.call_count, 2)
 
     def test_cancel_marks_active_download_for_cancellation(self):

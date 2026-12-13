@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useInterfaceModeStore } from '../stores/interfaceMode';
 import { useRouter, useRoute } from 'vue-router';
 import { useNativePicker } from '../composables/useNativePicker';
+import { useStatusSync } from '../composables/useStatusSync';
 import BrandIcon from './BrandIcon.vue';
 import AppIcon from './AppIcon.vue';
 import UiSelect from './UiSelect.vue';
@@ -10,7 +11,7 @@ import UiSelect from './UiSelect.vue';
 import { useLlamaStore } from '../stores/llama';
 import { useTranslationStore } from '../stores/translation';
 import { acquireSyncEventSource, releaseSyncEventSource } from '../composables/sharedSyncSource';
-import { runtimeApi } from '../services/api';
+import { runtimeApi, type CpuAsrSidecarInstallStatus } from '../services/api';
 
 const { available, pickFolder, pickFile } = useNativePicker();
 type ResourcePathField = 'existingAsrStoragePath' | 'existingLlamaServerExe' | 'existingLlamaModelPath' | 'offlineCpuAsrArchive';
@@ -57,6 +58,100 @@ watch(() => [translationStore.sessionFingerprint, translationStore.appliedSessio
 const showRuntimeNotice = computed(() => llamaStore.hasPendingRuntimeChanges
   && !dismissedRuntime.value && route.path !== '/local-translation');
 const showSessionNotice = computed(() => translationStore.hasPendingSessionChanges && !dismissedSession.value);
+const cpuAsrStatus = ref<CpuAsrSidecarInstallStatus | null>(null);
+const bannerInstall = ref(false);
+const dismissedCpuAsr = ref(false);
+const cpuAsrWorking = ref(false);
+const cpuAsrRequestError = ref('');
+let reopenCpuAsrOnOutcome = false;
+let cpuAsrBenchmarkInvalidated = false;
+let cpuAsrRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let cpuAsrRetries = 0;
+let cpuAsrUnmounted = false;
+const cpuAsrActive = computed(() => ['starting', 'downloading', 'verifying', 'installing'].includes(cpuAsrStatus.value?.status || ''));
+const cpuAsrOutcome = computed(() => ['completed', 'error', 'cancelled'].includes(cpuAsrStatus.value?.status || ''));
+const cpuAsrProgress = computed(() => Math.round(Math.min(1, Math.max(0, cpuAsrStatus.value?.progress || 0)) * 100));
+const showCpuAsrNotice = computed(() => !dismissedCpuAsr.value
+  && (route.path !== '/runtimes' || bannerInstall.value)
+  && (cpuAsrStatus.value?.engine_outdated === true || (bannerInstall.value && (cpuAsrActive.value || cpuAsrOutcome.value))));
+const cpuAsrUpdated = computed(() => bannerInstall.value && cpuAsrStatus.value?.status === 'completed' && cpuAsrStatus.value.healthy);
+const cpuAsrError = computed(() => {
+  const status = cpuAsrStatus.value;
+  if (status?.status === 'error' || (status?.status === 'completed' && !status.healthy)) {
+    return status.error || status.health_error || cpuAsrRequestError.value || '無法重新安裝 CPU 語音辨識環境。';
+  }
+  return cpuAsrRequestError.value;
+});
+
+function updateCpuAsrStatus(status: CpuAsrSidecarInstallStatus | null) {
+  if (!status || cpuAsrUnmounted) return;
+  clearTimeout(cpuAsrRetryTimer);
+  cpuAsrRetryTimer = undefined;
+  const wasUpdated = cpuAsrUpdated.value;
+  cpuAsrStatus.value = status;
+  if (cpuAsrActive.value || status.status === 'completed' || status.status === 'cancelled') {
+    cpuAsrRequestError.value = '';
+  }
+  if (reopenCpuAsrOnOutcome && cpuAsrOutcome.value) {
+    dismissedCpuAsr.value = false;
+    reopenCpuAsrOnOutcome = false;
+  }
+  if (!wasUpdated && cpuAsrUpdated.value && !cpuAsrBenchmarkInvalidated) {
+    cpuAsrBenchmarkInvalidated = true;
+    runtimeApi.invalidateCpuAsrBenchmark();
+  }
+}
+
+function dismissCpuAsrNotice() {
+  dismissedCpuAsr.value = true;
+  if (!bannerInstall.value) return;
+  reopenCpuAsrOnOutcome = cpuAsrActive.value || (cpuAsrWorking.value && !cpuAsrOutcome.value);
+  if (!reopenCpuAsrOnOutcome) bannerInstall.value = false;
+}
+
+const cpuAsrSync = useStatusSync('cpu_asr_sidecar.status', async (): Promise<{ data: CpuAsrSidecarInstallStatus | null }> => {
+  try { return { data: await runtimeApi.getCpuAsrSidecarStatus() }; }
+  catch (error) {
+    if (!cpuAsrUnmounted && !cpuAsrStatus.value && cpuAsrRetryTimer === undefined) {
+      if (cpuAsrRetries < 3) {
+        cpuAsrRetries += 1;
+        cpuAsrRetryTimer = setTimeout(() => {
+          cpuAsrRetryTimer = undefined;
+          void cpuAsrSync.refetch();
+        }, 5000);
+      } else {
+        console.debug('Unable to load CPU ASR sidecar status', error);
+      }
+    }
+    return { data: null };
+  }
+}, ({ data }) => updateCpuAsrStatus(data));
+
+onUnmounted(() => {
+  cpuAsrUnmounted = true;
+  clearTimeout(cpuAsrRetryTimer);
+});
+
+async function changeCpuAsrInstall(action: 'install' | 'cancel') {
+  if (cpuAsrWorking.value) return;
+  bannerInstall.value = true;
+  if (action === 'install') cpuAsrBenchmarkInvalidated = false;
+  cpuAsrWorking.value = true;
+  cpuAsrRequestError.value = '';
+  const previous = cpuAsrStatus.value;
+  try {
+    const status = action === 'install'
+      ? await runtimeApi.installCpuAsrSidecar(false)
+      : await runtimeApi.cancelCpuAsrSidecarInstall();
+    if (cpuAsrStatus.value === previous) updateCpuAsrStatus(status);
+    await cpuAsrSync.refetch();
+  } catch (error: any) {
+    cpuAsrRequestError.value = error?.response?.data?.detail || error?.message || '無法重新安裝 CPU 語音辨識環境。';
+  } finally {
+    cpuAsrWorking.value = false;
+  }
+}
+
 async function restartLocalModel() {
   restarting.value = true;
   restartError.value = '';
@@ -440,7 +535,7 @@ watch(() => route.fullPath, () => {
 
     <!-- Right Content Panel -->
     <main class="commercial-main app-scroll-surface relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950/40">
-      <div v-if="showRuntimeNotice || showSessionNotice || (route.path !== '/local-translation' && (restarting || restartError))" class="commercial-pending-banner" aria-live="polite">
+      <div v-if="showRuntimeNotice || showSessionNotice || showCpuAsrNotice || (route.path !== '/local-translation' && (restarting || restartError))" class="commercial-pending-banner" aria-live="polite">
         <div v-if="route.path !== '/local-translation' && (showRuntimeNotice || restarting || restartError)" class="pending-line">
           <div class="pending-message">
             <span>本機翻譯模型的設定已變更，需要重新啟動才會生效。</span>
@@ -455,6 +550,25 @@ watch(() => route.fullPath, () => {
             <button v-if="route.path !== '/'" type="button" @click="navigateTo('/')">前往即時轉譯</button>
           </div>
           <button type="button" aria-label="關閉轉譯設定提示" @click="dismissedSession = true">✕</button>
+        </div>
+        <div v-if="showCpuAsrNotice" class="pending-line">
+          <div class="pending-message">
+            <span v-if="cpuAsrUpdated">{{ cpuAsrStatus?.restart_required ? '已重新安裝，請重新啟動程式。' : 'CPU 語音辨識環境已更新。' }}</span>
+            <template v-else>
+              <span>程式已更新，CPU 語音辨識環境需要重新安裝才能繼續使用 CPU 辨識。</span>
+              <button type="button" :disabled="cpuAsrActive || cpuAsrWorking" @click="changeCpuAsrInstall('install')">
+                {{ cpuAsrActive ? `重新安裝中… ${cpuAsrProgress}%` : '立即重新安裝' }}
+              </button>
+              <span v-if="cpuAsrStatus?.status === 'cancelled'">已取消重新安裝。</span>
+              <button v-if="cpuAsrActive && cpuAsrStatus?.status !== 'installing'" type="button" :disabled="cpuAsrWorking" @click="changeCpuAsrInstall('cancel')">取消</button>
+              <template v-if="cpuAsrError">
+                <span role="alert">{{ cpuAsrError }}</span>
+                <span>也可到「執行環境管理」匯入離線安裝包。</span>
+                <button type="button" @click="navigateTo('/runtimes')">前往執行環境管理</button>
+              </template>
+            </template>
+          </div>
+          <button type="button" aria-label="關閉 CPU 語音辨識環境更新提示" @click="dismissCpuAsrNotice">✕</button>
         </div>
       </div>
       <router-view />

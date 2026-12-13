@@ -47,12 +47,14 @@ class CpuAsrSidecarManager(HttpDownloader):
     def __init__(self) -> None:
         self._events = StatusPublisher("cpu_asr_sidecar.status")
         self._lock = threading.Lock()
+        # Serialises health checks: concurrent status polls run in worker threads.
+        self._health_check_lock = threading.Lock()
         self._state = SidecarInstallState()
         self._worker: threading.Thread | None = None
         self._cancel = threading.Event()
         self._recovery_checked = False
         self._health_fingerprint: tuple[object, ...] | None = None
-        self._health_result: tuple[bool, str] = (False, "CPU ASR runtime is not installed")
+        self._health_result: tuple[bool, str, bool] = (False, "CPU ASR runtime is not installed", False)
 
     def status(self) -> dict[str, Any]:
         runtime = get_cpu_asr_runtime_path()
@@ -67,11 +69,13 @@ class CpuAsrSidecarManager(HttpDownloader):
             active = self._worker is not None and self._worker.is_alive()
             health = self._health_result
         # Validation belongs to the active worker; polls must not repeat it.
-        healthy, health_error = health if active else self._runtime_health(runtime)
+        healthy, health_error, engine_outdated = health if active else self._runtime_health(runtime)
+        installed = (runtime / "python.exe").is_file()
         state.update({
-            "installed": (runtime / "python.exe").is_file(),
+            "installed": installed,
             "healthy": healthy,
             "health_error": health_error,
+            "engine_outdated": installed and engine_outdated,
             "runtime_path": str(runtime),
             "version": self._version(),
             "asset_name": self._asset_name(),
@@ -193,9 +197,15 @@ class CpuAsrSidecarManager(HttpDownloader):
                 result.extend((None, None))
         return tuple(result)
 
-    def _runtime_health(self, runtime: Path) -> tuple[bool, str]:
+    def _runtime_health(self, runtime: Path) -> tuple[bool, str, bool]:
+        with self._health_check_lock:
+            return self._check_runtime_health(runtime)
+
+    def _check_runtime_health(self, runtime: Path) -> tuple[bool, str, bool]:
         mismatch = sidecar_engine_mismatch_message('cpu' if runtime.name == '_runtime' else '', 'cpu')
-        fingerprint = (*self._runtime_fingerprint(runtime), mismatch)
+        runtime_fingerprint = self._runtime_fingerprint(runtime)
+        _, sidecar_engine, main_engine, *_ = runtime_fingerprint
+        fingerprint = (*runtime_fingerprint, mismatch)
         with self._lock:
             if fingerprint == self._health_fingerprint:
                 return self._health_result
@@ -203,10 +213,16 @@ class CpuAsrSidecarManager(HttpDownloader):
             if mismatch:
                 raise RuntimeError(mismatch)
             self._validate_runtime(runtime)
-            result = (True, "")
+            result = (True, "", False)
         except Exception as exc:
             logger.debug("CPU ASR Runtime 健康檢查失敗", exc_info=True)
-            result = (False, str(exc))
+            engine_outdated = (
+                bool(mismatch)
+                and sidecar_engine is not None
+                and main_engine is not None
+                and sidecar_engine != main_engine
+            )
+            result = (False, str(exc), engine_outdated)
         with self._lock:
             self._health_fingerprint = fingerprint
             self._health_result = result
@@ -279,11 +295,14 @@ class CpuAsrSidecarManager(HttpDownloader):
         except Exception:
             logger.warning("CPU ASR runtime backup recovery failed", exc_info=True)
         finally:
-            with self._lock:
-                # Status polls trigger recovery once; after a failure only an explicit
-                # start or import retries, so polling cannot spawn a check every second.
-                self._recovery_checked = True
-                self._worker = None
+            try:
+                self._runtime_health(get_cpu_asr_runtime_path())
+                self._publish_status(True)
+            finally:
+                with self._lock:
+                    # After a failure only an explicit start or import retries recovery.
+                    self._recovery_checked = True
+                    self._worker = None
 
     def _restore_backup(self) -> None:
         """Validate outside the state lock, then re-check before directory changes."""

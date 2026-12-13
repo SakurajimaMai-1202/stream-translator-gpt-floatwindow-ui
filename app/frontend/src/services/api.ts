@@ -359,10 +359,10 @@ export const runtimeApi = {
     const response = await axios.get(`${API_BASE}/runtime/cpu-asr-sidecar`);
     return response.data.data || response.data;
   },
-  async installCpuAsrSidecar(): Promise<CpuAsrSidecarInstallStatus> {
+  async installCpuAsrSidecar(invalidateBenchmark = true): Promise<CpuAsrSidecarInstallStatus> {
     const response = await axios.post(`${API_BASE}/runtime/cpu-asr-sidecar/install`, {});
     const status = response.data.data || response.data;
-    if (status.status === 'completed') runtimeApi.invalidateCpuAsrBenchmark();
+    if (invalidateBenchmark && status.status === 'completed') runtimeApi.invalidateCpuAsrBenchmark();
     return status;
   },
   async cancelCpuAsrSidecarInstall(): Promise<CpuAsrSidecarInstallStatus> {
@@ -465,6 +465,7 @@ export interface CpuAsrSidecarInstallStatus {
   installed: boolean;
   healthy: boolean;
   health_error: string;
+  engine_outdated?: boolean;
   restart_required: boolean;
   version: string;
   asset_name: string;

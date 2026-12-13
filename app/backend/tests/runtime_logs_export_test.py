@@ -51,6 +51,20 @@ def _export(client):
     return zipfile.ZipFile(io.BytesIO(response.content))
 
 
+@pytest.mark.parametrize(("method", "suffix", "operation"), [
+    ("GET", "", "status"),
+    ("POST", "/install", "start"),
+    ("POST", "/cancel", "cancel"),
+])
+def test_cpu_asr_sidecar_routes_return_status(export_client, monkeypatch, method, suffix, operation):
+    client, _, _, _ = export_client
+    status = {"status": "idle"}
+    monkeypatch.setattr(runtime.cpu_asr_sidecar_manager, operation, lambda: status, raising=False)
+    response = client.request(method, f"/api/runtime/cpu-asr-sidecar{suffix}", headers={TOKEN_HEADER: TOKEN})
+    assert response.status_code == 200
+    assert response.json() == {"success": True, "data": status}
+
+
 def test_zip_contains_logs_diagnostics_and_readme(export_client):
     client, _, directory, threads = export_client
     (directory / "backend.log").write_text("backend log", encoding="utf-8")

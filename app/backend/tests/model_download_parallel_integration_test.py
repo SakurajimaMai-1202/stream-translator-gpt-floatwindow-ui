@@ -214,7 +214,7 @@ def test_haas_cancel_keeps_resumable_prefix_and_blocks_delete(monkeypatch, tmp_p
 
 @pytest.mark.parametrize("model_id,revision,total,notice", [
     ("CohereLabs/cohere-transcribe-2.0", "3f1d9acca34dffeda8b32268f77899878ac0e009", 2148177215, "NOTICE"),
-    ("CohereLabs/cohere-transcribe-2.0-nano", "dcb590770d0faacdd54782ad0d9737e4995a01bf", 517952449, "NOTICE.md"),
+    ("CohereLabs/cohere-transcribe-2.0-nano", "42f857274b181ea80df7f8f0ba02051f7e99c68b", 511985158, "NOTICE.md"),
 ])
 def test_cohere_pinned_registry(model_id, revision, total, notice):
     from stream_translator_gpt.sherpa_onnx_models import SHERPA_CPU_MODELS

@@ -180,15 +180,15 @@ PINNED_HF_DOWNLOADS = {
         ),
     ),
     "CohereLabs/cohere-transcribe-2.0-nano": (
-        "sakurasui/cohere-transcribe-2.0-nano-sherpa-onnx-int8", "dcb590770d0faacdd54782ad0d9737e4995a01bf",
+        "sakurasui/cohere-transcribe-2.0-nano-sherpa-onnx-int8", "42f857274b181ea80df7f8f0ba02051f7e99c68b",
         (
             ("encoder.onnx", 2434985, "c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c"),
             ("encoder.onnx.data", 371791872, "3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece"),
-            ("decoder.onnx", 452998, "0550d6079c2e8e8dcf459efc915d31592a711d627bf4e480d1ae7bb74d160a4f"),
-            ("decoder.onnx.data", 143052800, "edcf36a57a2e885e1c1b0af3748481a068bc768226ec23b06d9307e14482a866"),
+            ("decoder.onnx", 383733, "ff96a2ed6d20e01e09c5689e8521fab192511cf2c7fdff5bab7d51a001c9e9a4"),
+            ("decoder.onnx.data", 137154560, "31124db9a39256d88a4ca846cc627ad881b1b3a6a17cc663e660a4abbd5f552e"),
             ("tokens.txt", 207432, "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"),
             ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
-            ("NOTICE.md", 1004, "39ee809e5734289eec584a73d6fbf11dcc115ca823fefa6e9f8125fd1b970579"),
+            ("NOTICE.md", 1218, "7d8dfc9ec5e9b0a8bd064fb7a6a091c947ee23254aca5bb3bc9a6417d927ec28"),
         ),
     ),
 }

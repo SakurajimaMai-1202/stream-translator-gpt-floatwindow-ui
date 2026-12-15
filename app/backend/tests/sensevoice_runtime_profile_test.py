@@ -288,10 +288,23 @@ def test_unsupported_faster_whisper_still_falls_back_to_qwen_on_rocm():
     assert args["use_sensevoice_asr"] is False
 
 
+def test_native_slicing_uses_omnivad_max_audio_length():
+    config = _config_for("cuda")
+    config["audio_slicing_vad"] = {
+        "slicing_mode": "omnivad_native",
+        "max_audio_length": 6.0,
+        "omnivad_max_audio_length": 12.0,
+    }
+
+    assert _manager().to_main_args(config)["max_audio_length"] == 12.0
+
+
 def test_live_audio_settings_map_to_runtime_args():
     config = _config_for("cuda")
     config["input"]["device_recording_interval"] = 0.1
     config["audio_slicing_vad"] = {
+        # Legacy slicing uses max_audio_length; the default native mode uses omnivad_max_audio_length.
+        "slicing_mode": "legacy",
         "min_audio_length": 0.7,
         "target_audio_length": 3.0,
         "max_audio_length": 6.0,

@@ -9,7 +9,8 @@ const minimumAudio = (page: Page) => page.locator('label')
 async function saveMinimumAudio(page: Page) {
   await page.goto('/settings?tab=audio_vad');
   const input = minimumAudio(page);
-  await expect(input).toBeVisible();
+  // The first visit makes the CI vite dev server compile the settings chunks; 5 s was not always enough.
+  await expect(input).toBeVisible({ timeout: 15_000 });
   // Force an edit even when another test has already saved 0.9.
   await input.fill('0.8');
   await input.fill('0.9');
@@ -42,7 +43,7 @@ test('逐鍵輸入無效音訊長度後切換分頁不會儲存中途值', async
   await page.keyboard.type('50', { delay: 50 });
   await expect(page.getByRole('alert').filter({ hasText: '不可大於' })).toBeVisible();
   await page.getByRole('button', { name: '轉錄選項', exact: true }).click();
-  await page.getByRole('button', { name: '音訊切片/VAD', exact: true }).click();
+  await page.getByRole('button', { name: '音訊切片 / VAD', exact: true }).click();
   await expect(minimumAudio(page)).toHaveValue('0.9');
   // Outlast the 1 s autosave debounce, so a stray save of 5 would have landed.
   await page.waitForTimeout(1500);

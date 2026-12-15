@@ -53,6 +53,7 @@ LEGACY_HF = {
     "grider-transwithai/parakeet-ctc-1.1b-ja": "Parakeet 1.1B（日文）",
     "jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame": "Qwen3-ASR 1.7B（日文動畫與 Galgame）",
     "neosophie/Qwen3-ASR-1.7B-JA": "Qwen3-ASR 1.7B（日文舊版，neosophie）",
+    "thieunv/sherpa-onnx-qwen3-asr-1.7B-int8": "Qwen3-ASR 1.7B（CPU 舊版下載快取）",
 }
 LEGACY_SHERPA = {
     "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8": "Parakeet 0.6B（日文，CPU）",

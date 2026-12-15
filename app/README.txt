@@ -5,7 +5,7 @@
 【選擇下載包】
   - CPU：不需要獨立顯卡；可用 ASR 引擎依此 Runtime Profile 而定。
   - CUDA：需要相容的 NVIDIA 顯卡及驅動。
-  - AMD 顯卡請使用 CPU 版；本機翻譯可透過 Vulkan 使用顯卡。v1.6.4 起不再提供 ROCm 版。
+  - AMD／Intel 顯卡請使用 CPU 版；本機翻譯可透過 Vulkan 使用顯卡。v1.6.4 起不再提供 ROCm 版。
   - 下載資產、支援引擎及相容更新條件以該版本 Release 說明為準。
 
 【快速開始】

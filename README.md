@@ -44,7 +44,7 @@ CUDA 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.4 的 
 
 | 套件 | 適用情境 | 完整包檔名 |
 | --- | --- | --- |
-| **CPU** | 使用 CPU 語音辨識，或搭配雲端翻譯；不需獨立顯卡。AMD 顯卡也選這個，本機翻譯可透過 Vulkan 使用顯卡 | `StreamTranslator-win64-CPU-Full.zip` |
+| **CPU** | 使用 CPU 語音辨識，或搭配雲端翻譯；不需獨立顯卡。AMD／Intel 顯卡也選這個，本機翻譯可透過 Vulkan 使用顯卡 | `StreamTranslator-win64-CPU-Full.zip` |
 | **CUDA** | 使用支援 CUDA 的 NVIDIA 顯示卡進行本機語音辨識 | `StreamTranslator-win64-CUDA-Full.zip.part01`～`.part03` |
 
 在其他裝置看字幕（選用，都只連到電腦的字幕分享 8765 埠）：

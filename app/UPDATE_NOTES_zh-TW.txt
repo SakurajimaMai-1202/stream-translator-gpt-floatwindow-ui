@@ -13,7 +13,7 @@ Stream Translator v1.6.4 更新摘要
 
 升級須知
 - 本版隨更新包替換執行環境，既有模型、設定與輸出檔案均會保留。
-- 不再提供 ROCm 版。AMD 顯卡使用者請改用 CPU 完整包，本機翻譯可透過 Vulkan 使用顯卡；既有 ROCm 安裝請備份 config.yaml 後改裝 CPU 完整包。
+- 不再提供 ROCm 版。AMD／Intel 顯卡使用者請改用 CPU 完整包，本機翻譯可透過 Vulkan 使用顯卡；既有 ROCm 安裝請備份 config.yaml 後改裝 CPU 完整包。
 - CUDA 版搭配 CPU 語音辨識時，必須重新安裝 StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip，否則無法使用 CPU 辨識。
 
 下載與更新

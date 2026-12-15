@@ -42,7 +42,7 @@
 
 ## 升級須知
 
-- **不再提供 ROCm 版。** 從本版起停止發布 ROCm Experimental 套件，AMD 顯卡使用者請改用 CPU 版：語音辨識在 CPU 上執行（例如 Cohere 2B），本機翻譯仍可透過 Vulkan 使用 AMD 顯卡。已安裝 ROCm 版者，程式內更新會找不到更新包；請備份 `config.yaml`、Cookies 與術語表，把 CPU 完整包解壓到新資料夾，再放回 `config.yaml`。程式會自動改用 CPU 辨識，GPU 版的語音辨識模型無法沿用，請到「語音辨識模型」頁下載 CPU 模型。
+- **不再提供 ROCm 版。** 從本版起停止發布 ROCm Experimental 套件，AMD／Intel 顯卡使用者請改用 CPU 版：語音辨識在 CPU 上執行（例如 Cohere 2B），本機翻譯仍可透過 Vulkan 使用 AMD／Intel 顯卡。已安裝 ROCm 版者，程式內更新會找不到更新包；請備份 `config.yaml`、Cookies 與術語表，把 CPU 完整包解壓到新資料夾，再放回 `config.yaml`。程式會自動改用 CPU 辨識，GPU 版的語音辨識模型無法沿用，請到「語音辨識模型」頁下載 CPU 模型。
 - **CUDA 版搭配 CPU 語音辨識：請重新安裝 `StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip`。** 本版的辨識引擎與 sherpa-onnx 都有變更，舊元件在重新安裝前無法使用 CPU 辨識；可在「執行環境管理」頁或過舊提示中一鍵重新安裝。CPU 完整包與 CPU 更新包已包含所需元件。
 - 使用已移除模型的設定會自動遷移；原本的模型檔案不會自動刪除，可到「語音辨識模型」頁清理。
 - v1.6.3 以前字幕一律逐字顯示；升級後改為整句直接顯示，需要時請到字幕設定開啟「逐字顯示效果」。
@@ -51,7 +51,7 @@
 
 | 套件 | 適用情境 |
 | --- | --- |
-| CPU | 使用 CPU 語音辨識，或搭配線上翻譯服務；AMD 顯卡使用者請選這個，本機翻譯可透過 Vulkan 使用顯卡 |
+| CPU | 使用 CPU 語音辨識，或搭配線上翻譯服務；AMD／Intel 顯卡使用者請選這個，本機翻譯可透過 Vulkan 使用顯卡 |
 | CUDA | 使用支援 CUDA 的 NVIDIA 顯示卡 |
 
 跨裝置同步觀看字幕（選用，皆連至主程式字幕分享 8765 埠）：

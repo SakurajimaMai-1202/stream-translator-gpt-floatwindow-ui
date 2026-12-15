@@ -25,7 +25,7 @@
 
 | 套件 | 適用情境 | 下載方式 |
 | --- | --- | --- |
-| CPU | 使用 CPU 語音辨識，不需獨立顯卡；AMD 顯卡也選這個，本機翻譯可透過 Vulkan 使用顯卡 | 下載 `StreamTranslator-win64-CPU-Full.zip` 並解壓。 |
+| CPU | 使用 CPU 語音辨識，不需獨立顯卡；AMD／Intel 顯卡也選這個，本機翻譯可透過 Vulkan 使用顯卡 | 下載 `StreamTranslator-win64-CPU-Full.zip` 並解壓。 |
 | CUDA | 使用相容 NVIDIA 顯卡進行語音辨識 | 下載 Full 的 `.part01`～`.part03` 及 `merge-full-package.bat`，放在同一資料夾後執行合併，再解壓產生的 ZIP。 |
 
 將程式放在可寫入的資料夾，例如 `D:\Apps\StreamTranslator`，再執行 `Stream Translator.exe`。請使用 Full 完整包；GitHub 提供的 `Source code` 供原始碼使用。

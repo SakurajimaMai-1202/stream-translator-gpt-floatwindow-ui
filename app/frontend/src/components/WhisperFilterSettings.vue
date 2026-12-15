@@ -16,7 +16,7 @@ const emit = defineEmits<{
 const filterOptions: FilterOption[] = [
   { value: 'emoji_filter', label: 'Emoji 濾鏡', description: '移除辨識結果中的 emoji 符號。' },
   { value: 'repetition_filter', label: '重複內容濾鏡', description: '移除連續重複或異常循環的辨識內容。' },
-  { value: 'japanese_stream_filter', label: '日文串流濾鏡', description: '改善日文串流辨識中常見的異常輸出。' },
+  { value: 'japanese_stream_filter', label: '日文串流濾鏡', description: '移除日文常見的結尾套話幻覺，例如「ご視聴ありがとうございました」；也會丟掉少於 3 個字或只有「お疲れ様でした」等問候的句子。' },
 ];
 
 function toggleFilter(filterName: string, checked: boolean) {
@@ -28,8 +28,8 @@ function toggleFilter(filterName: string, checked: boolean) {
 
 <template>
   <div class="mt-6 pt-6 border-t border-white/10">
-    <h3 class="commercial-section-title">Whisper 結果濾鏡</h3>
-    <p class="text-white/60 text-sm mb-4">選擇要套用在 Whisper 辨識結果上的後處理濾鏡。</p>
+    <h3 class="commercial-section-title">辨識結果濾鏡</h3>
+    <p class="text-white/60 text-sm mb-4">套用在所有語音辨識引擎的結果上，翻譯前先處理。</p>
     <div class="space-y-3">
       <label
         v-for="option in filterOptions"

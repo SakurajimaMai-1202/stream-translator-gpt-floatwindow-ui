@@ -387,7 +387,7 @@ onUnmounted(() => {
 
 
             <section class="bg-white/5 rounded-xl p-5 border border-white/10 space-y-3">
-              <h3 class="commercial-section-title">日文無標點模型補強（Haas-ja / Parakeet-ja）</h3>
+              <h3 class="commercial-section-title">日文無標點模型補強（Haas）</h3>
               <label class="flex cursor-pointer items-center gap-3 text-sm text-white/80">
                 <input v-model="localConfig.translation.disable_ja_filler_guard" type="checkbox"
                   :true-value="false" :false-value="true" class="h-5 w-5 shrink-0 accent-blue-500" />

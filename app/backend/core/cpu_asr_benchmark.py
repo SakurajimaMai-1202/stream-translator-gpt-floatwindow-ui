@@ -58,7 +58,7 @@ def _run(profile):
             try:
                 _validate_cpu_asr_runtime(python, timeout=timeout)
             except RuntimeError:
-                return _unavailable("CPU ASR sidecar 無法啟動；請在 ASR 模型管理重新安裝與目前版本相符的 sherpa-onnx CPU sidecar。")
+                return _unavailable("CPU ASR sidecar 無法啟動；請到「執行環境管理」重新安裝與目前版本相符的 sherpa-onnx CPU sidecar。")
             timeout = max(0, timeout - (time.monotonic() - started))
         cwd = str(settings.BASE_DIR.parent)
         command = _build_source_python_command(python, cwd)

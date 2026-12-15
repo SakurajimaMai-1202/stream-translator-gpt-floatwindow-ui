@@ -180,7 +180,7 @@ onUnmounted(() => {
                         <span>測試連線</span>
                       </button>
                     </div>
-                    <p class="text-white/50 text-xs mt-1">僅供 Google Gemini 雲端翻譯使用，不會用於 ASR 或 OpenAI GPT。</p>
+                    <p class="text-white/50 text-xs mt-1">僅供 Google Gemini 雲端翻譯使用；Gemini 雲端 ASR 未另外填金鑰時也會沿用。不會用於 OpenAI GPT。</p>
                   </div>
 
                   <details class="md:col-span-2 apple-inline-disclosure"><summary>API 端點</summary><div class="apple-disclosure-body">

@@ -210,7 +210,7 @@ def check_process_audio(process_id: int | None, process_start_time: str,
             command = _process_audio_probe_command(process_id, process_start_time, duration)
         except RuntimeError as exc:
             return failure('runtime', str(exc), str(exc),
-                           '到「ASR 模型管理」檢查 CPU ASR Runtime，或改用其他音訊來源。')
+                           '到「執行環境管理」檢查 CPU ASR Runtime，或改用其他音訊來源。')
         completed = run_external(command, capture_output=True, text=True, timeout=duration + 15,
                                  check=False, encoding='utf-8', errors='replace',
                                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

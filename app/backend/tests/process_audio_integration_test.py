@@ -118,7 +118,7 @@ def test_probe_runtime_failure_is_actionable_and_logged(monkeypatch, caplog):
     assert result.status == 'error'
     assert result.stage == 'runtime'
     assert result.message == 'CPU ASR Runtime 需要重新安裝'
-    assert result.recovery == '到「ASR 模型管理」檢查 CPU ASR Runtime，或改用其他音訊來源。'
+    assert result.recovery == '到「執行環境管理」檢查 CPU ASR Runtime，或改用其他音訊來源。'
     assert result.details['technical_detail'] == result.message
     assert 'stage=runtime' in caplog.text
     assert result.message in caplog.text

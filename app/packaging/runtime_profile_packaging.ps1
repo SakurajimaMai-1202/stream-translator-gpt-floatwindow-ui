@@ -229,7 +229,7 @@ $noteLines
         $sharedNotes = if (Test-Path -LiteralPath $sharedNotesPath -PathType Leaf) {
             (Get-Content -LiteralPath $sharedNotesPath -Raw -Encoding utf8).Trim()
         } else {
-            "找不到本版本共用更新說明。"
+            throw "找不到共用更新說明：$sharedNotesPath"
         }
         return @"
 $name v$Version 更新說明

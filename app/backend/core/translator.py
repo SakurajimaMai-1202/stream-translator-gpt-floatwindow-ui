@@ -341,12 +341,12 @@ def _validate_cpu_asr_runtime(python_exe: str, *, timeout: float = 30) -> None:
         )
     except Exception as exc:
         raise RuntimeError(
-            "CPU ASR sidecar 無法啟動；請在 ASR 模型管理重新安裝與目前版本相符的 sherpa-onnx CPU sidecar。"
+            "CPU ASR sidecar 無法啟動；請到「執行環境管理」重新安裝與目前版本相符的 sherpa-onnx CPU sidecar。"
         ) from exc
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()[-1:] or ["unknown runtime error"]
         raise RuntimeError(
-            "CPU ASR sidecar Runtime 已損壞或被其他 Python 覆蓋；請在 ASR 模型管理重新安裝與目前版本相符的 sherpa-onnx CPU sidecar。 "
+            "CPU ASR sidecar Runtime 已損壞或被其他 Python 覆蓋；請到「執行環境管理」重新安裝與目前版本相符的 sherpa-onnx CPU sidecar。 "
             + detail[0][-240:]
         )
     _store_probe(key, True)

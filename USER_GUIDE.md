@@ -1,8 +1,8 @@
 # Stream Translator FloatWindow 操作指南
 
-適用版本：v1.6.2。本文說明 Windows 完整包的日常操作。
+適用版本：v1.6.4。本文說明 Windows 完整包的日常操作。
 
-[返回專案首頁](README.md) · [下載最新版](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/releases/latest) · [版本更新說明](app/docs/RELEASE_NOTES_v1.6.2_zh-TW.md)
+[返回專案首頁](README.md) · [下載最新版](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/releases/latest) · [版本更新說明](app/docs/RELEASE_NOTES_v1.6.4_zh-TW.md)
 
 ## 目錄
 
@@ -80,7 +80,7 @@
 
 ### CPU 與 GPU 切換
 
-CPU 完整包已包含 CPU 辨識執行環境。CUDA／ROCm 使用者若要切換 CPU 辨識，需確認 CPU ASR Sidecar 已就緒，再準備 CPU 模型；缺少元件時，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.2.zip`。CPU ASR 元件需與程式版本相同；更新程式後若出現版本過舊的提示，請重新安裝對應版本的元件。
+CPU 完整包已包含 CPU 辨識執行環境。CUDA／ROCm 使用者若要切換 CPU 辨識，需確認 CPU ASR Sidecar 已就緒，再準備 CPU 模型；缺少元件時，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip`。CPU ASR 元件需與程式版本相同；更新程式後若出現版本過舊的提示，請重新安裝對應版本的元件。
 
 辨識模型越大，通常需要更多運算資源。字幕明顯落後時，可先選較小模型，或改用 CPU ASR 搭配雲端翻譯，減少本機模型同時競爭資源。
 

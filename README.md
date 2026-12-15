@@ -4,9 +4,9 @@
 
 將直播、影片、遊戲或其他系統音訊轉為原文與翻譯字幕，透過桌面浮動視窗或區網字幕頁呈現。可依硬體與使用需求，選擇本機模型、雲端服務，或兩者搭配的處理方式。
 
-[下載最新版](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/releases/latest) · [更新說明](app/docs/RELEASE_NOTES_v1.6.3_zh-TW.md) · [操作指南](USER_GUIDE.md) · [觀看示範](https://youtu.be/p1O2Ecu4js0) · [回報問題](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/issues)
+[下載最新版](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/releases/latest) · [更新說明](app/docs/RELEASE_NOTES_v1.6.4_zh-TW.md) · [操作指南](USER_GUIDE.md) · [觀看示範](https://youtu.be/p1O2Ecu4js0) · [回報問題](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/issues)
 
-![Version](https://img.shields.io/badge/version-v1.6.3-blue)
+![Version](https://img.shields.io/badge/version-v1.6.4-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![CPU](https://img.shields.io/badge/ASR-CPU-blueviolet)
 ![CUDA](https://img.shields.io/badge/ASR-NVIDIA%20CUDA-green)
@@ -27,14 +27,15 @@
 
 適合直播字幕、遊戲與影音翻譯，以及需要跨裝置觀看字幕的使用情境。完成模型與執行環境準備後，可使用本機音源搭配本機辨識及翻譯；使用雲端服務時則需要網路與對應 API 金鑰。
 
-## v1.6.3 更新亮點
+## v1.6.4 更新亮點
 
-- **獨立分頁與導覽重整。** 左側選單重整為 4 大粗體分區，新增獨立「影音轉 SRT」與「執行環境管理」分頁，集中管理 CPU 語音辨識 sidecar 與 llama.cpp 執行環境。
-- **浮動字幕獨立外觀設定視窗。** 桌面浮動字幕新增置頂原生外觀設定彈窗，提供即時雙語預覽、色彩與透明度調整及 6 張快速開關卡片。
-- **語音模型命名統一與簡單模式升級。** 統一 6 大引擎與 18 顆模型名稱及卡片副標；簡單模式日文預設改為 Haas（CPU 首選），並預設開啟自動放大小聲音訊（AGC）。
-- **內建使用教學翻新。** 重整為 6 個章節，對齊新版選單、模型命名與設定動線。
+- **新的 CPU 語音辨識模型。** 新增 Cohere 2B（日文錯字率約 16%，Haas 約 20%）與速度最快的 Cohere Nano；Qwen3-ASR CPU 模型改用更準確的量化版本。
+- **Gemini 雲端 ASR。** 使用 `gemini-transcribe-1`，免下載本機模型。
+- **精簡模型清單。** 移除 faster-whisper、Fun-ASR 等較弱的舊模型，舊設定自動遷移，模型管理頁可清理殘留檔案。
+- **簡單模式更聰明。** 日文與韓文改用 Cohere 2B，下載前先檢測 CPU 速度，偏慢時建議 Cohere Nano。
+- **字幕預設整句顯示。** 逐字顯示改為選項，預設關閉，字幕更快出現。
 
-CUDA／ROCm 版搭配 CPU 語音辨識的使用者，請一併安裝 v1.6.3 的 CPU ASR 元件。完整內容請參閱 [v1.6.3 更新說明](app/docs/RELEASE_NOTES_v1.6.3_zh-TW.md)。
+CUDA／ROCm 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.4 的 CPU ASR 元件。完整內容請參閱 [v1.6.4 更新說明](app/docs/RELEASE_NOTES_v1.6.4_zh-TW.md)。
 
 ## 下載與安裝
 
@@ -52,7 +53,7 @@ CUDA／ROCm 版搭配 CPU 語音辨識的使用者，請一併安裝 v1.6.3 的 
 
 | 程式 | 適用情境 | 檔名 |
 | --- | --- | --- |
-| **遠端字幕視窗** | 另一台 Windows 電腦，外觀同主程式浮動字幕，免安裝 | `StreamTranslatorRemoteSubtitle-v1.6.3.exe` |
+| **遠端字幕視窗** | 另一台 Windows 電腦，外觀同主程式浮動字幕，免安裝 | `StreamTranslatorRemoteSubtitle-v1.6.4.exe` |
 | **Android 字幕 app** | Android 8.0 以上手機或平板，可懸浮在其他 app 上 | `StreamTranslatorSubtitle-Android-v1.6.1.apk` |
 
 初次使用可從 **CPU 完整包＋雲端翻譯**開始。CPU 完整包已內附 CPU ASR 執行環境，無須另裝 CPU ASR Sidecar。
@@ -62,7 +63,7 @@ CUDA／ROCm 版搭配 CPU 語音辨識的使用者，請一併安裝 v1.6.3 的 
 ### 安裝步驟
 
 1. **下載完整包。** CPU／ROCm 下載對應 ZIP；CUDA 請下載全部 3 個分卷及 `merge-full-package.bat`，放在同一資料夾後執行合併。
-2. **確認檔案完整性。** 使用發布頁提供的 `SHA256SUMS-v1.6.3.txt` 核對下載檔案。
+2. **確認檔案完整性。** 使用發布頁提供的 `SHA256SUMS-v1.6.4.txt` 核對下載檔案。
 3. **解壓並啟動。** 解壓到可寫入的資料夾，例如 `D:\Apps\StreamTranslator`，執行 `Stream Translator.exe`。
 4. **完成首次設定。** 選擇音訊來源與辨識語言，依提示準備模型；需要翻譯時，再設定翻譯服務或本機模型。
 
@@ -83,11 +84,11 @@ CUDA 完整包須先合併為 ZIP 再解壓。請下載上述 Full 完整包；G
 1. 備份 `config.yaml`、Cookies、術語與自訂規則，停止正在執行的辨識與翻譯任務。
 2. 下載對應更新包與 SHA-256 清單。CUDA 更新包需下載全部 2 個分卷並放在同一資料夾。
 3. 使用程式提供的更新功能；手動更新器可直接選擇 ZIP 或 `.zip.part01`，依提示完成更新。
-4. 更新後確認版本為 **v1.6.3**，再啟動原本使用的音源、辨識模型與翻譯服務。
+4. 更新後確認版本為 **v1.6.4**，再啟動原本使用的音源、辨識模型與翻譯服務。
 
 更新包包含對應執行環境，並保留既有模型、設定與輸出檔案。切換 CPU／CUDA／ROCm 類型，或無法識別的舊版安裝，請使用完整包；v1.3.11 以下版本亦建議使用完整包。
 
-CUDA／ROCm 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.3.zip`，再於模型管理頁準備對應的 CPU 模型。
+CUDA／ROCm 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip`，再於模型管理頁準備對應的 CPU 模型。
 
 ## 開始使用
 
@@ -106,12 +107,12 @@ CUDA／ROCm 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator
 
 | 引擎 | 選擇方向 |
 | --- | --- |
-| **Qwen3-ASR** | 提供 0.6B、1.7B 及日文特化模型；GPU 權重與 CPU ONNX 模型分別準備。 |
-| **NVIDIA Parakeet** | 提供多語、日文與英文模型；CUDA 與 CPU 可用型號依模型清單而異。 |
-| **Haas 日文（量化版）** | 僅限 CPU 版，約 480 MB；日文直播測試錯字率約 12–15%，比 CPU 的日文 CTC 模型（約 22%）準確。 |
-| **Fun-ASR／SenseVoice** | 適用於中文、英文、日文等內容，具體語言支援依模型而異。 |
-| **faster-whisper** | 提供 Whisper 多種尺寸模型，目前打包版使用 GPU 原生執行環境。 |
-| **OpenAI Whisper API** | 使用雲端辨識，無須下載本機模型；需網路與 API 金鑰，可能產生費用。 |
+| **Qwen3-ASR** | 提供 0.6B 與 1.7B，支援 30 種語言並內建標點；GPU 權重與 CPU ONNX 模型分別準備。 |
+| **Cohere 2B／Nano** | 僅限 CPU。2B 約 2.1 GB，日文測試錯字率約 16%；Nano 約 0.5 GB、速度最快，適合效能較弱的電腦。不支援熱詞。 |
+| **Haas 日文（量化版）** | 僅限 CPU，約 480 MB；速度快，可搭配日文標點補強。 |
+| **SenseVoice** | 適用於中文、粵語、英文、日文與韓文，體積小、內建標點；簡單模式的中文預設模型。 |
+| **Parakeet 0.6B v3** | 僅限 CPU，支援歐洲 25 種語言並內建標點。 |
+| **OpenAI API／Gemini（雲端）** | 使用雲端辨識，無須下載本機模型；需網路與 API 金鑰，依服務用量計費。 |
 
 選擇模型時，請同時考量主要語言、硬體資源與字幕延遲。若搭配本機翻譯模型，CPU ASR 可將顯存留給翻譯；是否能維持即時速度仍取決於 CPU 與音源。
 
@@ -174,7 +175,7 @@ CPU 模式使用對應的 sherpa-onnx 模型，無法直接沿用 GPU 權重。�
 ## 文件與專案資訊
 
 - [操作與設定指南](USER_GUIDE.md)
-- [版本更新說明](app/docs/RELEASE_NOTES_v1.6.3_zh-TW.md)
+- [版本更新說明](app/docs/RELEASE_NOTES_v1.6.4_zh-TW.md)
 - [手動更新指南](app/docs/MANUAL_UPDATE_zh-TW.md)
 - [開發與打包文件](app/packaging/README.md)
 - [文件索引](app/docs/README.md)（含[環境變數清單](app/docs/README.md#環境變數)）

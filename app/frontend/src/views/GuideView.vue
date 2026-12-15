@@ -25,7 +25,7 @@ function goToHome() {
 
     <div class="mb-7 grid grid-cols-2 gap-3 md:grid-cols-3">
       <a href="#quick-start" class="guide-summary-card"><span>01</span><strong>快速開始</strong><small>即時轉譯、模式切換與影音轉 SRT</small></a>
-      <a href="#asr" class="guide-summary-card"><span>02</span><strong>語音辨識模型</strong><small>6 大引擎比較、下載與日文補強</small></a>
+      <a href="#asr" class="guide-summary-card"><span>02</span><strong>語音辨識模型</strong><small>5 大引擎比較、下載與日文補強</small></a>
       <a href="#gemini" class="guide-summary-card"><span>03</span><strong>雲端翻譯</strong><small>Gemini API Key 取得與設定</small></a>
       <a href="#llama" class="guide-summary-card"><span>04</span><strong>本地翻譯與環境</strong><small>執行環境管理與 GGUF 模型</small></a>
       <a href="#subtitle-style" class="guide-summary-card"><span>05</span><strong>字幕外觀</strong><small>浮動視窗、置頂設定與手機同步</small></a>

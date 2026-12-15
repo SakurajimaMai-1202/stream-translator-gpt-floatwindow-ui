@@ -1,21 +1,23 @@
-Stream Translator v1.6.3 更新摘要
-發布日期：2026 年 12 月 4 日
+Stream Translator v1.6.4 更新摘要
+發布日期：2026 年 12 月 15 日
 
 主要更新
-- 左側選單重整為 4 大分區，新增獨立「影音轉 SRT」與「執行環境管理」分頁，首頁專注於 3 種即時音訊來源。
-- 桌面浮動字幕新增獨立置頂 PyQt6 外觀設定視窗，支援即時雙語預覽與 6 張快速開關卡片。
-- 統一 6 大語音引擎（Faster-Whisper、Parakeet／Haas、SenseVoice、Qwen3-ASR、Fun-ASR、OpenAI API（雲端））與 18 顆模型名稱及卡片副標。
-- 簡單模式日文預設改為 Haas（MatMul INT8 高速版），並預設開啟自動放大小聲音訊（AGC）與更新 VAD 切片預設值。
-- 移除麥克風音訊來源（舊設定自動安全遷移），並全面翻新 App 內建「使用教學」。
+- 新增 Cohere 2B（CPU，日文錯字率約 16%）與 Cohere Nano（CPU，速度最快），以及 Gemini 雲端 ASR（gemini-transcribe-1）。
+- Qwen3-ASR CPU 0.6B／1.7B 改用更準確的量化版本；已下載舊版者可刪除後重新下載。
+- 移除 faster-whisper、SimulStreaming、Fun-ASR、舊版日文／英文 Parakeet 與 Qwen3 Galgame，舊設定自動改用相近模型；模型管理頁可清理殘留檔案。
+- 簡單模式日文與韓文改用 Cohere 2B，下載前先檢測 CPU 速度，偏慢時建議 Cohere Nano。
+- CPU 語音辨識升級 sherpa-onnx 2.0.4；元件過舊時畫面會提示並可一鍵重新安裝。
+- 修正固定譯名誤判造成整句字幕消失，以及語音切段把上一句尾音帶進下一句。
+- 逐字顯示改為可切換，預設關閉；啟動速度加快，並更換新版圖示。
 
 升級須知
-- 本版保留既有模型、設定與輸出檔案；既有使用者的 config.yaml VAD 數值不會被覆蓋。
-- CUDA／ROCm 版搭配 CPU 語音辨識時，請一併安裝 StreamTranslator-CPU-ASR-Sidecar-v1.6.3.zip。
+- 本版隨更新包替換執行環境，既有模型、設定與輸出檔案均會保留。
+- CUDA／ROCm 版搭配 CPU 語音辨識時，必須重新安裝 StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip，否則無法使用 CPU 辨識。
 
 下載與更新
 - 新安裝或切換套件類型，請下載對應的 Full 完整包。
 - 更新既有安裝，請使用相同 CPU／CUDA／ROCm 類型的 App Update。
-- 分割檔案請下載全部分卷及 SHA256SUMS-v1.6.3.txt。
+- 分割檔案請下載全部分卷及 SHA256SUMS-v1.6.4.txt。
 - 更新前請備份 config.yaml、Cookies、術語及自訂規則，並停止辨識與翻譯任務。
 - 使用手動更新器選擇 ZIP 或 .zip.part01，依提示完成更新。
 

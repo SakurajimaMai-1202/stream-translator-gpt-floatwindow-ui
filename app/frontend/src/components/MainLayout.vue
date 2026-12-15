@@ -596,7 +596,7 @@ watch(() => route.fullPath, () => {
         </div>
         <div v-if="showModelUpdates" class="pending-line">
           <div class="pending-message">
-            <span>已下載的語音辨識模型有新版本：{{ modelUpdates.map(item => item.model.model_id).join('、') }}。舊版在部分 CPU 上可能出現亂碼，建議更新（只下載有變動的檔案）。</span>
+            <span>已下載的語音辨識模型有新版本：{{ modelUpdates.map(item => item.model.model_id).join('、') }}。舊版在部分 CPU 上可能出現亂碼，建議更新（只下載有變動的檔案；正在辨識時，更新完成後請重新開始辨識才會套用）。</span>
             <button type="button" :disabled="updatingModels" @click="updateModels">{{ updatingModels ? '更新中…' : '立即更新' }}</button>
             <template v-for="{ model, task, active } in modelUpdates" :key="`${model.compute_backend}:${model.engine}:${model.model_id}`">
               <span v-if="active">{{ model.model_id }} {{ Math.round(modelDownloads.displayProgress(task) * 100) }}%</span>

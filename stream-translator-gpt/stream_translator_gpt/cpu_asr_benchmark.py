@@ -17,38 +17,49 @@ REF_2B_P95_MS = {1: 603, 2: 407, 4: 326}
 REF_NANO_P95_MS = {1: 269, 2: 182, 4: 153}
 
 
-def _windows_physical_cores():
+def _parse_core_records(buffer, length):
+    """Return each physical core's EfficiencyClass from RelationProcessorCore records.
+
+    Each record starts with DWORD Relationship and DWORD Size, followed by
+    PROCESSOR_RELATIONSHIP (BYTE Flags, BYTE EfficiencyClass, ...).
+    """
+    offset = 0
+    classes = []
+    while offset < length:
+        size = ctypes.c_uint32.from_buffer(buffer, offset + 4).value
+        if size < 10 or size > length - offset:
+            return []
+        classes.append(ctypes.c_uint8.from_buffer(buffer, offset + 9).value)
+        offset += size
+    return classes
+
+
+def _windows_core_classes():
     query = ctypes.windll.kernel32.GetLogicalProcessorInformationEx
     query.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
     relation_processor_core = 0
     length = ctypes.c_ulong()
     query(relation_processor_core, None, ctypes.byref(length))
     if not length.value:
-        return 0
+        return []
     buffer = ctypes.create_string_buffer(length.value)
     if not query(relation_processor_core, buffer, ctypes.byref(length)):
-        return 0
-
-    # Each variable-length record starts with DWORD Relationship and DWORD Size.
-    offset = cores = 0
-    while offset < length.value:
-        size = ctypes.c_uint32.from_buffer(buffer, offset + 4).value
-        if size < 8 or size > length.value - offset:
-            return 0
-        cores += 1
-        offset += size
-    return cores
+        return []
+    return _parse_core_records(buffer, length.value)
 
 
-def _physical_cores():
+def _core_topology():
+    """Return (physical cores, performance cores or None when all cores are alike)."""
     if os.name == "nt":
         try:
-            cores = _windows_physical_cores()
-            if cores:
-                return cores
+            classes = _windows_core_classes()
+            if classes:
+                fastest = max(classes)
+                big = sum(1 for value in classes if value == fastest)
+                return len(classes), (big if big < len(classes) else None)
         except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
             pass
-    return max(1, (os.cpu_count() or 2) // 2)
+    return max(1, (os.cpu_count() or 2) // 2), None
 
 
 def _thread_count():
@@ -58,7 +69,12 @@ def _thread_count():
         configured = 0
     if configured > 0:
         return configured
-    return max(1, min(6, _physical_cores() - 1))
+    # Short VAD segments stop scaling past ~6 threads (measured: 6 fastest, 12-16 slower).
+    cores, big = _core_topology()
+    if big is not None:
+        # Hybrid CPU (owner decision: big cores only, e.g. Intel P cores); the small ones take audio and UI.
+        return max(1, min(6, big))
+    return max(1, min(6, cores - 1))
 
 
 def predict(median_ms, threads):

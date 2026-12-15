@@ -46,14 +46,47 @@ def test_single_json_line(monkeypatch, capsys, step, runs):
 @pytest.mark.parametrize("cores,expected", [(16, 6), (6, 5), (4, 3), (2, 1), (1, 1)])
 def test_auto_threads(monkeypatch, cores, expected):
     monkeypatch.delenv("SHERPA_ONNX_NUM_THREADS", raising=False)
-    monkeypatch.setattr(bench, "_physical_cores", lambda: cores)
+    monkeypatch.setattr(bench, "_core_topology", lambda: (cores, None))
     assert bench._thread_count() == expected
+
+
+@pytest.mark.parametrize("cores,big,expected", [(10, 2, 2), (14, 6, 6), (24, 8, 6), (6, 1, 1)])
+def test_hybrid_cpu_uses_only_big_cores(monkeypatch, cores, big, expected):
+    monkeypatch.delenv("SHERPA_ONNX_NUM_THREADS", raising=False)
+    monkeypatch.setattr(bench, "_core_topology", lambda: (cores, big))
+    assert bench._thread_count() == expected
+
+
+def _records(classes, size=48):
+    import ctypes
+    import struct
+    data = b"".join(struct.pack("<II", 0, size) + bytes([1, value]) + bytes(size - 10) for value in classes)
+    return ctypes.create_string_buffer(data, len(data)), len(data)
+
+
+@pytest.mark.parametrize("classes,expected", [
+    ([0] * 16, (16, None)),           # Ryzen: one class
+    ([1, 1] + [0] * 8, (10, 2)),      # i5-1235U: 2P + 8E
+    ([1] * 6 + [0] * 8, (14, 6)),     # i5-13600K: 6P + 8E
+])
+def test_topology_from_core_records(monkeypatch, classes, expected):
+    buffer, length = _records(classes)
+    assert bench._parse_core_records(buffer, length) == classes
+    monkeypatch.setattr(bench, "_windows_core_classes", lambda: bench._parse_core_records(buffer, length))
+    monkeypatch.setattr(bench, "os", Mock(name="os", environ={}, cpu_count=lambda: 32))
+    bench.os.name = "nt"
+    assert bench._core_topology() == expected
+
+
+def test_truncated_record_is_rejected():
+    buffer, length = _records([0, 0])
+    assert bench._parse_core_records(buffer, length - 5) == []
 
 
 @pytest.mark.parametrize("value,expected", [("12", 12), ("bad", 5), ("", 5), ("0", 5), ("-2", 5)])
 def test_thread_override(monkeypatch, value, expected):
     monkeypatch.setenv("SHERPA_ONNX_NUM_THREADS", value)
-    monkeypatch.setattr(bench, "_physical_cores", lambda: 6)
+    monkeypatch.setattr(bench, "_core_topology", lambda: (6, None))
     assert bench._thread_count() == expected
 
 
@@ -61,7 +94,7 @@ def test_thread_override(monkeypatch, value, expected):
 def test_detection_failure(monkeypatch, logical, expected):
     monkeypatch.setattr(bench, "os", Mock(environ={}, cpu_count=lambda: logical))
     bench.os.name = "nt"
-    monkeypatch.setattr(bench, "_windows_physical_cores", Mock(side_effect=OSError))
+    monkeypatch.setattr(bench, "_windows_core_classes", Mock(side_effect=OSError))
     assert bench._thread_count() == expected
 
 
@@ -71,7 +104,7 @@ def test_prediction_uses_last_reference_row(threads):
 
 
 @pytest.mark.skipif(__import__("os").name != "nt", reason="Windows API")
-def test_windows_physical_core_detection_runs_for_real():
+def test_windows_core_detection_runs_for_real():
     # Exercises the real GetLogicalProcessorInformationEx buffer walk, not a mock.
-    cores = bench._windows_physical_cores()
-    assert 1 <= cores <= (__import__("os").cpu_count() or 1)
+    classes = bench._windows_core_classes()
+    assert 1 <= len(classes) <= (__import__("os").cpu_count() or 1)

@@ -9,6 +9,7 @@ import time
 
 from backend.config import settings
 from backend.core.cpu_asr_runtime import resolve_profile_python, sidecar_engine_mismatch_message
+from backend.core.external_process import run_external
 from backend.core.translator import _build_source_python_command, _validate_cpu_asr_runtime
 
 COHERE = "CohereLabs/cohere-transcribe-2.0"
@@ -51,6 +52,16 @@ def _configured_threads():
     return get_config_manager().get_config().get("transcription", {}).get("cpu_asr_threads", 0)
 
 
+def _run_external(args, *, cwd, env, timeout):
+    # The packaged app's DLL search path (PATH entries and SetDllDirectory) breaks
+    # onnxruntime in the runtime Python ("DLL 初始化例行程序失敗"); run_external clears it.
+    return run_external(
+        args, cwd=cwd, env=env, timeout=timeout, capture_output=True,
+        text=True, encoding="utf-8", errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
 def _run(profile, env):
     try:
         python = resolve_profile_python(profile, "cpu")
@@ -69,11 +80,7 @@ def _run(profile, env):
             timeout = max(0, timeout - (time.monotonic() - started))
         cwd = str(settings.BASE_DIR.parent)
         command = _build_source_python_command(python, cwd)
-        result = subprocess.run(
-            [*command, "--cpu_asr_benchmark"], cwd=cwd, env=env, timeout=timeout, check=False,
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        result = _run_external([*command, "--cpu_asr_benchmark"], cwd=cwd, env=env, timeout=timeout)
         if result.returncode != 0:
             return _unavailable("電腦速度檢測失敗，仍可使用 Cohere 2B。")
         line, = (s for s in result.stdout.splitlines() if s.startswith(PREFIX))

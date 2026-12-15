@@ -18,7 +18,7 @@
 ### 簡單模式
 
 - **日文改用 Cohere 2B，並新增韓文。** 韓文同樣使用 Cohere 2B；中文維持 SenseVoice Small，其他歐洲語言使用 Parakeet 0.6B v3。既有簡單模式的日文使用者升級後也會改用 Cohere，開始辨識時會提示下載。
-- **下載前先檢測 CPU 速度。** 預估 Cohere 2B 跟不上即時字幕，或可用記憶體不足 3.5 GB 時，會改建議 Cohere Nano。使用 Cohere 2B 或 Haas 即時辨識時若明顯落後，也會提醒改用 Cohere Nano。
+- **下載前先檢測 CPU 速度。** 預估 Cohere 2B 跟不上即時字幕，或可用記憶體不足 3.5 GB 時，會改建議 Cohere Nano。（v1.6.4 首次發布的安裝包中，這項檢測一律顯示「電腦速度檢測失敗」並直接建議 Cohere 2B；重新發布的安裝包已修正。）使用 Cohere 2B 或 Haas 即時辨識時若明顯落後，也會提醒改用 Cohere Nano。
 
 ### CPU 語音辨識執行環境
 

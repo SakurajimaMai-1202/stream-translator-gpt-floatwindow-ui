@@ -17,8 +17,20 @@ def run(monkeypatch):
     monkeypatch.setattr(bench, "_configured_threads", lambda: 0)
     monkeypatch.setattr(bench, "resolve_profile_python", lambda profile, backend: "cpu.exe" if backend == "cpu" else None)
     fake = Mock()
-    monkeypatch.setattr(bench.subprocess, "run", fake)
+    monkeypatch.setattr(bench, "_run_external", fake)
     return fake
+
+
+def test_speed_check_launches_through_run_external(monkeypatch):
+    # A plain subprocess.run inherits the packaged DLL search path and onnxruntime fails to load.
+    launch = Mock(return_value=subprocess.CompletedProcess(["py.exe"], 0, "out", ""))
+    monkeypatch.setattr(bench, "run_external", launch)
+    result = bench._run_external(["py.exe", "--cpu_asr_benchmark"], cwd="c", env={"A": "1"}, timeout=7)
+    assert launch.call_args.args[0] == ["py.exe", "--cpu_asr_benchmark"]
+    kwargs = launch.call_args.kwargs
+    assert kwargs["env"] == {"A": "1"} and kwargs["cwd"] == "c" and kwargs["timeout"] == 7
+    assert kwargs["capture_output"] is True
+    assert result.returncode == 0 and result.stdout == "out"
 
 
 @pytest.mark.parametrize("latency,ram,expected", [

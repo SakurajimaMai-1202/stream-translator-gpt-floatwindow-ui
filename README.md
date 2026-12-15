@@ -32,7 +32,7 @@
 - **新的 CPU 語音辨識模型。** 新增 Cohere 2B（日文錯字率約 16%，Haas 約 20%）與速度最快的 Cohere Nano；Qwen3-ASR CPU 模型改用更準確的量化版本。
 - **Gemini 雲端 ASR。** 使用 `gemini-transcribe-1`，免下載本機模型。
 - **精簡模型清單。** 移除 faster-whisper、Fun-ASR 等較弱的舊模型，舊設定自動遷移，模型管理頁可清理殘留檔案。
-- **簡單模式更聰明。** 日文與韓文改用 Cohere 2B，下載前先檢測 CPU 速度，偏慢時建議 Cohere Nano。
+- **簡單模式更聰明。** 日文改用 Cohere 2B，並新增韓文（同樣使用 Cohere 2B），下載前先檢測 CPU 速度，偏慢時建議 Cohere Nano。
 - **字幕預設整句顯示。** 逐字顯示改為選項，預設關閉，字幕更快出現。
 
 CUDA／ROCm 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.4 的 CPU ASR 元件。完整內容請參閱 [v1.6.4 更新說明](app/docs/RELEASE_NOTES_v1.6.4_zh-TW.md)。
@@ -111,7 +111,7 @@ CUDA／ROCm 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator
 | **Cohere 2B／Nano** | 僅限 CPU。2B 約 2.1 GB，日文測試錯字率約 16%；Nano 約 0.5 GB、速度最快，適合效能較弱的電腦。不支援熱詞。 |
 | **Haas 日文（量化版）** | 僅限 CPU，約 480 MB；速度快，可搭配日文標點補強。 |
 | **SenseVoice** | 適用於中文、粵語、英文、日文與韓文，體積小、內建標點；簡單模式的中文預設模型。 |
-| **Parakeet 0.6B v3** | 僅限 CPU，支援歐洲 25 種語言並內建標點。 |
+| **Parakeet 0.6B v3** | 支援歐洲 25 種語言並內建標點；CPU 使用 sherpa-onnx INT8，CUDA 版為實驗性支援。 |
 | **OpenAI API／Gemini（雲端）** | 使用雲端辨識，無須下載本機模型；需網路與 API 金鑰，依服務用量計費。 |
 
 選擇模型時，請同時考量主要語言、硬體資源與字幕延遲。若搭配本機翻譯模型，CPU ASR 可將顯存留給翻譯；是否能維持即時速度仍取決於 CPU 與音源。

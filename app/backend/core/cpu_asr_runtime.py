@@ -70,7 +70,7 @@ def sidecar_engine_mismatch_message(runtime_profile: str | None,
     package = Path('Lib/site-packages/stream_translator_gpt')
     main = engine_fingerprint(root / '_runtime' / package)
     if main is not None and main != engine_fingerprint(root / '_runtime_cpu_asr' / package):
-        return 'CPU ASR Runtime 內的翻譯引擎與主程式版本不一致，請到「ASR 模型管理」重新安裝 CPU ASR Runtime 後再試。'
+        return 'CPU ASR Runtime 內的翻譯引擎與主程式版本不一致，請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。'
     return None
 
 
@@ -85,7 +85,7 @@ def runtime_contains_model(runtime: Path, model_id: str) -> bool:
 def cpu_model_runtime_update_message(profile: str | None, model_id: str) -> str:
     if (profile or "").strip().lower() == "cpu":
         return f"目前的 CPU 執行環境版本過舊，不支援 {CPU_MODEL_NAMES.get(model_id, model_id)}。請下載完整安裝包更新後再試。"
-    return f"目前安裝的 CPU ASR Runtime 版本過舊，不支援 {CPU_MODEL_NAMES.get(model_id, model_id)}。請到「ASR 模型管理」重新安裝 CPU ASR Runtime 後再試。"
+    return f"目前安裝的 CPU ASR Runtime 版本過舊，不支援 {CPU_MODEL_NAMES.get(model_id, model_id)}。請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。"
 
 
 def resolve_profile_python(runtime_profile: str | None, asr_compute_backend: str | None = None) -> str | None:

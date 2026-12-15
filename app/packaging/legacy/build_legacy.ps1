@@ -238,7 +238,7 @@ try {
         Write-Host "  OK llama copied: $llamaDst" -ForegroundColor Green
     }
 
-    $updateNotesSrc = Join-Path $scriptDir "docs\UPDATE_NOTES_zh-TW.txt"
+    $updateNotesSrc = Join-Path $scriptDir "UPDATE_NOTES_zh-TW.txt"
     if (Test-Path $updateNotesSrc) {
         Copy-Item $updateNotesSrc (Join-Path $outputDir "UPDATE_NOTES_zh-TW.txt") -Force
         Write-Host "  OK update notes copied" -ForegroundColor Green

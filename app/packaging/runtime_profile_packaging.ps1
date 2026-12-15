@@ -225,7 +225,7 @@ $noteLines
     }
 
     if ($Document -eq "update_notes") {
-        $sharedNotesPath = Join-Path (Split-Path -Parent $PSScriptRoot) "docs\UPDATE_NOTES_zh-TW.txt"
+        $sharedNotesPath = Join-Path (Split-Path -Parent $PSScriptRoot) "UPDATE_NOTES_zh-TW.txt"
         $sharedNotes = if (Test-Path -LiteralPath $sharedNotesPath -PathType Leaf) {
             (Get-Content -LiteralPath $sharedNotesPath -Raw -Encoding utf8).Trim()
         } else {

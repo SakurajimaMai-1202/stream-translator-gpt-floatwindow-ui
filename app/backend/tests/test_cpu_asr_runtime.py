@@ -60,7 +60,7 @@ def test_sidecar_engine_mismatch(monkeypatch, tmp_path, frozen, compute, profile
     if sidecar:
         registry(tmp_path / '_runtime_cpu_asr', sidecar)
     message = runtime.sidecar_engine_mismatch_message(profile, compute)
-    assert message == ('CPU ASR Runtime 內的翻譯引擎與主程式版本不一致，請到「ASR 模型管理」重新安裝 CPU ASR Runtime 後再試。' if mismatch else None)
+    assert message == ('CPU ASR Runtime 內的翻譯引擎與主程式版本不一致，請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。' if mismatch else None)
 
 
 def test_build_command_blocks_engine_mismatch_before_validation(monkeypatch, tmp_path):
@@ -98,8 +98,8 @@ def test_runtime_contains_model_distinguishes_cohere_nano_from_2b(tmp_path):
 
 
 @pytest.mark.parametrize("profile,message", [
-    ("cuda", "目前安裝的 CPU ASR Runtime 版本過舊，不支援 Haas。請到「ASR 模型管理」重新安裝 CPU ASR Runtime 後再試。"),
-    ("rocm", "目前安裝的 CPU ASR Runtime 版本過舊，不支援 Haas。請到「ASR 模型管理」重新安裝 CPU ASR Runtime 後再試。"),
+    ("cuda", "目前安裝的 CPU ASR Runtime 版本過舊，不支援 Haas。請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。"),
+    ("rocm", "目前安裝的 CPU ASR Runtime 版本過舊，不支援 Haas。請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。"),
     ("cpu", "目前的 CPU 執行環境版本過舊，不支援 Haas。請下載完整安裝包更新後再試。"),
 ])
 def test_frozen_haas_start_refused_before_probe(monkeypatch, tmp_path, profile, message):

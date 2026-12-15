@@ -7,6 +7,7 @@ Stream Translator v1.6.4 更新摘要
 - 移除 faster-whisper、SimulStreaming、Fun-ASR、舊版日文／英文 Parakeet 與 Qwen3 Galgame，舊設定自動改用相近模型；模型管理頁可清理殘留檔案。
 - 簡單模式日文改用 Cohere 2B，並新增韓文（同樣使用 Cohere 2B），下載前先檢測 CPU 速度，偏慢時建議 Cohere Nano。
 - CPU 語音辨識升級 sherpa-onnx 2.0.4；元件過舊時畫面會提示並可一鍵重新安裝。
+- CPU 辨識執行緒數依 CPU 自動調整（最多 6 個，大小核 CPU 優先用大核），也可在「轉錄選項」手動設定。
 - 修正固定譯名誤判造成整句字幕消失，以及語音切段把上一句尾音帶進下一句。
 - 修正主視窗最大化後重開往下偏移、底部被工作列蓋住。
 - 逐字顯示改為可切換，預設關閉；啟動速度加快，並更換新版圖示。

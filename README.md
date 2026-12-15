@@ -10,7 +10,6 @@
 ![Windows](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![CPU](https://img.shields.io/badge/ASR-CPU-blueviolet)
 ![CUDA](https://img.shields.io/badge/ASR-NVIDIA%20CUDA-green)
-![ROCm](https://img.shields.io/badge/ASR-ROCm%20Experimental-orange)
 
 ## 主要功能
 
@@ -35,7 +34,7 @@
 - **簡單模式更聰明。** 日文改用 Cohere 2B，並新增韓文（同樣使用 Cohere 2B），下載前先檢測 CPU 速度，偏慢時建議 Cohere Nano。
 - **字幕預設整句顯示。** 逐字顯示改為選項，預設關閉，字幕更快出現。
 
-CUDA／ROCm 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.4 的 CPU ASR 元件。完整內容請參閱 [v1.6.4 更新說明](app/docs/RELEASE_NOTES_v1.6.4_zh-TW.md)。
+CUDA 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.4 的 CPU ASR 元件。完整內容請參閱 [v1.6.4 更新說明](app/docs/RELEASE_NOTES_v1.6.4_zh-TW.md)。
 
 ## 下載與安裝
 
@@ -45,9 +44,8 @@ CUDA／ROCm 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6
 
 | 套件 | 適用情境 | 完整包檔名 |
 | --- | --- | --- |
-| **CPU** | 使用 CPU 語音辨識，或搭配雲端翻譯；不需獨立顯卡 | `StreamTranslator-win64-CPU-Full.zip` |
+| **CPU** | 使用 CPU 語音辨識，或搭配雲端翻譯；不需獨立顯卡。AMD 顯卡也選這個，本機翻譯可透過 Vulkan 使用顯卡 | `StreamTranslator-win64-CPU-Full.zip` |
 | **CUDA** | 使用支援 CUDA 的 NVIDIA 顯示卡進行本機語音辨識 | `StreamTranslator-win64-CUDA-Full.zip.part01`～`.part03` |
-| **ROCm Experimental** | 使用相容的 AMD 顯示卡；相容性依顯卡、驅動與模型而異 | `StreamTranslator-win64-ROCm-Experimental-Full.zip` |
 
 在其他裝置看字幕（選用，都只連到電腦的字幕分享 8765 埠）：
 
@@ -62,7 +60,7 @@ CUDA／ROCm 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6
 
 ### 安裝步驟
 
-1. **下載完整包。** CPU／ROCm 下載對應 ZIP；CUDA 請下載全部 3 個分卷及 `merge-full-package.bat`，放在同一資料夾後執行合併。
+1. **下載完整包。** CPU 下載 ZIP；CUDA 請下載全部 3 個分卷及 `merge-full-package.bat`，放在同一資料夾後執行合併。
 2. **確認檔案完整性。** 使用發布頁提供的 `SHA256SUMS-v1.6.4.txt` 核對下載檔案。
 3. **解壓並啟動。** 解壓到可寫入的資料夾，例如 `D:\Apps\StreamTranslator`，執行 `Stream Translator.exe`。
 4. **完成首次設定。** 選擇音訊來源與辨識語言，依提示準備模型；需要翻譯時，再設定翻譯服務或本機模型。
@@ -79,16 +77,15 @@ CUDA 完整包須先合併為 ZIP 再解壓。請下載上述 Full 完整包；G
 | --- | --- |
 | CPU | `StreamTranslator-CPU-App-Update.zip` |
 | CUDA | `StreamTranslator-CUDA-App-Update.zip.part01`、`.part02` |
-| ROCm Experimental | `StreamTranslator-ROCm-Experimental-App-Update.zip` |
 
 1. 備份 `config.yaml`、Cookies、術語與自訂規則，停止正在執行的辨識與翻譯任務。
 2. 下載對應更新包與 SHA-256 清單。CUDA 更新包需下載全部 2 個分卷並放在同一資料夾。
 3. 使用程式提供的更新功能；手動更新器可直接選擇 ZIP 或 `.zip.part01`，依提示完成更新。
 4. 更新後確認版本為 **v1.6.4**，再啟動原本使用的音源、辨識模型與翻譯服務。
 
-更新包包含對應執行環境，並保留既有模型、設定與輸出檔案。切換 CPU／CUDA／ROCm 類型，或無法識別的舊版安裝，請使用完整包；v1.3.11 以下版本亦建議使用完整包。
+更新包包含對應執行環境，並保留既有模型、設定與輸出檔案。切換 CPU／CUDA 類型，或無法識別的舊版安裝，請使用完整包；v1.3.11 以下版本亦建議使用完整包。
 
-CUDA／ROCm 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip`，再於模型管理頁準備對應的 CPU 模型。
+CUDA 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip`，再於模型管理頁準備對應的 CPU 模型。
 
 ## 開始使用
 
@@ -170,7 +167,7 @@ CUDA／ROCm 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator
 
 ### 切換 CPU 辨識後找不到模型？
 
-CPU 模式使用對應的 sherpa-onnx 模型，無法直接沿用 GPU 權重。請在模型管理頁準備 CPU 模型；CUDA／ROCm 使用者也需確認 CPU ASR Sidecar 已就緒。
+CPU 模式使用對應的 sherpa-onnx 模型，無法直接沿用 GPU 權重。請在模型管理頁準備 CPU 模型；CUDA 使用者也需確認 CPU ASR Sidecar 已就緒。
 
 ## 文件與專案資訊
 

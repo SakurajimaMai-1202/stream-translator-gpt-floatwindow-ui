@@ -1,5 +1,7 @@
 # 打包流程
 
+> v1.6.4 起不再發布 ROCm 套件：`build_all_profiles.ps1` 只打包 `cuda` 與 `cpu`。下列 `rocm` 相關腳本與說明保留，供既有安裝與必要時手動建置。
+
 本專案的目標是維持同一份功能程式碼，依照 runtime profile 產生不同發行包。
 
 ## Runtime Profiles

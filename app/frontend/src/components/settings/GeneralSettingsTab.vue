@@ -124,7 +124,7 @@ const logLevelOptions: UiSelectOption[] = [
               <p v-if="appUpdateStatus?.status === 'full_install_required'" class="text-sm text-yellow-200">
                 此版本無法直接從 UI 升級，請下載相同 Profile 的 Full 完整包。
               </p>
-              <p v-if="appUpdateStatus?.status === 'unsupported'" class="text-sm text-yellow-200">開發模式不提供自動更新；正式 CPU／CUDA／ROCm 包才會啟用。</p>
+              <p v-if="appUpdateStatus?.status === 'unsupported'" class="text-sm text-yellow-200">開發模式不提供自動更新；正式 CPU／CUDA 包才會啟用。</p>
               <p v-if="appUpdateStatus?.status === 'cancelled'" class="text-sm text-white/55">下載已取消，下次會從暫存進度繼續。</p>
               <p v-if="appUpdateStatus?.error" class="text-sm text-red-300 break-words">{{ appUpdateStatus.error }}</p>
               <details v-if="appUpdateStatus?.available && appUpdateStatus?.release_notes" class="rounded-lg bg-black/15 p-3">

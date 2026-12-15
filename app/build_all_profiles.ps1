@@ -20,7 +20,8 @@ $projectRoot = Split-Path -Parent $appDir
 $packagingDir = Join-Path $appDir "packaging"
 $sharedGuiDir = Join-Path $appDir "build-shared-gui\Stream Translator"
 $assetDir = Join-Path $appDir "release-v$Version-assets"
-$profiles = @("cuda", "cpu", "rocm")
+# ROCm packages are no longer released (v1.6.4); build them by hand with build_release.ps1 -Profile rocm if ever needed.
+$profiles = @("cuda", "cpu")
 
 . (Join-Path $packagingDir "runtime_profile_packaging.ps1")
 . (Join-Path $packagingDir "release_build_tools.ps1")

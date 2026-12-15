@@ -25,9 +25,8 @@
 
 | 套件 | 適用情境 | 下載方式 |
 | --- | --- | --- |
-| CPU | 使用 CPU 語音辨識，不需獨立顯卡 | 下載 `StreamTranslator-win64-CPU-Full.zip` 並解壓。 |
+| CPU | 使用 CPU 語音辨識，不需獨立顯卡；AMD 顯卡也選這個，本機翻譯可透過 Vulkan 使用顯卡 | 下載 `StreamTranslator-win64-CPU-Full.zip` 並解壓。 |
 | CUDA | 使用相容 NVIDIA 顯卡進行語音辨識 | 下載 Full 的 `.part01`～`.part03` 及 `merge-full-package.bat`，放在同一資料夾後執行合併，再解壓產生的 ZIP。 |
-| ROCm Experimental | 使用相容 AMD 顯卡；支援程度依驅動與模型而異 | 下載 `StreamTranslator-win64-ROCm-Experimental-Full.zip` 並解壓。 |
 
 將程式放在可寫入的資料夾，例如 `D:\Apps\StreamTranslator`，再執行 `Stream Translator.exe`。請使用 Full 完整包；GitHub 提供的 `Source code` 供原始碼使用。
 
@@ -87,7 +86,7 @@
 
 ### CPU 與 GPU 切換
 
-CPU 完整包已包含 CPU 辨識執行環境。CUDA／ROCm 使用者若要切換 CPU 辨識，需確認 CPU ASR Sidecar 已就緒，再準備 CPU 模型；缺少元件時，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip`。CPU ASR 元件需與程式版本相同；更新程式後若出現版本過舊的提示，請重新安裝對應版本的元件。
+CPU 完整包已包含 CPU 辨識執行環境。CUDA 使用者若要切換 CPU 辨識，需確認 CPU ASR Sidecar 已就緒，再準備 CPU 模型；缺少元件時，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.4.zip`。CPU ASR 元件需與程式版本相同；更新程式後若出現版本過舊的提示，請重新安裝對應版本的元件。
 
 辨識模型越大，通常需要更多運算資源。字幕明顯落後時，可先選較小模型，或改用 CPU ASR 搭配雲端翻譯，減少本機模型同時競爭資源。
 
@@ -220,7 +219,7 @@ v1.6.0 起，翻譯詞條與 ASR 修正合併在「術語表」一份清單中�
 ## 更新與備份
 
 1. 備份 `config.yaml`、Cookies、術語與自訂規則，停止辨識與翻譯。
-2. 下載與目前 CPU／CUDA／ROCm 類型相同的 App Update 及 SHA-256 清單。
+2. 下載與目前 CPU／CUDA 類型相同的 App Update 及 SHA-256 清單。
 3. 手動更新器選擇 ZIP；CUDA 更新包需下載兩個分卷並放在同一資料夾，再選擇 `.zip.part01`。
 4. 依提示完成檢查與套用，更新後確認版本及原本的模型設定。
 

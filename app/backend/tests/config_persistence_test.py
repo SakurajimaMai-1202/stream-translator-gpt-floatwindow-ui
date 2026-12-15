@@ -247,17 +247,20 @@ def test_stale_window_manager_does_not_overwrite_saved_settings(tmp_path):
         "backend": "gemini",
         "target_language": "Japanese",
     })
-    window_manager.save_window_state("main_window", {
+    main_window_state = {
         "x": 321,
         "y": 123,
         "width": 900,
         "height": 700,
-    })
+        "maximized": True,
+    }
+    window_manager.save_window_state("main_window", main_window_state)
 
-    reloaded = ConfigManager(config_path).get_config()
+    reloaded_manager = ConfigManager(config_path)
+    reloaded = reloaded_manager.get_config()
     assert reloaded["translation"]["backend"] == "gemini"
     assert reloaded["translation"]["target_language"] == "Japanese"
-    assert reloaded["ui"]["windows"]["main_window"]["x"] == 321
+    assert reloaded_manager.load_window_state("main_window") == main_window_state
 
 
 def test_all_settings_view_bindings_exist_in_yaml_and_defaults():

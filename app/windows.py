@@ -374,6 +374,27 @@ class ExternalLinkPage(QWebEnginePage):
         return False
 
 
+def clamp_frame_rect(frame: QRect, available: QRect) -> QRect:
+    """Fit a frame inside the screen's work area, preserving its position if possible."""
+    width = min(frame.width(), available.width())
+    height = min(frame.height(), available.height())
+    x = max(available.left(), min(frame.x(), available.right() - width + 1))
+    y = max(available.top(), min(frame.y(), available.bottom() - height + 1))
+    return QRect(x, y, width, height)
+
+
+def saved_window_state(geometry: QRect, frame_offset: QPoint, maximized: bool) -> dict:
+    """Store a frame position and a client size for move() and resize()."""
+    position = geometry.topLeft() - frame_offset
+    return {
+        'x': position.x(),
+        'y': position.y(),
+        'width': geometry.width(),
+        'height': geometry.height(),
+        'maximized': maximized,
+    }
+
+
 class HomeWindow(WebViewWindow):
     """主視窗（首頁）"""
 
@@ -385,6 +406,9 @@ class HomeWindow(WebViewWindow):
         self.config_manager = config_manager
         width, height = 1287, 917
         x, y = None, None
+        self._restore_maximized = False
+        self._initial_geometry_pending = True
+        self._normal_frame_offset = None
         
         if config_manager:
             try:
@@ -395,6 +419,7 @@ class HomeWindow(WebViewWindow):
                 height = main_config.get('height', 917)
                 x = main_config.get('x', None)
                 y = main_config.get('y', None)
+                self._restore_maximized = main_config.get('maximized', False) is True
             except Exception as e:
                 logger.error(f"讀取主視窗配置失敗: {e}")
 
@@ -406,8 +431,10 @@ class HomeWindow(WebViewWindow):
             defer_webview=self.engine == "webview2",
         )
 
+        self._saved_frame_position = None
         if x is not None and y is not None:
-            self.move(x, y)
+            self._saved_frame_position = QPoint(x, y)
+            self.move(self._saved_frame_position)
 
         self._on_open_subtitle = on_open_subtitle
 
@@ -430,6 +457,36 @@ class HomeWindow(WebViewWindow):
         else:
             self._connect_qt_bridge()
         logger.info("主視窗 WebView 引擎：%s", self.engine)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._initial_geometry_pending:
+            self._initial_geometry_pending = False
+            # Let the native frame settle while the window is still transparent.
+            QTimer.singleShot(0, self._finish_geometry_restore)
+
+    def _finish_geometry_restore(self):
+        if not self.isVisible():
+            self._initial_geometry_pending = True
+            return
+
+        client = self.geometry()
+        native_frame = self.frameGeometry()
+        frame = QRect(native_frame)
+        if self._saved_frame_position is not None:
+            frame.moveTopLeft(self._saved_frame_position)
+        screen = QApplication.screenAt(frame.center()) or QApplication.primaryScreen()
+        if screen is not None:
+            fitted = clamp_frame_rect(frame, screen.availableGeometry())
+            self.resize(
+                fitted.width() - (native_frame.width() - client.width()),
+                fitted.height() - (native_frame.height() - client.height()),
+            )
+            self.move(fitted.topLeft())
+
+        self._normal_frame_offset = self.geometry().topLeft() - self.frameGeometry().topLeft()
+        if self._restore_maximized:
+            self.showMaximized()
 
     def _show_home_if_hidden(self):
         try:
@@ -509,12 +566,14 @@ class HomeWindow(WebViewWindow):
         
         try:
             geometry = self.geometry()
-            window_config = {
-                'x': geometry.x(),
-                'y': geometry.y(),
-                'width': geometry.width(),
-                'height': geometry.height()
-            }
+            frame_offset = geometry.topLeft() - self.frameGeometry().topLeft()
+            maximized = self.isMaximized()
+            if maximized or self.isMinimized():
+                geometry = self.normalGeometry()
+                # Use the offset measured in the normal state when available.
+                if self._normal_frame_offset is not None:
+                    frame_offset = self._normal_frame_offset
+            window_config = saved_window_state(geometry, frame_offset, maximized)
             
             self.config_manager.save_window_state('main_window', window_config)
             logger.info(f"已儲存主視窗配置: {window_config}")

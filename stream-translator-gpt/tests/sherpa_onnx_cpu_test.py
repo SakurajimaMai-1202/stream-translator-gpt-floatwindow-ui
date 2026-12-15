@@ -4,7 +4,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from stream_translator_gpt.sherpa_onnx_models import SHERPA_CPU_MODELS, resolve_sherpa_model_dir
+from stream_translator_gpt.sherpa_onnx_models import (
+    QWEN3_LEGACY_DECODER_MIN_BYTES,
+    SHERPA_CPU_MODELS,
+    resolve_sherpa_model_dir,
+)
 from stream_translator_gpt.sherpa_onnx_transcriber import (
     SherpaOnnxTranscriber,
     is_foreign_for_japanese,
@@ -295,7 +299,40 @@ def test_haas_cannot_reach_nemo():
         NemoASRTranscriber(model="oboroge0/Haas-ja-v1.0-onnx-quantized", transcription_filters="")
 
 
-@pytest.mark.parametrize("model_id", ["oboroge0/Haas-ja-v1.0-onnx-quantized", "CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"])
+@pytest.mark.parametrize("model_id", ["Qwen/Qwen3-ASR-0.6B", "Qwen/Qwen3-ASR-1.7B"])
+def test_qwen3_resolution_requires_complete_external_decoder_layout(tmp_path, model_id):
+    _materialize(tmp_path, model_id)
+    folder = tmp_path / SHERPA_CPU_MODELS[model_id].bundle
+    assert resolve_sherpa_model_dir(model_id, tmp_path) == folder.resolve()
+
+    vocab = folder / "tokenizer/vocab.json"
+    vocab.unlink()
+    with pytest.raises(FileNotFoundError, match="vocab.json"):
+        resolve_sherpa_model_dir(model_id, tmp_path)
+    vocab.mkdir()
+    with pytest.raises(FileNotFoundError, match="vocab.json"):
+        resolve_sherpa_model_dir(model_id, tmp_path)
+
+    vocab.rmdir()
+    vocab.touch()
+    (folder / "decoder.int8.onnx.data").unlink()
+    with pytest.raises(FileNotFoundError, match="decoder.int8.onnx.data"):
+        resolve_sherpa_model_dir(model_id, tmp_path)
+
+    vocab.unlink()
+    with (folder / "decoder.int8.onnx").open("wb") as decoder:
+        decoder.truncate(QWEN3_LEGACY_DECODER_MIN_BYTES)
+    assert resolve_sherpa_model_dir(model_id, tmp_path) == folder.resolve()
+    (folder / "decoder.int8.onnx").unlink()
+    with pytest.raises(FileNotFoundError, match="decoder.int8.onnx"):
+        resolve_sherpa_model_dir(model_id, tmp_path)
+
+
+@pytest.mark.parametrize("model_id", [
+    "oboroge0/Haas-ja-v1.0-onnx-quantized",
+    "CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano",
+    "Qwen/Qwen3-ASR-0.6B", "Qwen/Qwen3-ASR-1.7B",
+])
 def test_pinned_model_has_no_archive_url(model_id):
     spec = SHERPA_CPU_MODELS[model_id]
     for attr in ("archive_name", "download_url"):

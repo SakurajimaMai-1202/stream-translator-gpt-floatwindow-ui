@@ -12,6 +12,12 @@ from pathlib import Path
 
 
 SHERPA_RELEASE_ROOT = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
+QWEN3_LEGACY_DECODER_MIN_BYTES = 64 * 1024 * 1024
+QWEN3_CORE_FILES = ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx")
+QWEN3_REQUIRED_PATHS = (
+    *QWEN3_CORE_FILES, "decoder.int8.onnx.data",
+    "tokenizer/vocab.json", "tokenizer/merges.txt", "tokenizer/tokenizer_config.json",
+)
 
 
 @dataclass(frozen=True)
@@ -27,6 +33,8 @@ class SherpaModelSpec:
             raise ValueError("Haas uses pinned individual Hugging Face files, not an archive")
         if self.family == "cohere_transcribe":
             raise ValueError("Cohere uses pinned individual Hugging Face files, not an archive")
+        if self.family == "qwen3_asr":
+            raise ValueError("Qwen3-ASR uses pinned individual Hugging Face files, not an archive")
         return f"{self.bundle}.tar.bz2"
 
     @property
@@ -67,13 +75,13 @@ SHERPA_CPU_MODELS: dict[str, SherpaModelSpec] = {
         model_id="Qwen/Qwen3-ASR-0.6B",
         family="qwen3_asr",
         bundle="sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
-        required_paths=("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer"),
+        required_paths=QWEN3_REQUIRED_PATHS,
     ),
     "Qwen/Qwen3-ASR-1.7B": SherpaModelSpec(
         model_id="Qwen/Qwen3-ASR-1.7B",
         family="qwen3_asr",
         bundle="sherpa-onnx-qwen3-asr-1.7B-int8",
-        required_paths=("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer"),
+        required_paths=QWEN3_REQUIRED_PATHS,
     ),
 }
 
@@ -97,9 +105,15 @@ def resolve_sherpa_model_dir(model_id: str, root: Path | None = None) -> Path:
     spec = get_sherpa_model_spec(model_id)
     model_dir = (root or get_sherpa_model_root()) / spec.bundle
     required_paths = spec.required_paths
-    if spec.family in {"haas_transducer", "cohere_transcribe"}:
+    if spec.family in {"haas_transducer", "cohere_transcribe", "qwen3_asr"}:
         if spec.family == "haas_transducer" and not (model_dir / "encoder.int8.onnx").is_file():
             required_paths = ("encoder.quantized.onnx", "encoder.data", *required_paths[1:])
+        decoder = model_dir / "decoder.int8.onnx"
+        if (spec.family == "qwen3_asr" and not (model_dir / "decoder.int8.onnx.data").exists()
+                and decoder.is_file()
+                and decoder.stat().st_size >= QWEN3_LEGACY_DECODER_MIN_BYTES
+                and (model_dir / "tokenizer").is_dir()):
+            required_paths = QWEN3_CORE_FILES
         missing = [name for name in required_paths if not (model_dir / name).is_file()]
     else:
         missing = [name for name in required_paths if not (model_dir / name).exists()]

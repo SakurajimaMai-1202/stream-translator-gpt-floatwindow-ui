@@ -76,7 +76,7 @@ def test_modelscope_subprocess_enables_range_downloads(monkeypatch, tmp_path):
 
 
 def test_pinned_downloads_match_cpu_model_names():
-    assert set(module.PINNED_HF_DOWNLOADS) == set(module.CPU_MODEL_NAMES)
+    assert set(module.PINNED_HF_DOWNLOADS) == set(module.CPU_MODEL_NAMES) | module.SUPPORTED_QWEN3_MODELS
 
 
 # Small synthetic payloads exercise the production verification/publication path.
@@ -106,12 +106,12 @@ def test_pinned_atomic_verified_install_and_progress(monkeypatch, tmp_path, mode
         assert not target.exists()
         assert not any(m.model_id == model_id for m in manager.list_downloaded_models())
         assert self._cancel is event
-        assert url == (
-            f"https://huggingface.co/{module.PINNED_HF_DOWNLOADS[model_id][0]}/resolve/"
-            f"{module.PINNED_HF_DOWNLOADS[model_id][1]}/{destination.name}"
-        )
-        destination.write_bytes(payloads[destination.name])
-        self._progress(len(payloads[destination.name]), len(payloads[destination.name]))
+        repo, revision, _ = module.PINNED_HF_DOWNLOADS[model_id]
+        staging = target.with_name(f".{target.name}.{revision}.partial")
+        name = destination.relative_to(staging).as_posix()
+        assert url == f"https://huggingface.co/{repo}/resolve/{revision}/{name}"
+        destination.write_bytes(payloads[name])
+        self._progress(len(payloads[name]), len(payloads[name]))
     monkeypatch.setattr(module.HttpDownloader, "download", download)
     asyncio.run(manager._download_sherpa_archive("task", model_id, event))
     assert all((target / name).read_bytes() == data for name, data in payloads.items())
@@ -120,8 +120,83 @@ def test_pinned_atomic_verified_install_and_progress(monkeypatch, tmp_path, mode
     # Installed targets retain the existing early-return semantics.
     monkeypatch.setattr(module.HttpDownloader, "download", lambda *a: (_ for _ in ()).throw(AssertionError()))
     asyncio.run(manager._download_sherpa_archive("task", model_id, event))
-    manager.delete_model("parakeet-ctc-ja", model_id, "cpu")
+    manager.delete_model(module.SHERPA_CPU_ENGINES[model_id], model_id, "cpu")
     assert not target.exists()
+
+
+@pytest.mark.parametrize("model_id,revision", [
+    ("Qwen/Qwen3-ASR-0.6B", "9636b804257e068bacb791faeb3c09d9bb1bda7f"),
+    ("Qwen/Qwen3-ASR-1.7B", "aaf3068dfe6b65fbde39d7d63f4b1218e621df46"),
+])
+def test_qwen3_pinned_registry(model_id, revision):
+    from stream_translator_gpt.sherpa_onnx_models import SHERPA_CPU_MODELS
+    repo, actual_revision, files = module.PINNED_HF_DOWNLOADS[model_id]
+    spec = SHERPA_CPU_MODELS[model_id]
+    assert repo == f"sakurasui/{model_id.split('/')[-1]}-sherpa-onnx-int8"
+    assert actual_revision == revision
+    assert module.SHERPA_CPU_BUNDLES[model_id] == (spec.bundle, spec.required_paths)
+    assert tuple(name for name, _, _ in files) == (*spec.required_paths, "LICENSE", "NOTICE")
+    assert all(size > 0 and len(sha) == 64 and int(sha, 16) for _, size, sha in files)
+    assert module.ModelDownloadManager()._validate_model_id("qwen3-asr", model_id, "gpu") == model_id
+
+
+@pytest.mark.parametrize("model_id", sorted(module.SUPPORTED_QWEN3_MODELS))
+def test_qwen3_reuses_legacy_but_requires_tokenizer_files_with_external_data(monkeypatch, tmp_path, model_id):
+    manager, _, target = _pinned_fixture(monkeypatch, tmp_path, model_id)
+    (target / "tokenizer").mkdir(parents=True)
+    for name in ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx"):
+        (target / name).touch()
+    assert not any(m.model_id == model_id for m in manager.list_downloaded_models())
+    with (target / "decoder.int8.onnx").open("wb") as decoder:
+        decoder.truncate(module.QWEN3_LEGACY_DECODER_MIN_BYTES)
+    assert any(m.model_id == model_id for m in manager.list_downloaded_models())
+    download = Mock(side_effect=AssertionError("Legacy installation should be reused"))
+    monkeypatch.setattr(module.HttpDownloader, "download", download)
+    asyncio.run(manager._download_sherpa_archive("task", model_id, Event()))
+    download.assert_not_called()
+
+    for name in ("decoder.int8.onnx.data", "tokenizer/vocab.json", "tokenizer/merges.txt"):
+        (target / name).touch()
+    assert not any(m.model_id == model_id for m in manager.list_downloaded_models())
+
+
+def test_qwen3_repairs_missing_data_and_removes_old_archives(monkeypatch, tmp_path):
+    model_id = "Qwen/Qwen3-ASR-0.6B"
+    manager, payloads, target = _pinned_fixture(monkeypatch, tmp_path, model_id)
+    for name, data in payloads.items():
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_bytes(data)
+    external = target / "decoder.int8.onnx.data"
+    external.unlink()
+    assert not any(m.model_id == model_id for m in manager.list_downloaded_models())
+
+    archives = [target.with_name(target.name + suffix) for suffix in (".tar.bz2", ".tar.bz2.part")]
+    for archive in archives:
+        archive.touch()
+    revision = module.PINNED_HF_DOWNLOADS[model_id][1]
+    staging = target.with_name(f".{target.name}.{revision}.partial")
+
+    def download(self, url, destination):
+        destination.write_bytes(payloads[destination.relative_to(staging).as_posix()])
+
+    monkeypatch.setattr(module.HttpDownloader, "download", download)
+    asyncio.run(manager._download_sherpa_archive("task", model_id, Event()))
+    assert external.read_bytes() == payloads[external.name]
+    assert all(not archive.exists() for archive in archives)
+
+
+@pytest.mark.parametrize("name", ["/absolute", "C:/absolute", "tokenizer/../escape", r"..\escape"])
+def test_pinned_rejects_unsafe_paths(monkeypatch, tmp_path, name):
+    model_id = "Qwen/Qwen3-ASR-0.6B"
+    manager, _, _ = _pinned_fixture(monkeypatch, tmp_path, model_id)
+    repo, revision, _ = module.PINNED_HF_DOWNLOADS[model_id]
+    monkeypatch.setitem(module.PINNED_HF_DOWNLOADS, model_id, (repo, revision, ((name, 1, "0" * 64),)))
+    download = Mock()
+    monkeypatch.setattr(module.HttpDownloader, "download", download)
+    with pytest.raises(ValueError, match="Invalid pinned"):
+        asyncio.run(manager._download_sherpa_archive("task", model_id, Event()))
+    download.assert_not_called()
+
 
 
 def test_haas_legacy_install_requires_external_encoder_data(monkeypatch, tmp_path):
@@ -145,18 +220,19 @@ def test_pinned_verification_failures_are_not_installed(monkeypatch, tmp_path, m
     for failure in ("size", "SHA-256"):
         manager, payloads, target = _pinned_fixture(monkeypatch, tmp_path / failure, model_id)
         first, corrupt, *_ = payloads
+        revision = module.PINNED_HF_DOWNLOADS[model_id][1]
+        staging = target.with_name(f".{target.name}.{revision}.partial")
 
         def download(self, url, destination):
-            data = payloads[destination.name]
-            if destination.name == corrupt:
+            name = destination.relative_to(staging).as_posix()
+            data = payloads[name]
+            if name == corrupt:
                 data = data + b"x" if failure == "size" else b"x" * len(data)
             destination.write_bytes(data)
 
         monkeypatch.setattr(module.HttpDownloader, "download", download)
         with pytest.raises(RuntimeError, match="檔案大小不符" if failure == "size" else "SHA-256"):
             asyncio.run(manager._download_sherpa_archive("task", model_id, Event()))
-        revision = module.PINNED_HF_DOWNLOADS[model_id][1]
-        staging = target.with_name(f".{target.name}.{revision}.partial")
         assert (staging / first).read_bytes() == payloads[first]
         assert not (staging / corrupt).exists()
         assert not target.exists()
@@ -168,14 +244,19 @@ def test_pinned_verification_failures_are_not_installed(monkeypatch, tmp_path, m
 def test_pinned_task_fails_if_staging_lacks_a_required_file(monkeypatch, tmp_path, model_id):
     manager, payloads, target = _pinned_fixture(monkeypatch, tmp_path, model_id)
     repo, revision, files = module.PINNED_HF_DOWNLOADS[model_id]
+    missing = "decoder.int8.onnx.data" if model_id in module.SUPPORTED_QWEN3_MODELS else "tokens.txt"
     monkeypatch.setitem(module.PINNED_HF_DOWNLOADS, model_id, (
-        repo, revision, tuple(entry for entry in files if entry[0] != "tokens.txt"),
+        repo, revision, tuple(entry for entry in files if entry[0] != missing),
     ))
-    monkeypatch.setattr(module.HttpDownloader, "download",
-                        lambda self, url, destination: destination.write_bytes(payloads[destination.name]))
+    staging = target.with_name(f".{target.name}.{revision}.partial")
+
+    def download(self, url, destination):
+        destination.write_bytes(payloads[destination.relative_to(staging).as_posix()])
+
+    monkeypatch.setattr(module.HttpDownloader, "download", download)
 
     async def run():
-        task_id = await manager.start_download("parakeet-ctc-ja", model_id, "cpu")
+        task_id = await manager.start_download(module.SHERPA_CPU_ENGINES[model_id], model_id, "cpu")
         await manager._workers[task_id]
         return manager.get_task(task_id)
 

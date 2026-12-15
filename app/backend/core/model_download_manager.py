@@ -1,7 +1,6 @@
 from backend.core.app_sync import StatusPublisher
 import asyncio
 import copy
-import fnmatch
 import hashlib
 import logging
 import os
@@ -13,11 +12,10 @@ import tempfile
 import subprocess
 import sys
 import tarfile
-import urllib.request
 import time
 import uuid
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from threading import Lock
 from threading import Event
 from typing import Dict, List, Literal, Optional
@@ -132,19 +130,23 @@ def _check_legacy_directory(storage: Path, path: Path, *, archive=False) -> os.s
     return info
 
 
+QWEN3_LEGACY_DECODER_MIN_BYTES = 64 * 1024 * 1024
+QWEN3_CORE_FILES = ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx")
+QWEN3_REQUIRED_PATHS = (
+    *QWEN3_CORE_FILES, "decoder.int8.onnx.data",
+    "tokenizer/vocab.json", "tokenizer/merges.txt", "tokenizer/tokenizer_config.json",
+)
+
 SHERPA_CPU_BUNDLES = {
     "CohereLabs/cohere-transcribe-2.0": ("cohere-transcribe-2.0-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
     "CohereLabs/cohere-transcribe-2.0-nano": ("cohere-transcribe-2.0-nano-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
     "oboroge0/Haas-ja-v1.0-onnx-quantized": ("Haas-ja-v1.0-onnx-quantized", ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")),
     "nvidia/parakeet-tdt-0.6b-v3": ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
     "iic/SenseVoiceSmall": ("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17", ("model.int8.onnx", "tokens.txt")),
-    "Qwen/Qwen3-ASR-0.6B": ("sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25", ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer")),
-    "Qwen/Qwen3-ASR-1.7B": ("sherpa-onnx-qwen3-asr-1.7B-int8", ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer")),
+    "Qwen/Qwen3-ASR-0.6B": ("sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25", QWEN3_REQUIRED_PATHS),
+    "Qwen/Qwen3-ASR-1.7B": ("sherpa-onnx-qwen3-asr-1.7B-int8", QWEN3_REQUIRED_PATHS),
 }
 SHERPA_RELEASE_ROOT = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
-SHERPA_HF_REPOS = {
-    "Qwen/Qwen3-ASR-1.7B": "thieunv/sherpa-onnx-qwen3-asr-1.7B-int8",
-}
 SHERPA_CPU_ENGINES = {
     "CohereLabs/cohere-transcribe-2.0": "parakeet-ctc-ja",
     "CohereLabs/cohere-transcribe-2.0-nano": "parakeet-ctc-ja",
@@ -155,7 +157,36 @@ SHERPA_CPU_ENGINES = {
     "nvidia/parakeet-tdt-0.6b-v3": "parakeet-ctc-ja",
 }
 
+QWEN3_SHARED_FILES = (
+    ("tokenizer/vocab.json", 2776833, "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+    ("tokenizer/merges.txt", 1671853, "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"),
+    ("tokenizer/tokenizer_config.json", 12487, "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c"),
+    ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+)
+
 PINNED_HF_DOWNLOADS = {
+    "Qwen/Qwen3-ASR-0.6B": (
+        "sakurasui/Qwen3-ASR-0.6B-sherpa-onnx-int8", "9636b804257e068bacb791faeb3c09d9bb1bda7f",
+        (
+            ("conv_frontend.onnx", 44148281, "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e"),
+            ("encoder.int8.onnx", 182491662, "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9"),
+            ("decoder.int8.onnx", 3349332, "399c28906db371206ae53f15c4ccc904b9985c2d44cd7c735a7dbec3174474ca"),
+            ("decoder.int8.onnx.data", 678871040, "a294a53d4294149a032be54fa544b471d857f74c7b57712f997384613650b4d4"),
+            *QWEN3_SHARED_FILES,
+            ("NOTICE", 1078, "d07888b2b83d61f563795f7c8a627215e2d1218f67a166149c632b8aac3922b7"),
+        ),
+    ),
+    "Qwen/Qwen3-ASR-1.7B": (
+        "sakurasui/Qwen3-ASR-1.7B-sherpa-onnx-int8", "aaf3068dfe6b65fbde39d7d63f4b1218e621df46",
+        (
+            ("conv_frontend.onnx", 48080441, "3cb27a9fe94d95c938e476f2012b21aba2ec0bfceef33b0e58acd208946bafdd"),
+            ("encoder.int8.onnx", 314222162, "a5deedae034ece715de8ed204378d8c77f889af3a60c2566581135e84cced7cd"),
+            ("decoder.int8.onnx", 4612220, "0a743168fd3be9f3c14b9275d78237f6f18598d7f32bf632309b7458decac022"),
+            ("decoder.int8.onnx.data", 1886224384, "c7a28ce30bb952da015b2766215b97b264bf413c227a2d30879f92d438b0ab23"),
+            *QWEN3_SHARED_FILES,
+            ("NOTICE", 1002, "f25462ccb579b9131ab5f4610a09aade75ff72f4dc1c422647115a7792c855ae"),
+        ),
+    ),
     HAAS_MODEL_ID: (
         "sakurasui/Haas-ja-v1.0-sherpa-onnx-int8", "38552ae7e095aa71eb39fff82b4d36720baf0123",
         (
@@ -232,12 +263,20 @@ class ModelDownloadManager:
 
     @staticmethod
     def _has_required_paths(path: Path, required_paths: tuple[str, ...], *,
-                            model_id: str | None = None, allow_legacy_haas: bool = True) -> bool:
+                            model_id: str | None = None, allow_legacy: bool = True) -> bool:
         """Return False for incomplete or temporarily inaccessible model folders."""
         try:
             if model_id in PINNED_HF_DOWNLOADS:
-                if allow_legacy_haas and model_id == HAAS_MODEL_ID and not (path / "encoder.int8.onnx").is_file():
+                if allow_legacy and model_id == HAAS_MODEL_ID and not (path / "encoder.int8.onnx").is_file():
                     required_paths = ("encoder.quantized.onnx", "encoder.data", *required_paths[1:])
+                decoder = path / "decoder.int8.onnx"
+                if (allow_legacy and model_id in SUPPORTED_QWEN3_MODELS
+                        and not (path / "decoder.int8.onnx.data").exists()
+                        and decoder.is_file()
+                        and decoder.stat().st_size >= QWEN3_LEGACY_DECODER_MIN_BYTES):
+                    return (path / "tokenizer").is_dir() and all(
+                        (path / name).is_file() for name in QWEN3_CORE_FILES
+                    )
                 return all((path / name).is_file() for name in required_paths)
             return path.is_dir() and all((path / name).exists() for name in required_paths)
         except OSError:
@@ -311,7 +350,7 @@ class ModelDownloadManager:
         return model_id
 
     def _validate_model_id(self, engine: str, model_id: str, compute_backend: ModelComputeBackend = "gpu") -> str:
-        if model_id in PINNED_HF_DOWNLOADS and compute_backend != "cpu":
+        if model_id in CPU_MODEL_NAMES and compute_backend != "cpu":
             raise ValueError(f"{CPU_MODEL_NAMES.get(model_id, model_id)} 量化 ONNX 模型僅支援 CPU（Sherpa-ONNX）")
         if compute_backend == "cpu":
             if model_id not in SHERPA_CPU_BUNDLES:
@@ -341,7 +380,7 @@ class ModelDownloadManager:
         """建立下載任務並背景執行"""
         normalized_model_id = self._validate_model_id(engine, model_id, compute_backend)
         if (getattr(sys, "frozen", False) and compute_backend == "cpu"
-                and normalized_model_id in PINNED_HF_DOWNLOADS):
+                and normalized_model_id in CPU_MODEL_NAMES):
             profile = get_packaged_runtime_profile()
             python = resolve_profile_python(profile, "cpu")
             if python and not runtime_contains_model(Path(python).parent, normalized_model_id):
@@ -418,7 +457,7 @@ class ModelDownloadManager:
     async def _run_download_task(self, task_id: str, engine: str, model_id: str, compute_backend: ModelComputeBackend, cancel_event: Event) -> None:
         """執行單一下載任務"""
         download_logger = configure_dedicated_file_logger("model.download", "model_download")
-        source = (SHERPA_RELEASE_ROOT if compute_backend == "cpu" and model_id not in SHERPA_HF_REPOS and model_id not in PINNED_HF_DOWNLOADS
+        source = (SHERPA_RELEASE_ROOT if compute_backend == "cpu" and model_id not in PINNED_HF_DOWNLOADS
                   else "Hugging Face" if compute_backend == "cpu" or engine != "sensevoice"
                   else "ModelScope")
         download_logger.info("Starting task=%s backend=%s engine=%s model=%s source=%s",
@@ -471,53 +510,6 @@ class ModelDownloadManager:
             return
         archive = (model_root / f"{bundle}.tar.bz2").resolve()
 
-        if model_id in SHERPA_HF_REPOS:
-            state = {"total": 0, "blob_dir": None}
-
-            def blocking_hf_download() -> None:
-                self._check_cancelled(cancel_event)
-                if target.exists() and all((target / name).exists() for name in required_paths):
-                    return
-                from huggingface_hub import HfApi
-
-                repo_id = SHERPA_HF_REPOS[model_id]
-                allow_patterns = ["*.onnx", "tokenizer/*", "LICENSE*", "README*"]
-                info = HfApi().model_info(repo_id, files_metadata=True)
-                state["total"] = sum(
-                    int(sibling.size or 0)
-                    for sibling in info.siblings
-                    if any(fnmatch.fnmatch(sibling.rfilename, pattern) for pattern in allow_patterns)
-                )
-
-                cache_dir = get_huggingface_hub_cache()
-                state["blob_dir"] = cache_dir / f"models--{repo_id.replace('/', '--')}" / "blobs"
-                prefetch_large_files(repo_id, info, cache_dir,
-                                     lambda name: any(fnmatch.fnmatch(name, p) for p in allow_patterns),
-                                     cancel_event=cancel_event)
-                snapshot = self._snapshot_download(cancel_event,
-                    repo_id=repo_id,
-                    cache_dir=str(cache_dir),
-                    allow_patterns=allow_patterns,
-                    max_workers=4,
-                )
-                self._check_cancelled(cancel_event)
-                shutil.copytree(snapshot, target, dirs_exist_ok=True)
-                missing = [name for name in required_paths if not (target / name).exists()]
-                if missing:
-                    raise RuntimeError(f"Incomplete sherpa model download; missing: {', '.join(missing)}")
-
-            self._update_task(task_id, progress=0.15, message="Downloading sherpa-onnx INT8 model from Hugging Face")
-            download = asyncio.create_task(asyncio.to_thread(blocking_hf_download))
-            while not download.done():
-                total = state["total"]
-                if total > 0:
-                    downloaded = min(total, await asyncio.to_thread(self._directory_size, state["blob_dir"] or target))
-                    self._update_byte_progress(task_id, downloaded, total, "下載中")
-                await asyncio.sleep(0.5)
-            await download
-            self._update_task(task_id, progress=0.95, message=f"sherpa-onnx model ready: {target}")
-            return
-
         def blocking_download() -> None:
             if target.exists() and all((target / name).exists() for name in required_paths):
                 return
@@ -565,7 +557,12 @@ class ModelDownloadManager:
         completed = 0
         for name, size, expected in files:
             self._check_cancelled(cancel_event)
+            relative = PureWindowsPath(name)
+            if relative.anchor or ".." in name:
+                raise ValueError(f"Invalid pinned file name: {name}")
+            name = relative.as_posix()
             partial = staging / name
+            partial.parent.mkdir(parents=True, exist_ok=True)
             HttpDownloader(
                 progress=lambda done, _total: self._update_byte_progress(
                     task_id, completed + min(done, size), total, "下載中"),
@@ -589,7 +586,7 @@ class ModelDownloadManager:
                 raise RuntimeError(f"{label} SHA-256 驗證失敗：{name}，請重新下載")
             completed += size
             self._update_byte_progress(task_id, completed, total, "下載中")
-        if not self._has_required_paths(staging, required_paths, model_id=model_id, allow_legacy_haas=False):
+        if not self._has_required_paths(staging, required_paths, model_id=model_id, allow_legacy=False):
             raise RuntimeError(f"{label} 暫存模型資料夾缺少必要檔案或無法存取，請重新下載")
         # Serialize publication with cancel() and the existing active-worker guard.
         tombstone = None
@@ -607,6 +604,13 @@ class ModelDownloadManager:
         # Never restore a tombstone after cleanup starts: it may be incomplete.
         if tombstone is not None:
             self._cleanup_pinned_tombstone(tombstone, label)
+        if model_id in SUPPORTED_QWEN3_MODELS:
+            for suffix in (".tar.bz2", ".tar.bz2.part"):
+                archive = target.with_name(target.name + suffix)
+                try:
+                    archive.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove obsolete archive: %s", archive, exc_info=True)
 
     @staticmethod
     def _cleanup_pinned_tombstone(tombstone: Path, label: str) -> None:

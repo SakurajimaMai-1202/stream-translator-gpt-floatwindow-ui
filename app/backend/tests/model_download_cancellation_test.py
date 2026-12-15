@@ -73,7 +73,8 @@ async def _wait_until(predicate):
     raise AssertionError("Download did not stop promptly")
 
 
-@pytest.mark.parametrize("backend", ["gpu", "cpu"])
+# CPU Qwen3 downloads are pinned files now (cancellation covered by the Haas pinned tests).
+@pytest.mark.parametrize("backend", ["gpu"])
 @pytest.mark.parametrize("prefetch_raises", [True, False])
 def test_hf_cancel_stops_worker_and_blocks_restart(monkeypatch, tmp_path, backend, prefetch_raises):
     asyncio.run(_hf_cancel_stops_worker_and_blocks_restart(monkeypatch, tmp_path, backend, prefetch_raises))

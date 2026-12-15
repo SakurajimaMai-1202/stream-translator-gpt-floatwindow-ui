@@ -57,6 +57,7 @@ class DownloadedModelInfo(BaseModel):
     compute_backend: ModelComputeBackend = "gpu"
     size_bytes: int = 0
     cache_path: str = ""
+    update_available: bool = False
 
 
 class DownloadedModelListResponse(BaseModel):

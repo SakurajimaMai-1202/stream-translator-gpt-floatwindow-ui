@@ -28,8 +28,14 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
   });
 
   const taskSync = createStatusSync('model_download.status', modelApi.getTasks, async (payload) => {
+    const previous = taskMap.value;
     tasks.value = payload.tasks || [];
-    if (activeTasks.value.length === 0) await loadDownloadedModels();
+    const updateCompleted = Object.entries(taskMap.value).some(([key, task]) =>
+      task.status === 'completed' &&
+      (previous[key]?.task_id !== task.task_id || previous[key]?.status !== 'completed') &&
+      hasUpdate(task.engine, task.model_id, task.compute_backend)
+    );
+    if (activeTasks.value.length === 0 || updateCompleted) await loadDownloadedModels();
   }, POLL_INTERVAL_MS);
 
   function clearMessages() {
@@ -177,10 +183,18 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     return taskMap.value[`${computeBackend}:${engine}:${modelId}`];
   }
 
-  function isDownloaded(engine: ModelEngine, modelId: string, computeBackend: ModelComputeBackend = 'gpu'): boolean {
-    return downloadedModels.value.some((item) =>
+  function downloadedModel(engine: ModelEngine, modelId: string, computeBackend: ModelComputeBackend) {
+    return downloadedModels.value.find((item) =>
       item.compute_backend === computeBackend && item.engine === engine && item.model_id === modelId
     );
+  }
+
+  function isDownloaded(engine: ModelEngine, modelId: string, computeBackend: ModelComputeBackend = 'gpu'): boolean {
+    return !!downloadedModel(engine, modelId, computeBackend);
+  }
+
+  function hasUpdate(engine: ModelEngine, modelId: string, computeBackend: ModelComputeBackend = 'gpu'): boolean {
+    return downloadedModel(engine, modelId, computeBackend)?.update_available === true;
   }
 
   function formatSize(sizeBytes: number): string {
@@ -211,6 +225,7 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     errorMessage,
     successMessage,
     refreshAll,
+    loadDownloadedModels,
     startDownload,
     cancelTask,
     ensureDownloaded,
@@ -222,6 +237,7 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     getTask,
     displayProgress,
     isDownloaded,
+    hasUpdate,
     formatSize,
     clearMessages
   };

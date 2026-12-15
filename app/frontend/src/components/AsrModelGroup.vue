@@ -24,8 +24,19 @@ function getTask(modelId: string) {
   return modelDownloadStore.getTask(props.engine, modelId, props.computeBackend);
 }
 
+function isCurrent(modelId: string) {
+  return modelDownloadStore.isDownloaded(props.engine, modelId, props.computeBackend)
+    && !modelDownloadStore.hasUpdate(props.engine, modelId, props.computeBackend);
+}
+
+function showUpdate(modelId: string) {
+  return modelDownloadStore.hasUpdate(props.engine, modelId, props.computeBackend)
+    && !canCancel(modelId) && getTask(modelId)?.status !== 'cancelling';
+}
+
 function statusText(modelId: string) {
-  if (modelDownloadStore.isDownloaded(props.engine, modelId, props.computeBackend)) return '已下載';
+  if (showUpdate(modelId)) return '有更新';
+  if (isCurrent(modelId)) return '已下載';
   const task = getTask(modelId);
   if (!task) return '未下載';
   if (task.status === 'failed') return '下載失敗';
@@ -37,7 +48,8 @@ function statusText(modelId: string) {
 }
 
 function statusClass(modelId: string) {
-  if (modelDownloadStore.isDownloaded(props.engine, modelId, props.computeBackend)) return 'is-ready';
+  if (showUpdate(modelId)) return 'is-update';
+  if (isCurrent(modelId)) return 'is-ready';
   const task = getTask(modelId);
   if (!task || task.status === 'cancelled') return 'is-idle';
   if (task.status === 'failed') return 'is-error';
@@ -52,14 +64,15 @@ function canCancel(modelId: string) {
 
 function canAct(modelId: string) {
   if (cancellingModels.has(modelId)) return false;
-  if (modelDownloadStore.isDownloaded(props.engine, modelId, props.computeBackend)) return false;
+  if (isCurrent(modelId)) return false;
   const task = getTask(modelId);
   return task?.status !== 'cancelling';
 }
 
 function actionText(modelId: string) {
   if (cancellingModels.has(modelId)) return '取消中';
-  if (modelDownloadStore.isDownloaded(props.engine, modelId, props.computeBackend)) return '已下載';
+  if (showUpdate(modelId)) return '更新';
+  if (isCurrent(modelId)) return '已下載';
   const task = getTask(modelId);
   if (task?.status === 'failed') return '重試下載';
   if (task?.status === 'cancelling') return '取消中';
@@ -111,7 +124,7 @@ function description(modelId: string) {
             @click="onAction(modelId)"
             :disabled="!canAct(modelId)"
             :aria-label="`${actionText(modelId)} ${modelId}`"
-            :class="['model-action', { 'is-installed': modelDownloadStore.isDownloaded(engine, modelId, computeBackend), 'is-cancel': canCancel(modelId) }]"
+            :class="['model-action', { 'is-installed': isCurrent(modelId), 'is-cancel': canCancel(modelId) }]"
           >
             {{ actionText(modelId) }}
           </button>
@@ -153,6 +166,7 @@ function description(modelId: string) {
 .model-id { margin-top:.25rem;font-size:.75rem;line-height:1.5;color:var(--fw-text-secondary);word-break:break-all; }
 .model-description { margin:.25rem 0 0;font-size:.8125rem;line-height:1.55;color:var(--fw-text-secondary);overflow-wrap:anywhere; }
 .model-state { display:inline-block;margin-top:.5rem;font-size:.75rem;line-height:1.4; }
+.is-update { color: #fcd34d; }
 .is-idle { color:var(--fw-text-secondary); }.is-ready { color:#9bddb9; }.is-error,.download-error { color:#f4b6bb; }.is-active { color:#9abff6; }
 .model-action { flex-shrink:0;min-width:96px;min-height:44px;border:1px solid #598cc066;border-radius:10px;background:var(--fw-primary-soft);color:var(--fw-text);font:inherit;font-size:.875rem;font-weight:600;padding:.6rem 1rem;cursor:pointer;touch-action:manipulation;transition:background 120ms ease,transform 100ms ease; }
 .model-action:hover:not(:disabled) { background:#335b8d; }.model-action:active:not(:disabled) { background:#3d679a;transform:scale(.98); }.model-action:focus-visible { outline:2px solid var(--fw-primary);outline-offset:3px; }.model-action:disabled { opacity:.55;cursor:not-allowed; }.model-action.is-installed { background:#ffffff06;border-color:#ffffff18;color:var(--fw-text-secondary); }.model-action.is-cancel { background:#ffffff06;border-color:#f4b6bb66;color:#f4b6bb; }.model-action.is-cancel:hover:not(:disabled) { background:#f4b6bb1a; }

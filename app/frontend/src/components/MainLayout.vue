@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useInterfaceModeStore } from '../stores/interfaceMode';
+import { useModelDownloadStore } from '../stores/modelDownload';
 import { useRouter, useRoute } from 'vue-router';
 import { useNativePicker } from '../composables/useNativePicker';
 import { useStatusSync } from '../composables/useStatusSync';
@@ -45,6 +46,48 @@ onUnmounted(() => {
   configEvents.forEach(name => configSyncSource?.removeEventListener(name, refreshSessionConfig));
   if (configSyncSource) releaseSyncEventSource();
 });
+const modelDownloads = useModelDownloadStore();
+const modelNoticeKey = 'dismissedAsrModelUpdates';
+const dismissedModelUpdates = ref(sessionStorage.getItem(modelNoticeKey) === '1');
+const startingUpdates = ref(false);
+const updateStartErrors = ref<string[]>([]);
+const modelUpdates = computed(() => modelDownloads.downloadedModels
+  .filter(model => model.update_available)
+  .map(model => {
+    const task = modelDownloads.getTask(model.engine, model.model_id, model.compute_backend);
+    const active = !!task && ['pending', 'downloading', 'cancelling'].includes(task.status);
+    return { model, task, active };
+  }));
+const showModelUpdates = computed(() => !dismissedModelUpdates.value && modelUpdates.value.length > 0);
+const updatingModels = computed(() => startingUpdates.value || modelUpdates.value.some(item => item.active));
+
+onMounted(() => {
+  if (!dismissedModelUpdates.value) {
+    void modelDownloads.loadDownloadedModels().catch(error => console.warn('載入模型資訊失敗', error));
+  }
+});
+
+function dismissModelUpdates() {
+  dismissedModelUpdates.value = true;
+  sessionStorage.setItem(modelNoticeKey, '1');
+}
+
+async function updateModels() {
+  startingUpdates.value = true;
+  updateStartErrors.value = [];
+  try {
+    await Promise.all(modelUpdates.value.map(async ({ model }) => {
+      try {
+        await modelDownloads.startDownload(model.engine, model.model_id, model.compute_backend);
+      } catch (error) {
+        updateStartErrors.value.push(`${model.model_id}：${modelDownloads.errorMessage || String(error)}`);
+      }
+    }));
+  } finally {
+    startingUpdates.value = false;
+  }
+}
+
 const dismissedRuntime = ref(false);
 const dismissedSession = ref(false);
 const restarting = ref(false);
@@ -535,7 +578,7 @@ watch(() => route.fullPath, () => {
 
     <!-- Right Content Panel -->
     <main class="commercial-main app-scroll-surface relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950/40">
-      <div v-if="showRuntimeNotice || showSessionNotice || showCpuAsrNotice || (route.path !== '/local-translation' && (restarting || restartError))" class="commercial-pending-banner" aria-live="polite">
+      <div v-if="showRuntimeNotice || showSessionNotice || showCpuAsrNotice || showModelUpdates || (route.path !== '/local-translation' && (restarting || restartError))" class="commercial-pending-banner" aria-live="polite">
         <div v-if="route.path !== '/local-translation' && (showRuntimeNotice || restarting || restartError)" class="pending-line">
           <div class="pending-message">
             <span>本機翻譯模型的設定已變更，需要重新啟動才會生效。</span>
@@ -550,6 +593,18 @@ watch(() => route.fullPath, () => {
             <button v-if="route.path !== '/'" type="button" @click="navigateTo('/')">前往即時轉譯</button>
           </div>
           <button type="button" aria-label="關閉轉譯設定提示" @click="dismissedSession = true">✕</button>
+        </div>
+        <div v-if="showModelUpdates" class="pending-line">
+          <div class="pending-message">
+            <span>已下載的語音辨識模型有新版本：{{ modelUpdates.map(item => item.model.model_id).join('、') }}。舊版在部分 CPU 上可能出現亂碼，建議更新（只下載有變動的檔案）。</span>
+            <button type="button" :disabled="updatingModels" @click="updateModels">{{ updatingModels ? '更新中…' : '立即更新' }}</button>
+            <template v-for="{ model, task, active } in modelUpdates" :key="`${model.compute_backend}:${model.engine}:${model.model_id}`">
+              <span v-if="active">{{ model.model_id }} {{ Math.round(modelDownloads.displayProgress(task) * 100) }}%</span>
+              <span v-else-if="task?.status === 'failed'" role="alert">{{ model.model_id }}：{{ task.error || task.message || '更新失敗' }}</span>
+            </template>
+            <span v-for="error in updateStartErrors" :key="error" role="alert">{{ error }}</span>
+          </div>
+          <button type="button" aria-label="關閉語音辨識模型更新提示" @click="dismissModelUpdates">✕</button>
         </div>
         <div v-if="showCpuAsrNotice" class="pending-line">
           <div class="pending-message">

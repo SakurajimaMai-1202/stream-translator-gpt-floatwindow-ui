@@ -284,6 +284,22 @@ class ModelDownloadManager:
             logger.warning("Skipping inaccessible model directory: %s", path, exc_info=True)
             return False
 
+    @staticmethod
+    def _pinned_update_available(path: Path, model_id: str) -> bool:
+        # Size-only detection misses pins with all sizes unchanged. Change at
+        # least one file size or ship such updates through another mechanism.
+        pin = PINNED_HF_DOWNLOADS.get(model_id)
+        if not pin:
+            return False
+        try:
+            # Check the entire layout before flagging any size difference.
+            files = pin[2]
+            return all((path / name).is_file() for name, _, _ in files) and any(
+                (path / name).stat().st_size != size for name, size, _ in files
+            )
+        except OSError:
+            return False
+
     def _get_modelscope_download_marker(self, repo_id: str) -> Path:
         namespace, name = repo_id.split("/", 1)
         # Outside SDK-owned folders; one marker covers both cache layouts without
@@ -539,6 +555,31 @@ class ModelDownloadManager:
         await asyncio.to_thread(blocking_download)
         self._update_task(task_id, progress=0.95, message=f"sherpa-onnx model ready: {target}")
 
+    def _pinned_hash_matches(self, path: Path, expected: str, cancel_event: Event) -> bool:
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            while True:
+                self._check_cancelled(cancel_event)
+                block = source.read(4 * 1024 * 1024)
+                if not block:
+                    break
+                digest.update(block)
+        return digest.hexdigest() == expected
+
+    def _stage_pinned_update(self, installed: Path, partial: Path, size: int,
+                             expected: str, cancel_event: Event) -> bool:
+        if installed.stat().st_size != size or not self._pinned_hash_matches(installed, expected, cancel_event):
+            return False
+        partial.unlink(missing_ok=True)
+        try:
+            os.link(installed, partial)
+        except OSError:
+            shutil.copy2(installed, partial)
+            if not self._pinned_hash_matches(partial, expected, cancel_event):
+                partial.unlink()
+                return False
+        return True
+
     def _download_pinned_files(self, model_id: str, task_id: str, target: Path,
                              required_paths: tuple[str, ...], cancel_event: Event) -> None:
         self._check_cancelled(cancel_event)
@@ -548,7 +589,9 @@ class ModelDownloadManager:
         # This worker owns the bundle; filesystem cleanup must stay outside the lock.
         for stale in target.parent.glob(f".deleted-{target.name}-*"):
             self._cleanup_pinned_tombstone(stale, label)
-        if self._has_required_paths(target, required_paths, model_id=model_id):
+        self._cleanup_old_pinned_staging(target, revision, label)
+        updating = self._pinned_update_available(target, model_id)
+        if not updating and self._has_required_paths(target, required_paths, model_id=model_id):
             return
         # A stable revision-specific sibling preserves contiguous prefixes on retry.
         # Only the exact final bundle name is visible to list_downloaded_models.
@@ -556,6 +599,15 @@ class ModelDownloadManager:
         staging.mkdir(parents=True, exist_ok=True)
         total = sum(size for _, size, _ in files)
         completed = 0
+        reported = 0
+        progress_lock = Lock()
+
+        def report_progress(done: int, _total: int) -> None:
+            nonlocal reported
+            with progress_lock:
+                reported = max(reported, completed + min(done, size))
+                self._update_byte_progress(task_id, reported, total, "下載中")
+
         for name, size, expected in files:
             self._check_cancelled(cancel_event)
             relative = PureWindowsPath(name)
@@ -564,25 +616,31 @@ class ModelDownloadManager:
             name = relative.as_posix()
             partial = staging / name
             partial.parent.mkdir(parents=True, exist_ok=True)
-            HttpDownloader(
-                progress=lambda done, _total: self._update_byte_progress(
-                    task_id, completed + min(done, size), total, "下載中"),
-                cancel_event=cancel_event,
-            ).download(f"https://huggingface.co/{repo}/resolve/{revision}/{name}", partial)
+            if partial.is_symlink():
+                partial.unlink()
+            if updating:
+                self._update_byte_progress(task_id, completed, total, "正在檢查已下載的檔案")
+            verified = False
+            if partial.is_file():
+                info = partial.stat()
+                if info.st_size == size and (updating or info.st_nlink == 1):
+                    verified = self._pinned_hash_matches(partial, expected, cancel_event)
+                # Never resume a write through a link to the live install.
+                if not verified and (info.st_nlink > 1 or info.st_size >= size):
+                    partial.unlink()
+            if verified or (updating and self._stage_pinned_update(
+                    target / name, partial, size, expected, cancel_event)):
+                completed += size
+                self._update_byte_progress(task_id, completed, total, "正在檢查已下載的檔案")
+                continue
+            HttpDownloader(progress=report_progress, cancel_event=cancel_event).download(
+                f"https://huggingface.co/{repo}/resolve/{revision}/{name}", partial)
             self._check_cancelled(cancel_event)
             actual_size = partial.stat().st_size
             if actual_size != size:
                 partial.unlink(missing_ok=True)
                 raise RuntimeError(f"{label} 檔案大小不符：{name}，預期 {size} 位元組，實際 {actual_size} 位元組")
-            digest = hashlib.sha256()
-            with partial.open("rb") as source:
-                while True:
-                    self._check_cancelled(cancel_event)
-                    block = source.read(4 * 1024 * 1024)
-                    if not block:
-                        break
-                    digest.update(block)
-            if digest.hexdigest() != expected:
+            if not self._pinned_hash_matches(partial, expected, cancel_event):
                 partial.unlink(missing_ok=True)
                 raise RuntimeError(f"{label} SHA-256 驗證失敗：{name}，請重新下載")
             completed += size
@@ -595,7 +653,12 @@ class ModelDownloadManager:
             self._check_cancelled(cancel_event)
             if target.exists():
                 tombstone = target.with_name(f".deleted-{target.name}-{uuid.uuid4().hex}")
-                target.rename(tombstone)
+                try:
+                    target.rename(tombstone)
+                except OSError as exc:
+                    if updating:
+                        raise RuntimeError("模型檔案正在使用中，請先停止語音辨識後再更新") from exc
+                    raise
             try:
                 staging.rename(target)
             except OSError:
@@ -612,6 +675,12 @@ class ModelDownloadManager:
                     archive.unlink(missing_ok=True)
                 except OSError:
                     logger.warning("Could not remove obsolete archive: %s", archive, exc_info=True)
+
+    def _cleanup_old_pinned_staging(self, target: Path, revision: str, label: str) -> None:
+        current = target.with_name(f".{target.name}.{revision}.partial")
+        for stale in target.parent.glob(f".{target.name}.*.partial"):
+            if stale != current:
+                self._cleanup_pinned_tombstone(stale, label)
 
     @staticmethod
     def _cleanup_pinned_tombstone(tombstone: Path, label: str) -> None:
@@ -1005,6 +1074,9 @@ class ModelDownloadManager:
                 self._get_modelscope_download_marker(normalized_model_id).unlink(missing_ok=True)
 
         # Never restore a tombstone after cleanup starts: it may be incomplete.
+        if compute_backend == "cpu" and normalized_model_id in PINNED_HF_DOWNLOADS:
+            self._cleanup_old_pinned_staging(
+                candidates[0], PINNED_HF_DOWNLOADS[normalized_model_id][1], normalized_model_id)
         for _, tombstone in tombstones:
             shutil.rmtree(tombstone)
         return repo_dirs[0]
@@ -1021,6 +1093,7 @@ class ModelDownloadManager:
                 models.append(DownloadedModelInfo(
                     engine=engine, model_id=model_id, repo_id=bundle,
                     compute_backend="cpu",
+                    update_available=self._pinned_update_available(model_dir, model_id),
                     size_bytes=self._directory_size(model_dir), cache_path=str(model_dir),
                 ))
 

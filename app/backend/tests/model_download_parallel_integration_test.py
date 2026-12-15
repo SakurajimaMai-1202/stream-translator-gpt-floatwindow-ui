@@ -96,6 +96,167 @@ def _pinned_fixture(monkeypatch, tmp_path, model_id=module.HAAS_MODEL_ID):
     return manager, payloads, target
 
 
+COHERE_2B = "CohereLabs/cohere-transcribe-2.0"
+
+
+@pytest.fixture
+def outdated_cohere(monkeypatch, tmp_path):
+    manager, payloads, target = _pinned_fixture(monkeypatch, tmp_path, COHERE_2B)
+    target.mkdir(parents=True)
+    for name, data in payloads.items():
+        (target / name).write_bytes(data)
+    (target / "decoder.onnx").write_bytes(b"old")
+    requests = []
+
+    def download(self, url, destination):
+        name = url.rsplit("/", 1)[-1]
+        requests.append(name)
+        destination.write_bytes(payloads[name])
+        self._progress(len(payloads[name]), len(payloads[name]))
+        self._progress(0, len(payloads[name]))  # Simulate a restarted transfer.
+
+    monkeypatch.setattr(module.HttpDownloader, "download", download)
+    return manager, payloads, target, requests
+
+
+def test_pinned_listing_requires_complete_layout(outdated_cohere):
+    manager, payloads, target, _ = outdated_cohere
+
+    def listed():
+        return next(m for m in manager.list_downloaded_models() if m.model_id == COHERE_2B)
+
+    assert listed().update_available
+    (target / "NOTICE").unlink()
+    assert not listed().update_available
+    (target / "NOTICE").write_bytes(payloads["NOTICE"])
+    (target / "decoder.onnx").write_bytes(payloads["decoder.onnx"])
+    assert not listed().update_available
+
+
+@pytest.mark.parametrize("copy_only", [False, True])
+def test_pinned_update_reuses_verified_files(monkeypatch, outdated_cohere, copy_only):
+    manager, payloads, target, requests = outdated_cohere
+    changed = {"decoder.onnx", "decoder.onnx.data", "NOTICE"}
+    for name in changed:
+        (target / name).write_bytes(b"old")
+    if copy_only:
+        monkeypatch.setattr(module.os, "link", Mock(side_effect=OSError("unsupported")))
+    progress = []
+    monkeypatch.setattr(manager, "_update_byte_progress", lambda *args: progress.append(args[1:3]))
+    asyncio.run(manager._download_sherpa_archive("task", COHERE_2B, Event()))
+    assert sorted(requests) == sorted(changed)
+    assert all((target / name).read_bytes() == data for name, data in payloads.items())
+    assert progress == sorted(progress)
+    assert progress[-1] == (sum(map(len, payloads.values())),) * 2
+
+
+def test_pinned_invalid_hard_link_never_overwrites_live_file(monkeypatch, outdated_cohere):
+    manager, payloads, target, requests = outdated_cohere
+    revision = module.PINNED_HF_DOWNLOADS[COHERE_2B][1]
+    staging = target.with_name(f".{target.name}.{revision}.partial")
+    staging.mkdir()
+    live = target / "decoder.onnx"
+    partial = staging / live.name
+    partial.hardlink_to(live)
+    # Keep the old install visible after the replacement has been downloaded.
+    monkeypatch.setattr(Path, "rename", Mock(side_effect=PermissionError("busy")))
+    with pytest.raises(RuntimeError, match="模型檔案正在使用中"):
+        asyncio.run(manager._download_sherpa_archive("task", COHERE_2B, Event()))
+    assert requests == [live.name]
+    assert live.read_bytes() == b"old"
+    assert not partial.samefile(live)
+    assert partial.read_bytes() == payloads[live.name]
+
+
+def test_pinned_missing_target_reuses_complete_staging(monkeypatch, tmp_path):
+    manager, payloads, target = _pinned_fixture(monkeypatch, tmp_path)
+    revision = module.PINNED_HF_DOWNLOADS[module.HAAS_MODEL_ID][1]
+    staging = target.with_name(f".{target.name}.{revision}.partial")
+    staging.mkdir(parents=True)
+    for name, data in payloads.items():
+        (staging / name).write_bytes(data)
+    download = Mock(side_effect=AssertionError("unexpected download"))
+    monkeypatch.setattr(module.HttpDownloader, "download", download)
+    asyncio.run(manager._download_sherpa_archive("task", module.HAAS_MODEL_ID, Event()))
+    download.assert_not_called()
+    assert all((target / name).read_bytes() == data for name, data in payloads.items())
+
+
+def test_pinned_cleanup_keeps_current_staging(outdated_cohere):
+    manager, payloads, target, requests = outdated_cohere
+    (target / "decoder.onnx").write_bytes(payloads["decoder.onnx"])
+    revision = module.PINNED_HF_DOWNLOADS[COHERE_2B][1]
+    current = target.with_name(f".{target.name}.{revision}.partial")
+    current.mkdir()
+    stale = [target.with_name(f".{target.name}.{rev}.partial") for rev in ("old", "older")]
+    for folder in stale:
+        folder.mkdir()
+    asyncio.run(manager._download_sherpa_archive("task", COHERE_2B, Event()))
+    assert current.is_dir()
+    assert not any(folder.exists() for folder in stale)
+    assert not requests
+
+
+def test_pinned_out_of_order_worker_progress(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    manager, payloads, _ = _pinned_fixture(monkeypatch, tmp_path)
+    progress = []
+    monkeypatch.setattr(manager, "_update_byte_progress", lambda *args: progress.append(args[1]))
+
+    def download(self, url, destination):
+        data = payloads[destination.name]
+        size = len(data)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda done: self._progress(done, size), [size - 1, 1, size, 0]))
+        destination.write_bytes(data)
+
+    monkeypatch.setattr(module.HttpDownloader, "download", download)
+    asyncio.run(manager._download_sherpa_archive("task", module.HAAS_MODEL_ID, Event()))
+    assert progress == sorted(progress)
+    assert progress[-1] == sum(map(len, payloads.values()))
+
+
+def test_pinned_update_redownloads_same_size_corruption(outdated_cohere):
+    manager, payloads, target, requests = outdated_cohere
+    (target / "encoder.onnx").write_bytes(b"x" * len(payloads["encoder.onnx"]))
+    asyncio.run(manager._download_sherpa_archive("task", COHERE_2B, Event()))
+    assert sorted(requests) == ["decoder.onnx", "encoder.onnx"]
+    assert (target / "encoder.onnx").read_bytes() == payloads["encoder.onnx"]
+
+
+def test_pinned_update_rejects_bad_download(outdated_cohere):
+    manager, payloads, target, requests = outdated_cohere
+    before = {p.name: p.read_bytes() for p in target.iterdir()}
+    payloads["decoder.onnx"] = b"x" * len(payloads["decoder.onnx"])
+    with pytest.raises(RuntimeError, match="SHA-256 驗證失敗"):
+        asyncio.run(manager._download_sherpa_archive("task", COHERE_2B, Event()))
+    assert requests == ["decoder.onnx"]
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == before
+
+
+def test_pinned_update_in_use_retries_from_staging(monkeypatch, outdated_cohere):
+    manager, payloads, target, requests = outdated_cohere
+    before = {p.name: p.read_bytes() for p in target.iterdir()}
+    rename = Path.rename
+
+    def busy(path, destination):
+        if path == target:
+            raise PermissionError("busy")
+        return rename(path, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", busy)
+        with pytest.raises(RuntimeError, match="模型檔案正在使用中，請先停止語音辨識後再更新"):
+            asyncio.run(manager._download_sherpa_archive("task", COHERE_2B, Event()))
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == before
+    assert requests == ["decoder.onnx"]
+    requests.clear()
+    asyncio.run(manager._download_sherpa_archive("task", COHERE_2B, Event()))
+    assert not requests
+    assert all((target / name).read_bytes() == data for name, data in payloads.items())
+
+
 @pytest.mark.parametrize("model_id", module.PINNED_HF_DOWNLOADS)
 def test_pinned_atomic_verified_install_and_progress(monkeypatch, tmp_path, model_id):
     manager, payloads, target = _pinned_fixture(monkeypatch, tmp_path, model_id)
@@ -149,7 +310,7 @@ def test_qwen3_reuses_legacy_but_requires_tokenizer_files_with_external_data(mon
     assert not any(m.model_id == model_id for m in manager.list_downloaded_models())
     with (target / "decoder.int8.onnx").open("wb") as decoder:
         decoder.truncate(module.QWEN3_LEGACY_DECODER_MIN_BYTES)
-    assert any(m.model_id == model_id for m in manager.list_downloaded_models())
+    assert any(m.model_id == model_id and not m.update_available for m in manager.list_downloaded_models())
     download = Mock(side_effect=AssertionError("Legacy installation should be reused"))
     monkeypatch.setattr(module.HttpDownloader, "download", download)
     asyncio.run(manager._download_sherpa_archive("task", model_id, Event()))
@@ -207,7 +368,7 @@ def test_haas_legacy_install_requires_external_encoder_data(monkeypatch, tmp_pat
     assert not any(m.model_id == module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
 
     (target / "encoder.data").touch()
-    assert any(m.model_id == module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
+    assert any(m.model_id == module.HAAS_MODEL_ID and not m.update_available for m in manager.list_downloaded_models())
     download = Mock(side_effect=AssertionError("Legacy Haas installation should be reused"))
     monkeypatch.setattr(module.HttpDownloader, "download", download)
     asyncio.run(manager._download_sherpa_archive("task", module.HAAS_MODEL_ID, Event()))
@@ -405,11 +566,14 @@ def test_haas_delete_removes_staging_with_or_without_final(monkeypatch, tmp_path
         staging = target.with_name(f".{target.name}.{module.PINNED_HF_DOWNLOADS[module.HAAS_MODEL_ID][1]}.partial")
         staging.mkdir(parents=True)
         (staging / "encoder.int8.onnx").write_bytes(b"partial")
+        stale = target.with_name(f".{target.name}.old.partial")
+        stale.mkdir()
         if with_final:
             target.mkdir()
             for name, data in payloads.items():
                 (target / name).write_bytes(data)
         manager.delete_model("parakeet-ctc-ja", module.HAAS_MODEL_ID, "cpu")
+        assert not stale.exists()
         assert not staging.exists()
         assert not target.exists()
         assert not list(target.parent.glob(".deleted-*"))

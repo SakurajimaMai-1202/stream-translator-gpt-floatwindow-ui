@@ -117,22 +117,25 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
   );
 
   function getModelTask(engine: ModelEngine, modelId: string) {
-    return modelDownloadStore.getTask(engine, modelId);
+    return modelDownloadStore.getTask(engine, modelId, modelManagementBackend.value);
   }
 
   function canStartDownload(engine: ModelEngine, modelId: string): boolean {
     const task = getModelTask(engine, modelId);
-    return !modelDownloadStore.isDownloaded(engine, modelId)
+    return (!modelDownloadStore.isDownloaded(engine, modelId, modelManagementBackend.value)
+      || modelDownloadStore.hasUpdate(engine, modelId, modelManagementBackend.value))
+      && task?.status !== 'cancelling'
       && task?.status !== 'pending'
       && task?.status !== 'downloading';
   }
 
   async function startModelDownload(engine: ModelEngine, modelId: string) {
-    await modelDownloadStore.startDownload(engine, modelId);
+    await modelDownloadStore.startDownload(engine, modelId, modelManagementBackend.value);
   }
 
   function getModelStatusText(engine: ModelEngine, modelId: string): string {
-    if (modelDownloadStore.isDownloaded(engine, modelId)) return '已下載';
+    if (modelDownloadStore.hasUpdate(engine, modelId, modelManagementBackend.value)) return '有更新';
+    if (modelDownloadStore.isDownloaded(engine, modelId, modelManagementBackend.value)) return '已下載';
     const task = getModelTask(engine, modelId);
     if (!task) return '尚未下載';
     if (task.status === 'pending') return '等待下載';
@@ -143,7 +146,8 @@ export function useAsrModelManagement(localConfig: Ref<any>, store: ReturnType<t
   }
 
   function getModelStatusClass(engine: ModelEngine, modelId: string): string {
-    if (modelDownloadStore.isDownloaded(engine, modelId)) return 'text-emerald-300';
+    if (modelDownloadStore.hasUpdate(engine, modelId, modelManagementBackend.value)) return 'text-amber-300';
+    if (modelDownloadStore.isDownloaded(engine, modelId, modelManagementBackend.value)) return 'text-emerald-300';
     const status = getModelTask(engine, modelId)?.status;
     if (status === 'failed') return 'text-red-300';
     if (status === 'pending' || status === 'downloading') return 'text-blue-300';

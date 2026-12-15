@@ -595,6 +595,7 @@ export interface ModelDownloadTask {
 }
 
 export interface DownloadedModelInfo {
+  update_available?: boolean;
   engine: ModelEngine;
   model_id: string;
   repo_id: string;

@@ -54,7 +54,7 @@ CUDA／ROCm 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6
 | 程式 | 適用情境 | 檔名 |
 | --- | --- | --- |
 | **遠端字幕視窗** | 另一台 Windows 電腦，外觀同主程式浮動字幕，免安裝 | `StreamTranslatorRemoteSubtitle-v1.6.4.exe` |
-| **Android 字幕 app** | Android 8.0 以上手機或平板，可懸浮在其他 app 上 | `StreamTranslatorSubtitle-Android-v1.6.1.apk` |
+| **Android 字幕 app** | Android 8.0 以上手機或平板，可懸浮在其他 app 上 | `StreamTranslatorSubtitle-Android-v1.6.4.apk` |
 
 初次使用可從 **CPU 完整包＋雲端翻譯**開始。CPU 完整包已內附 CPU ASR 執行環境，無須另裝 CPU ASR Sidecar。
 

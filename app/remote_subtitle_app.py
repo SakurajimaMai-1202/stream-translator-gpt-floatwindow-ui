@@ -38,7 +38,7 @@ NUMBERS = {
 CHECKS = {
     "showOriginal": ("顯示原文", True), "showTranslated": ("顯示譯文", True),
     "showTimestamp": ("顯示時間", False), "showLatency": ("顯示延遲", False),
-    "typingEffect": ("逐字顯示效果", True),
+    "typingEffect": ("逐字顯示效果", False),
     "mousePassthrough": ("滑鼠穿透", False),
 }
 COLORS = {

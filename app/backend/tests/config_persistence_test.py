@@ -505,7 +505,11 @@ def test_subtitle_latency_style_has_independent_color():
 def test_subtitle_typing_effect_survives_save_merge_and_import(tmp_path):
     config_path = tmp_path / "config.yaml"
     manager = ConfigManager(config_path)
-    assert manager.get_config()["subtitle_settings"]["typingEffect"] is True
+    assert manager.get_config()["subtitle_settings"]["typingEffect"] is False
+
+    manager.update_section("subtitle_settings", {"typingEffect": True})
+    manager.update_section("subtitle_settings", {"fontSize": 34})
+    assert ConfigManager(config_path).get_config()["subtitle_settings"]["typingEffect"] is True
 
     manager.update_section("subtitle_settings", {"typingEffect": False})
     manager.update_section("subtitle_settings", {"fontSize": 36})

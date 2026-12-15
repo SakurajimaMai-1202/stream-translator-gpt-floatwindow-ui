@@ -15,7 +15,7 @@ const showTimestamp = ref(true);
 const showLatency = ref(true);
 const position = ref<'top' | 'bottom'>('bottom');
 const autoScroll = ref(true);
-const typingEffect = ref(true);
+const typingEffect = ref(false);
 const maxDisplayCount = ref(5);
 const mousePassthrough = ref(false);
 

@@ -205,7 +205,7 @@ class NativeSubtitleWindow(QWidget):
             "showLatency": False,
             "position": "bottom",
             "autoScroll": True,
-            "typingEffect": True,
+            "typingEffect": False,
             "maxDisplayCount": 5,
             "textColor": "#55FFFF",
             "translatedColor": "#FFDD00",
@@ -318,7 +318,7 @@ class NativeSubtitleWindow(QWidget):
         self._lines = self._lines[-history_limit:]
         if self.settings.get("autoScroll", True):
             self._history_offset = 0
-        if not self.settings.get("typingEffect", True):
+        if not self.settings.get("typingEffect", False):
             data["_display_original"] = str(data.get("original", ""))
             data["_display_translated"] = str(data.get("translated", ""))
         elif self._has_pending_typing():
@@ -402,7 +402,7 @@ class NativeSubtitleWindow(QWidget):
     def update_settings_json(self, payload: str) -> None:
         try:
             self.settings.update(json.loads(payload))
-            if not self.settings.get("typingEffect", True):
+            if not self.settings.get("typingEffect", False):
                 self._typing_timer.stop()
                 for line in self._lines:
                     for field in ("original", "translated"):

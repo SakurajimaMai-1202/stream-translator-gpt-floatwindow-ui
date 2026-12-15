@@ -347,15 +347,15 @@ def test_typing_effect_checkbox_applies_and_persists(tmp_path, monkeypatch):
     try:
         controller.dialog.refresh()
         checkbox = controller.dialog.fields["typingEffect"]
-        assert checkbox.isChecked()
-        checkbox.setChecked(False)
-        controller.dialog.apply()
-        assert controller.window.settings["typingEffect"] is False
-        loaded = SettingsStore(path)
-        assert loaded.get_config()["subtitle_settings"]["typingEffect"] is False
-        checkbox.setChecked(True)
-        controller.dialog.refresh()
         assert not checkbox.isChecked()
+        checkbox.setChecked(True)
+        controller.dialog.apply()
+        assert controller.window.settings["typingEffect"] is True
+        loaded = SettingsStore(path)
+        assert loaded.get_config()["subtitle_settings"]["typingEffect"] is True
+        checkbox.setChecked(False)
+        controller.dialog.refresh()
+        assert checkbox.isChecked()
     finally:
         controller.shutdown()
         controller.window.removeEventFilter(controller)

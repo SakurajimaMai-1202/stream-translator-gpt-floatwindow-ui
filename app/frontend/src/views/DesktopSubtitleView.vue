@@ -14,7 +14,7 @@ const fontSize = ref(Number(localStorage.getItem('dfw_fontSize') || 32));
 const showOriginal = ref(localStorage.getItem('dfw_showOriginal') !== 'false');
 const showTranslated = ref(localStorage.getItem('dfw_showTranslated') !== 'false');
 const showLatency = ref(localStorage.getItem('dfw_showLatency') !== 'false');
-const typingEffect = ref(localStorage.getItem('dfw_typingEffect') !== 'false');
+const typingEffect = ref(localStorage.getItem('dfw_typingEffect') === 'true');
 const latencyColor = ref(localStorage.getItem('dfw_latencyColor') || '#7DD3FC');
 const maxItems = ref(Number(localStorage.getItem('dfw_maxItems') || 100));
 const layout = ref<'bottom' | 'top' | 'side'>(

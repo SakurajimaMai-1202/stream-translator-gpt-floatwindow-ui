@@ -75,22 +75,22 @@ def test_changes_emit_immediately_and_close_flushes(dialog, config_manager):
     assert saved["showOriginal"] is False
 
 
-def test_typing_effect_checkbox_emits_and_persists_off(dialog, config_manager):
+def test_typing_effect_checkbox_defaults_off_and_persists_on(dialog, config_manager):
     spy = QtTest.QSignalSpy(dialog.settingsChanged)
     checkbox = dialog.findChild(QtWidgets.QCheckBox, "typingEffect")
     assert checkbox.text() == "逐字顯示效果"
-    assert checkbox.isChecked()
+    assert not checkbox.isChecked()
 
-    checkbox.setChecked(False)
+    checkbox.setChecked(True)
     assert len(spy) == 1
-    assert json.loads(spy[0][0]) == {"typingEffect": False}
+    assert json.loads(spy[0][0]) == {"typingEffect": True}
 
     dialog.close()
     saved = ConfigManager(config_manager.config_path).get_config()["subtitle_settings"]
-    assert saved["typingEffect"] is False
+    assert saved["typingEffect"] is True
 
     dialog.reload_from_config()
-    assert not checkbox.isChecked()
+    assert checkbox.isChecked()
     assert len(spy) == 1
 
 

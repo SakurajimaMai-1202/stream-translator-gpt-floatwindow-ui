@@ -11,7 +11,7 @@ const fontSize = ref(Number(localStorage.getItem('mfw_fontSize') || 28));
 const showOriginal = ref(localStorage.getItem('mfw_showOriginal') !== 'false');
 const showTranslated = ref(localStorage.getItem('mfw_showTranslated') !== 'false');
 const showLatency = ref(localStorage.getItem('mfw_showLatency') !== 'false');
-const typingEffect = ref(localStorage.getItem('mfw_typingEffect') !== 'false');
+const typingEffect = ref(localStorage.getItem('mfw_typingEffect') === 'true');
 const showPanel = ref(false);
 const maxItems = ref(Number(localStorage.getItem('mfw_maxItems') || 100));
 const theme = ref<'auto' | 'dark' | 'light'>((localStorage.getItem('mfw_theme') as any) || 'auto');

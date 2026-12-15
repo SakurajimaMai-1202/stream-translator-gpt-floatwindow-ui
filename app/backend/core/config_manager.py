@@ -453,7 +453,7 @@ class ConfigManager:
             'showLatency': True,
             'position': 'bottom',
             'autoScroll': True,
-            'typingEffect': True,
+            'typingEffect': False,
             'maxDisplayCount': 5,
             'textColor': '#55FFFF',
             'translatedColor': '#FFDD00',

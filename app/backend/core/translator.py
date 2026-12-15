@@ -691,7 +691,7 @@ class TranslationContext:
             cmd = [sys.executable, '-m', 'stream_translator_gpt']
 
         app_only_args = frozenset({
-            'backend', 'family_optimizer_auto', 'loopback', 'use_loopback',
+            'backend', 'cpu_asr_threads', 'family_optimizer_auto', 'loopback', 'use_loopback',
         })
         argument_aliases = {
             'gpt_base_url': 'openai_base_url',
@@ -902,6 +902,10 @@ class TranslationContext:
             
             # 設定環境變數
             env = apply_model_cache_environment()
+            threads = self.config.get('cpu_asr_threads', 0)
+            # override_config on /api/translation/start skips config normalization.
+            if type(threads) is int and 0 < threads <= 32:
+                env['SHERPA_ONNX_NUM_THREADS'] = str(threads)
             _apply_source_pythonpath(env, str(cwd))
             env['STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR'] = os.environ.get('STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR', '').strip() or str(resolve_log_dir())
             from backend.core.reading_addon_installer import apply_reading_addon_environment
@@ -943,6 +947,7 @@ class TranslationContext:
             url = cmd[-1] if cmd else ""
             config_args = cmd[:-1] if cmd else []
             process_signature = config_args + ["__REQUEST_LOG__", env.get("STREAM_TRANSLATOR_REQUEST_LOG", ""),
+                                               "__SHERPA_THREADS__", env.get("SHERPA_ONNX_NUM_THREADS", ""),
                                                "__HF_HOME__", env.get("HF_HOME", ""),
                                                "__YTDLP_ADDON__", env.get("STREAM_TRANSLATOR_YTDLP_ADDON", "")]
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { DEFAULT_GEMINI_ASR_MODEL, GEMINI_ASR_MODELS } from '../../utils/asrCapabilities';
 import { translationApi } from '../../services/api';
-import { defineAsyncComponent, ref } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import UiSelect from '../UiSelect.vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
 import { asrEngineLabel, asrModelLabel } from '../../utils/asrModelLabels';
@@ -10,6 +10,18 @@ const {
   canUseGeminiAsr,
   asrComputeBackendLocked, asrComputeBackendOptions, canUseOpenAiAsr, canUseParakeet, canUseQwen3Asr, canUseSenseVoice, cpuAsrRuntimeAvailable, effectiveAsrComputeBackend, effectiveAsrRuntimeLabel, ignoredRuntimeDevices, isAsrEngineSelected, isSherpaOnnxMode, isTranscriptionLanguageLocked, localConfig, packageProfileLabel, parakeetModelOptions, qwen3AsrModelOptions, qwen3DtypeOptions, runtimeCapabilities, runtimeDeviceLine, runtimeDevicePolicyOptions, runtimeDiagnosticNotice, runtimeSelection, runtimeStatus, runtimeStatusLabel, selectAsrEngine, selectedRuntimeDevice, senseVoiceModelOptions, store, testOpenAiAsrConnection, testingGpt, transcriptionLanguageOptions
 } = useSettingsTabBindings();
+
+const cpuAsrThreadOptions = computed(() => {
+  const counts = [1, 2, 3, 4, 5, 6, 8, 12, 16];
+  const saved = localConfig.value.transcription?.cpu_asr_threads;
+  // Keep a value set in config.yaml (1–32) selectable instead of showing the placeholder.
+  if (Number.isInteger(saved) && saved > 0 && !counts.includes(saved)) counts.push(saved);
+  return [
+    { value: 0, label: '自動（建議）' },
+    ...counts.sort((a, b) => a - b).map(value => ({ value, label: String(value) })),
+  ];
+});
+const usesCloudAsr = computed(() => isAsrEngineSelected('openai-api') || isAsrEngineSelected('gemini-api'));
 
 const testingGeminiAsr = ref(false);
 const geminiResult = ref<{ ok: boolean; message: string } | null>(null);
@@ -67,6 +79,13 @@ async function testGeminiAsr() {
                   />
                   <p class="text-white/40 text-xs mt-1">
                     目前實際使用：{{ effectiveAsrRuntimeLabel }}
+                  </p>
+                </div>
+                <div v-if="isSherpaOnnxMode && !usesCloudAsr">
+                  <label class="block text-white/70 font-semibold mb-2">CPU 辨識執行緒數</label>
+                  <UiSelect v-model="localConfig.transcription.cpu_asr_threads" :options="cpuAsrThreadOptions" />
+                  <p class="text-white/40 text-xs mt-1">
+                    只影響 CPU 語音辨識（sherpa-onnx）。自動會用「實體核心數 − 1」，最多 6 個；實測再多反而變慢。改動後下次啟動辨識生效。
                   </p>
                 </div>
                 <div>

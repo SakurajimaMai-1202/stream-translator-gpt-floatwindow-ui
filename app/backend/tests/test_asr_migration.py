@@ -86,3 +86,21 @@ def test_explicit_engine_override_beats_stale_flags():
     tr = config["transcription"]
     assert tr["backend"] == "sensevoice"
     assert tr.get("use_sensevoice_asr") is True and not tr.get("use_qwen3_asr")
+
+
+@pytest.mark.parametrize("value,expected", [
+    (0, 0), (1, 1), (7, 7), (32, 32), (-1, 0), (33, 0),
+    (True, 0), (False, 0), ("6", 0), (6.0, 0), (None, 0),
+])
+def test_cpu_asr_threads_load_and_save(tmp_path, value, expected):
+    path = tmp_path / "config.yaml"
+    assert ConfigManager.DEFAULT_CONFIG["transcription"]["cpu_asr_threads"] == 0
+    data = {"transcription": {"cpu_asr_threads": value}}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    manager = ConfigManager(path)
+    loaded = manager.get_config()["transcription"]["cpu_asr_threads"]
+    assert type(loaded) is int and loaded == expected
+    manager.update_config(data)
+    saved = yaml.safe_load(path.read_text(encoding="utf-8"))["transcription"]["cpu_asr_threads"]
+    assert type(saved) is int and saved == expected
+    assert manager.to_main_args()["cpu_asr_threads"] == expected

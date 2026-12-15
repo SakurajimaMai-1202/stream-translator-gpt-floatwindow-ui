@@ -1,6 +1,7 @@
 """Cache successful CPU measurements per runtime profile."""
 import json
 import math
+import os
 import subprocess
 import sys
 import threading
@@ -44,7 +45,13 @@ def _recommend(data):
     return dict(metrics, available=True, reason=None, recommended_model=model, explanation=message)
 
 
-def _run(profile):
+def _configured_threads():
+    from backend.api.config import get_config_manager
+
+    return get_config_manager().get_config().get("transcription", {}).get("cpu_asr_threads", 0)
+
+
+def _run(profile, env):
     try:
         python = resolve_profile_python(profile, "cpu")
         if not python:
@@ -63,7 +70,7 @@ def _run(profile):
         cwd = str(settings.BASE_DIR.parent)
         command = _build_source_python_command(python, cwd)
         result = subprocess.run(
-            [*command, "--cpu_asr_benchmark"], cwd=cwd, timeout=timeout, check=False,
+            [*command, "--cpu_asr_benchmark"], cwd=cwd, env=env, timeout=timeout, check=False,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -79,11 +86,16 @@ def _run(profile):
 
 def benchmark(profile, refresh=False):
     with _lock:
+        threads = _configured_threads()
+        env = os.environ.copy()
+        if type(threads) is int and 0 < threads <= 32:
+            env["SHERPA_ONNX_NUM_THREADS"] = str(threads)
+        key = (profile, env.get("SHERPA_ONNX_NUM_THREADS"))
         if refresh:
-            _cached.pop(profile, None)
-        if profile in _cached:
-            return _cached[profile].copy()
-        result = _run(profile)
+            _cached.pop(key, None)
+        if key in _cached:
+            return _cached[key].copy()
+        result = _run(profile, env)
         if result["available"]:
-            _cached[profile] = result.copy()
+            _cached[key] = result.copy()
         return result

@@ -153,6 +153,7 @@ const localConfig = ref<any>({
     openai_api_key: '',
     google_api_key: '',
     asr_compute_backend: 'auto',
+    cpu_asr_threads: 0,
     language: 'auto',
     transcription_initial_prompt: '',
     disable_transcription_context: false,

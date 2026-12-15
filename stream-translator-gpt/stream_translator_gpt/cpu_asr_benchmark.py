@@ -17,11 +17,48 @@ REF_2B_P95_MS = {1: 603, 2: 407, 4: 326}
 REF_NANO_P95_MS = {1: 269, 2: 182, 4: 153}
 
 
+def _windows_physical_cores():
+    query = ctypes.windll.kernel32.GetLogicalProcessorInformationEx
+    query.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+    relation_processor_core = 0
+    length = ctypes.c_ulong()
+    query(relation_processor_core, None, ctypes.byref(length))
+    if not length.value:
+        return 0
+    buffer = ctypes.create_string_buffer(length.value)
+    if not query(relation_processor_core, buffer, ctypes.byref(length)):
+        return 0
+
+    # Each variable-length record starts with DWORD Relationship and DWORD Size.
+    offset = cores = 0
+    while offset < length.value:
+        size = ctypes.c_uint32.from_buffer(buffer, offset + 4).value
+        if size < 8 or size > length.value - offset:
+            return 0
+        cores += 1
+        offset += size
+    return cores
+
+
+def _physical_cores():
+    if os.name == "nt":
+        try:
+            cores = _windows_physical_cores()
+            if cores:
+                return cores
+        except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+            pass
+    return max(1, (os.cpu_count() or 2) // 2)
+
+
 def _thread_count():
-    configured = os.environ.get("SHERPA_ONNX_NUM_THREADS", "").strip()
-    if configured:
-        return max(1, int(configured))
-    return max(1, min(4, (os.cpu_count() or 2) // 2))
+    try:
+        configured = int(os.environ.get("SHERPA_ONNX_NUM_THREADS", "0"))
+    except ValueError:
+        configured = 0
+    if configured > 0:
+        return configured
+    return max(1, min(6, _physical_cores() - 1))
 
 
 def predict(median_ms, threads):

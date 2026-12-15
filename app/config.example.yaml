@@ -58,6 +58,7 @@ transcription:
   openai_api_key: ''
   backend: qwen3-asr
   asr_compute_backend: auto
+  cpu_asr_threads: 0  # 0 自動，1–32 指定 sherpa-onnx CPU 辨識執行緒數
   model: Qwen/Qwen3-ASR-1.7B
   language: ja
   filters: []

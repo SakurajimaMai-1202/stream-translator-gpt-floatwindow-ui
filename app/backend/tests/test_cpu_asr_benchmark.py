@@ -1,3 +1,4 @@
+import asyncio
 import json
 import subprocess
 from types import SimpleNamespace
@@ -6,12 +7,14 @@ from unittest.mock import Mock
 import pytest
 
 from backend.core import cpu_asr_benchmark as bench
+from backend.core import translator
 from backend.core.translator import TranslationContext
 
 
 @pytest.fixture
 def run(monkeypatch):
     monkeypatch.setattr(bench, "_cached", {})
+    monkeypatch.setattr(bench, "_configured_threads", lambda: 0)
     monkeypatch.setattr(bench, "resolve_profile_python", lambda profile, backend: "cpu.exe" if backend == "cpu" else None)
     fake = Mock()
     monkeypatch.setattr(bench.subprocess, "run", fake)
@@ -128,3 +131,38 @@ def test_frozen_sidecar_failure_is_safe(monkeypatch, run, mismatch):
     assert "secret" not in result["reason"]
     assert probe.called == (mismatch is None)
     run.assert_not_called()
+
+
+def test_benchmark_thread_override_invalidates_cache(monkeypatch, run):
+    key = "SHERPA_ONNX_NUM_THREADS"
+    monkeypatch.setenv(key, "2")
+    metrics = dict(threads=2, logical_cores=8, bench_median_ms=5,
+                   predicted_2b_p95_ms=900, predicted_nano_p95_ms=300,
+                   ram_total_bytes=None, ram_available_bytes=None)
+    run.return_value = SimpleNamespace(returncode=0, stdout=bench.PREFIX + json.dumps(metrics))
+    bench.benchmark("cpu")
+    assert run.call_args.kwargs["env"][key] == "2"
+    monkeypatch.setattr(bench, "_configured_threads", lambda: 5)
+    bench.benchmark("cpu")
+    assert run.call_count == 2
+    assert run.call_args.kwargs["env"][key] == "5"
+    assert bench.os.environ[key] == "2"
+
+
+@pytest.mark.parametrize("threads,inherited,expected", [(0, None, None), (0, "2", "2"), (6, "2", "6")])
+def test_translator_thread_environment(monkeypatch, threads, inherited, expected):
+    key = "SHERPA_ONNX_NUM_THREADS"
+    env = {} if inherited is None else {key: inherited}
+    monkeypatch.setattr(translator, "apply_model_cache_environment", env.copy)
+    monkeypatch.setattr(translator, "persistent_process", None)
+    monkeypatch.setattr("backend.core.reading_addon_installer.apply_reading_addon_environment", lambda _: None)
+    monkeypatch.setattr("backend.core.ja_punct_addon_installer.apply_ja_punct_addon_environment", lambda _: None)
+    monkeypatch.setattr("backend.core.ytdlp_addon.apply_ytdlp_addon_environment", lambda _: None)
+    context = TranslationContext({"cpu_asr_threads": threads}, "threads")
+    monkeypatch.setattr(context, "_build_command_args", lambda: ["python", "input"])
+    launch = Mock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(translator, "popen_external", launch)
+    context.running = True
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(context._process_loop())
+    assert launch.call_args.kwargs["env"].get(key) == expected

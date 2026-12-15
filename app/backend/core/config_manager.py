@@ -154,6 +154,13 @@ def _saved_engine(source):
     return None
 
 
+def _normalize_cpu_asr_threads(config):
+    transcription = config.setdefault('transcription', {})
+    threads = transcription.get('cpu_asr_threads')
+    if type(threads) is not int or not 0 <= threads <= 32:
+        transcription['cpu_asr_threads'] = 0
+
+
 def migrate_asr(config, incoming=None):
     # Inspect the original fields so defaults cannot mask flag-only saves or partial updates.
     tr = config['transcription']
@@ -300,6 +307,7 @@ class ConfigManager:
             'openai_api_key': '',
             'backend': 'qwen3-asr',
             'asr_compute_backend': 'auto',
+            'cpu_asr_threads': 0,
             'model': 'Qwen/Qwen3-ASR-1.7B',
             'language': 'auto',
             'filters': [],
@@ -622,6 +630,7 @@ class ConfigManager:
                 merged['terminology'].pop(key, None)
         if 'use_terminology_glossary' not in terminology:
             merged['terminology']['use_terminology_glossary'] = False
+        _normalize_cpu_asr_threads(merged)
         self._normalize_ja_punct_settings(merged)
         return merged
 
@@ -792,6 +801,7 @@ class ConfigManager:
     
     def _save(self, config: Dict, *, dacl_source=None):
         """內部儲存方法"""
+        _normalize_cpu_asr_threads(config)
         self._migrate_audio_source(config.get('input', {}))
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(
@@ -1263,6 +1273,7 @@ class ConfigManager:
             'device_recording_interval': input_config.get('device_recording_interval', 0.1),
             'runtime_profile': runtime_capabilities.profile,
             'asr_compute_backend': configured_asr_compute_backend,
+            'cpu_asr_threads': config['transcription'].get('cpu_asr_threads', 0),
             'runtime_device_policy': runtime_device_policy,
             'runtime_allow_integrated_gpu': runtime_allow_integrated_gpu,
             

@@ -50,8 +50,15 @@ def test_auto_threads(monkeypatch, cores, expected):
     assert bench._thread_count() == expected
 
 
-@pytest.mark.parametrize("cores,big,expected", [(10, 2, 2), (14, 6, 6), (24, 8, 6), (6, 1, 1)])
-def test_hybrid_cpu_uses_only_big_cores(monkeypatch, cores, big, expected):
+@pytest.mark.parametrize("cores,big,expected", [
+    (10, 2, 4),   # i5-1235U 2P+8E: borrow small cores up to 4
+    (12, 4, 4),   # Ryzen AI 9 HX 370 4+8
+    (6, 3, 4),    # 3+3
+    (14, 6, 6),   # i5-13600K 6P+8E: big cores only
+    (24, 8, 6),   # cap at 6
+    (3, 1, 2),    # tiny hybrid: cores - 1
+])
+def test_hybrid_cpu_prefers_big_cores(monkeypatch, cores, big, expected):
     monkeypatch.delenv("SHERPA_ONNX_NUM_THREADS", raising=False)
     monkeypatch.setattr(bench, "_core_topology", lambda: (cores, big))
     assert bench._thread_count() == expected

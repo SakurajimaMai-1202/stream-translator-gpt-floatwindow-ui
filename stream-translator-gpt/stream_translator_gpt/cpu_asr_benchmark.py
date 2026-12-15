@@ -72,8 +72,9 @@ def _thread_count():
     # Short VAD segments stop scaling past ~6 threads (measured: 6 fastest, 12-16 slower).
     cores, big = _core_topology()
     if big is not None:
-        # Hybrid CPU (owner decision: big cores only, e.g. Intel P cores); the small ones take audio and UI.
-        return max(1, min(6, big))
+        # Hybrid CPU (e.g. Intel P + E cores): use the big cores; when there are fewer than
+        # four, borrow small cores up to four (2 threads measured ~25% slower than 4).
+        return max(1, min(6, max(big, min(4, cores - 1))))
     return max(1, min(6, cores - 1))
 
 

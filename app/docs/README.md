@@ -69,7 +69,7 @@
 | `STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR` | 指定 ASR 修正紀錄目錄；桌面程式會傳給辨識子程序。 | 日誌目錄中的預設修正紀錄位置 | launcher／使用者 |
 | `MODELSCOPE_CACHE` | 指定 ModelScope 模型快取目錄。 | ModelScope 預設快取位置 | 使用者 |
 | `SHERPA_ONNX_MODEL_DIR` | 指定 sherpa-onnx 模型目錄。 | 套件預設模型目錄 | 使用者 |
-| `SHERPA_ONNX_NUM_THREADS` | 設定 sherpa-onnx CPU 執行緒數；「轉錄選項」的「CPU 辨識執行緒數」不是「自動」時會覆蓋它。 | 實體核心數 − 1，最多 6；大小核 CPU 只算大核（不減 1） | 使用者 |
+| `SHERPA_ONNX_NUM_THREADS` | 設定 sherpa-onnx CPU 執行緒數；「轉錄選項」的「CPU 辨識執行緒數」不是「自動」時會覆蓋它。 | 實體核心數 − 1，最多 6；大小核 CPU 用大核數，不足 4 時借用小核補到 4 | 使用者 |
 | `OPENAI_API_KEY` | OpenAI 憑證 fallback；程式設定的金鑰會傳入翻譯子程序環境。 | 未設定；可由程式設定提供 | 使用者／launcher |
 | `GOOGLE_API_KEY` | Google Gemini 憑證 fallback；程式設定的金鑰會傳入翻譯子程序環境。 | 未設定；可由程式設定提供 | 使用者／launcher |
 | `OPENAI_BASE_URL` | 判定及設定 OpenAI-compatible API 位址。 | 未設定；可由程式設定提供 | 使用者／launcher |

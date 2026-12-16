@@ -271,7 +271,7 @@ const logLevelOptions: UiSelectOption[] = [
 
                   <div class="rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-xs text-white/55 leading-5">
                     <span class="text-amber-300 font-semibold">使用方式：</span>
-                    分享裝置需與本機位於同一個 Wi-Fi／區域網路，或登入同一個 Tailscale 帳號。若無法開啟，請允許 Windows 防火牆存取連接埠 {{ sharingPort }}。此功能沒有登入驗證，請勿直接暴露至公網；關閉後，分享頁與公開字幕 API 都會停止存取。
+                    分享裝置需與本機位於同一個 Wi-Fi／區域網路，或登入同一個 Tailscale 帳號。若無法開啟，請允許 Windows 防火牆存取連接埠 {{ sharingPort }}（Tailscale 網路常被歸類為「公用網路」，需一併允許）。此功能沒有登入驗證，請勿直接暴露至公網；關閉後，分享頁與公開字幕 API 都會停止存取。
                   </div>
                 </div>
 

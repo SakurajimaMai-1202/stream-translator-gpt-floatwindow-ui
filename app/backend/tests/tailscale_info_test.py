@@ -118,6 +118,36 @@ def test_status_cache_expires_after_fifteen_seconds(monkeypatch, run_cli):
     assert run_cli.call_count == 2
 
 
+def test_not_running_status_is_reread_after_three_seconds(monkeypatch, run_cli):
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(tailscale_info.time, "monotonic", clock)
+    run_cli.return_value = status_result("NeedsLogin")
+
+    assert tailscale_info.get_tailscale_info() == EMPTY_INFO
+    clock.return_value = 102.9
+    tailscale_info.get_tailscale_info()
+    assert run_cli.call_count == 1
+
+    clock.return_value = 103.0
+    run_cli.return_value = status_result("Running", Self={"TailscaleIPs": ["100.101.102.103"]})
+    assert tailscale_info.get_tailscale_info()["running"] is True
+    assert run_cli.call_count == 2
+
+
+@pytest.mark.parametrize("magic_dns, expected", [(False, ""), (True, "host.tail1234.ts.net"), (None, "host.tail1234.ts.net")])
+def test_dns_name_dropped_when_magic_dns_is_off(run_cli, magic_dns, expected):
+    tailnet = {} if magic_dns is None else {"MagicDNSEnabled": magic_dns}
+    run_cli.return_value = status_result("Running", CurrentTailnet=tailnet, Self={
+        "DNSName": "host.tail1234.ts.net.",
+        "TailscaleIPs": ["100.101.102.103"],
+    })
+
+    info = tailscale_info.get_tailscale_info()
+
+    assert info["dns_name"] == expected
+    assert info["ips"] == ["100.101.102.103"]
+
+
 def test_returned_ips_do_not_mutate_cache(run_cli):
     run_cli.return_value = status_result("Running", Self={"TailscaleIPs": ["100.101.102.103"]})
 

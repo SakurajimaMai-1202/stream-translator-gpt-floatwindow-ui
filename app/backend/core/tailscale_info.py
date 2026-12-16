@@ -9,6 +9,8 @@ from threading import Lock
 
 
 _CACHE_SECONDS = 15
+# A logged-out or failed status is re-read sooner, so the links appear soon after login.
+_RETRY_SECONDS = 3
 _cache_lock = Lock()
 _cached_info = None
 _cache_expires_at = 0.0
@@ -46,7 +48,10 @@ def _read_tailscale_info() -> dict:
     if not isinstance(device, dict):
         return info
     dns_name = device.get("DNSName")
-    if isinstance(dns_name, str):
+    # DNSName is filled even when MagicDNS is off; the name would not resolve then.
+    tailnet = status.get("CurrentTailnet")
+    magic_dns_off = isinstance(tailnet, dict) and tailnet.get("MagicDNSEnabled") is False
+    if isinstance(dns_name, str) and not magic_dns_off:
         info["dns_name"] = dns_name.rstrip(".")
     addresses = device.get("TailscaleIPs")
     if isinstance(addresses, list):
@@ -64,7 +69,8 @@ def get_tailscale_info() -> dict:
     with _cache_lock:
         if _cached_info is None or time.monotonic() >= _cache_expires_at:
             _cached_info = _read_tailscale_info()
-            _cache_expires_at = time.monotonic() + _CACHE_SECONDS
+            ttl = _CACHE_SECONDS if _cached_info["running"] else _RETRY_SECONDS
+            _cache_expires_at = time.monotonic() + ttl
         return {**_cached_info, "ips": _cached_info["ips"].copy()}
 
 

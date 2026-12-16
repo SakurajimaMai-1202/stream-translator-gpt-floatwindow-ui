@@ -88,6 +88,7 @@ export interface ServerInfo {
   public_server_error?: string;
   enable_subtitle_sharing: boolean;
   lan_addresses: string[];
+  tailscale?: { installed: boolean; running: boolean; dns_name: string; ips: string[] };
   allow_lan_admin?: boolean;
   lan_admin_active?: boolean;
   lan_admin_urls?: string[];

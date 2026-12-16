@@ -26,6 +26,8 @@ def test_server_info(monkeypatch, running, error):
 
     manager = SimpleNamespace(get_config=lambda: {"server": {"enable_subtitle_sharing": "false"}})
     monkeypatch.setattr(routes, "get_config_manager", lambda: manager)
+    monkeypatch.setattr(routes, "get_tailscale_info",
+                        lambda: {"installed": False, "running": False, "dns_name": "", "ips": []})
     app = FastAPI()
     routes.register_routes(app)
     app.state.public_server_status = {"running": running, "error": error, "port": 8765}

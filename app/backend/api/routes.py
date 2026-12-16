@@ -1,3 +1,4 @@
+import asyncio
 import ipaddress
 import logging
 import socket
@@ -15,6 +16,7 @@ from . import readiness
 from backend.api.config import get_config_manager
 from backend.core import admin_host
 from backend.core.system_check import check_ffmpeg
+from backend.core.tailscale_info import get_tailscale_info
 
 logger = logging.getLogger(__name__)
 
@@ -111,12 +113,20 @@ def register_routes(app: FastAPI):
         if lan_admin_active and request.url.port:
             lan_admin_urls = [f"http://{ip}:{request.url.port}/" for ip in sorted(lan_addresses)]
         status = request.app.state.public_server_status
+        tailscale = await asyncio.to_thread(get_tailscale_info)
+        private_networks = tuple(ipaddress.IPv4Network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+        def lan_share_sort_key(address):
+            parsed = ipaddress.ip_address(address)
+            return (not any(parsed in network for network in private_networks), address)
+
         return {
             "public_server_running": status["running"],
             "public_server_error": status["error"],
             "public_port": public_port,
             "enable_subtitle_sharing": sharing_enabled,
-            "lan_addresses": sorted(lan_addresses),
+            "lan_addresses": sorted(lan_addresses.difference(tailscale["ips"]), key=lan_share_sort_key),
+            "tailscale": tailscale,
             "allow_lan_admin": allow_lan_admin,
             "lan_admin_active": lan_admin_active,
             "lan_admin_urls": lan_admin_urls,

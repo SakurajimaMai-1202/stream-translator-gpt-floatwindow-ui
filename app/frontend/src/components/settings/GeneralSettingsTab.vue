@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import UiSelect, { type UiSelectOption } from '../UiSelect.vue';
+import ShareQrCode from './ShareQrCode.vue';
 import axios from 'axios';
-import { serverApi, runtimeApi, type YtDlpStatus } from '../../services/api';
+import { serverApi, runtimeApi, type ServerInfo, type YtDlpStatus } from '../../services/api';
 import { useSettingsContext } from '../../composables/settings/settingsContext';
 
 const { localConfig, sharingLanAddresses, copiedSharingUrl, appUpdateStatus, appUpdateBusy, checkAppUpdate, downloadAppUpdate, cancelAppUpdate, applyAppUpdate, testingGpt, testingGemini, testConnection } = useSettingsContext();
@@ -37,14 +38,25 @@ onUnmounted(() => {
   if (ytdlpTimer) clearTimeout(ytdlpTimer);
 });
 
+const tailscale = ref<ServerInfo['tailscale']>();
+function isLoopbackHost(host: string) {
+  return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host.toLowerCase());
+}
+
 const sharingHost = computed(() => {
   const browserHost = window.location.hostname;
-  if (browserHost && !['localhost', '127.0.0.1', '::1'].includes(browserHost)) return browserHost;
+  const isTailscaleHost = tailscale.value?.ips.includes(browserHost)
+    || tailscale.value?.dns_name.toLowerCase() === browserHost.toLowerCase().replace(/\.$/, '');
+  if (browserHost && !isTailscaleHost && !isLoopbackHost(browserHost)) return browserHost;
   return sharingLanAddresses.value[0] || '127.0.0.1';
 });
-const sharingBaseUrl = computed(() => `http://${sharingHost.value}:${localConfig.value.server.public_port || 8765}`);
+const sharingPort = computed(() => localConfig.value.server.public_port || 8765);
+const sharingBaseUrl = computed(() => `http://${sharingHost.value}:${sharingPort.value}`);
 const desktopSharingUrl = computed(() => `${sharingBaseUrl.value}/desktop`);
 const mobileSharingUrl = computed(() => `${sharingBaseUrl.value}/mobile`);
+const tailscaleHost = computed(() => tailscale.value?.dns_name || tailscale.value?.ips[0]);
+const tailscaleMobileUrl = computed(() => `http://${tailscaleHost.value}:${sharingPort.value}/mobile`);
+const tailscaleDesktopUrl = computed(() => `http://${tailscaleHost.value}:${sharingPort.value}/desktop`);
 
 async function copySharingUrl(url: string) {
   try {
@@ -72,10 +84,11 @@ onMounted(() => {
   void serverApi.getInfo().then((info) => {
     lanAdminActive.value = !!info.lan_admin_active;
     lanAdminUrls.value = info.lan_admin_urls || [];
+    tailscale.value = info.tailscale;
   }).catch(() => null);
 });
 // Opened from another device (LAN or reverse proxy): offer to sign out of it.
-const isRemoteSession = !['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname);
+const isRemoteSession = !isLoopbackHost(window.location.hostname);
 async function logoutRemote() {
   try { await axios.post('/api/auth/logout'); } finally { window.location.replace('/login'); }
 }
@@ -231,12 +244,34 @@ const logLevelOptions: UiSelectOption[] = [
                           {{ copiedSharingUrl === mobileSharingUrl ? '已複製' : '複製' }}
                         </button>
                       </div>
+                      <ShareQrCode v-if="!isLoopbackHost(sharingHost)" :url="mobileSharingUrl" class="mt-3" />
                     </div>
                   </div>
 
+                  <div v-if="tailscale?.running && tailscaleHost" class="min-w-0 rounded-lg border border-white/10 bg-black/15 p-4">
+                    <div class="text-white/80 font-semibold text-sm">Tailscale 遠端連線</div>
+                    <p class="text-white/40 text-xs mt-1">登入同一個 Tailscale 帳號的裝置，不在同一個網路也能觀看字幕。</p>
+                    <div v-for="url in [tailscaleMobileUrl, tailscaleDesktopUrl]" :key="url" class="flex items-center gap-2 mt-3">
+                      <code class="min-w-0 flex-1 break-all text-xs text-cyan-300 bg-black/20 rounded px-3 py-2">{{ url }}</code>
+                      <button type="button" @click="copySharingUrl(url)" class="shrink-0 px-3 py-2 rounded-lg bg-blue-600/25 hover:bg-blue-600/40 text-blue-200 text-xs border border-blue-500/25">
+                        {{ copiedSharingUrl === url ? '已複製' : '複製' }}
+                      </button>
+                    </div>
+                    <p v-if="tailscale?.dns_name && tailscale.ips[0]" class="text-white/40 text-xs mt-3 break-all">
+                      若名稱無法連線，改用 IP：http://{{ tailscale.ips[0] }}:{{ sharingPort }}/mobile
+                    </p>
+                    <ShareQrCode :url="tailscaleMobileUrl" class="mt-3" />
+                  </div>
+                  <p v-else-if="tailscale?.installed && !tailscale.running" class="text-white/40 text-xs">
+                    偵測到 Tailscale，但尚未登入或未啟動；登入後重新開啟此頁即可取得遠端連結。
+                  </p>
+                  <p v-else-if="tailscale?.installed === false" class="text-white/40 text-xs">
+                    想在外網觀看？兩邊都安裝 Tailscale 並登入同一個帳號，就能不設定路由器直接連線。
+                  </p>
+
                   <div class="rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-xs text-white/55 leading-5">
                     <span class="text-amber-300 font-semibold">使用方式：</span>
-                    分享裝置需與本機位於同一個 Wi-Fi／區域網路。若無法開啟，請允許 Windows 防火牆存取連接埠 {{ localConfig.server.public_port || 8765 }}。此功能沒有登入驗證，請勿直接暴露至公網；關閉後，分享頁與公開字幕 API 都會停止存取。
+                    分享裝置需與本機位於同一個 Wi-Fi／區域網路，或登入同一個 Tailscale 帳號。若無法開啟，請允許 Windows 防火牆存取連接埠 {{ sharingPort }}。此功能沒有登入驗證，請勿直接暴露至公網；關閉後，分享頁與公開字幕 API 都會停止存取。
                   </div>
                 </div>
 

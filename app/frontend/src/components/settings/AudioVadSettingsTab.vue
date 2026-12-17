@@ -49,7 +49,24 @@ const slicingModeOptions: UiSelectOption[] = [
                   <label class="block text-white/70 text-sm mb-1">原生模式最大音訊長度 (秒)</label>
                   <input v-model.number="localConfig.audio_slicing_vad.omnivad_max_audio_length" type="number" @blur="restoreEmptyNumber('omnivad_max_audio_length')" step="0.1" min="0.1" max="120"
                     class="w-full px-3 py-2 bg-white/5 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-400" />
-                  <p class="text-xs text-white/40 mt-1">預設 10 秒；調高可提升長句辨識率，但長句的字幕會較晚出現。達上限後會先切段，並延續原生 SPEECH 狀態。</p>
+                  <p class="text-xs text-white/40 mt-1">預設 10 秒。啟用自適應切段後，達到此長度才開始尋找停頓。</p>
+                  <label v-if="localConfig.audio_slicing_vad.vad_enabled" class="flex items-center gap-2 mt-3 text-sm">
+                    <input v-model="localConfig.audio_slicing_vad.omnivad_adaptive_cut_enabled" type="checkbox" class="accent-blue-500" />
+                    自適應切段（優先在音量降低時切段）
+                  </label>
+                </div>
+                <div v-if="vadLockedByNativeMode && localConfig.audio_slicing_vad.vad_enabled && localConfig.audio_slicing_vad.omnivad_adaptive_cut_enabled"
+                  class="grid grid-cols-2 gap-3 md:col-span-2">
+                  <label class="text-white/70 text-sm">強制切段上限（秒）
+                    <input v-model.number="localConfig.audio_slicing_vad.omnivad_adaptive_cut_max_audio_length" type="number"
+                      @blur="restoreEmptyNumber('omnivad_adaptive_cut_max_audio_length')" step="0.1" max="30"
+                      class="w-full mt-1 px-3 py-2 bg-white/5 border border-white/20 rounded-lg text-white" />
+                  </label>
+                  <label class="text-white/70 text-sm">音量降幅（dB）
+                    <input v-model.number="localConfig.audio_slicing_vad.omnivad_adaptive_cut_depth_db" type="number"
+                      @blur="restoreEmptyNumber('omnivad_adaptive_cut_depth_db')" min="6" max="24" step="1"
+                      class="w-full mt-1 px-3 py-2 bg-white/5 border border-white/20 rounded-lg text-white" />
+                  </label>
                 </div>
                 <p v-if="audioValidationMessage" role="alert" class="text-sm text-rose-400 md:col-span-2 lg:col-span-3">{{ audioValidationMessage }}</p>
                 <div v-if="localConfig.audio_slicing_vad.slicing_mode === 'legacy'">

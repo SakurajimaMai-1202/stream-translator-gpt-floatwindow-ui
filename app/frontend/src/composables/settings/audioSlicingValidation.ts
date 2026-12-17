@@ -50,6 +50,15 @@ export function validateAudioSlicing(audio: Record<string, unknown>): string {
   const min = audio.min_audio_length as number;
   const max = audio[maximum] as number;
   const target = audio.target_audio_length as number;
+  if (native && audio.vad_enabled !== false && audio.omnivad_adaptive_cut_enabled) {
+    const { omnivad_adaptive_cut_max_audio_length: cap = 14, omnivad_adaptive_cut_depth_db: depth = 12 } = audio;
+    if (typeof cap !== 'number' || !(cap > max && cap <= 30)) {
+      return '強制切段上限須大於原生模式最大音訊長度，且不可超過 30 秒';
+    }
+    if (typeof depth !== 'number' || !(depth >= 6 && depth <= 24)) {
+      return '音量降幅須介於 6 到 24 dB 之間';
+    }
+  }
   if (min > max) return `最小音訊長度（${min} 秒）不可大於${labels[maximum]}（${max} 秒）`;
   if (legacy && (target < min || target > max)) {
     return `目標音訊長度（${target} 秒）必須介於最小音訊長度（${min} 秒）與最大音訊長度（${max} 秒）之間`;

@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from stream_translator_gpt.common import TranslationTask
+from stream_translator_gpt.common import ObservableTaskQueue, TranslationTask
 from stream_translator_gpt.ja_punctuator import (
     JA_PUNCT_ENV_VAR, REQUIRED_FILES, JapanesePunctuator, default_ja_punct_threads,
     needs_japanese_punctuation, should_preload_ja_punct,
@@ -40,9 +40,96 @@ def task(text, boundary=None, start=0):
     return result
 
 
+def test_idle_skips_timed_read_and_counts_reason():
+    segmenter = SubtitleSegmenter(activity=ObservableTaskQueue(), assembler_wait_ms=200)
+    first = task("まだ途中")
+    assert run_loop(segmenter, first) == ([first], [])
+    assert "idle(count=1," in segmenter.stats_summary()
+
+
+@pytest.mark.parametrize("state", ["queued", "in_flight", "speech", "absent", "disabled", "equal", "long"])
+def test_wait_preserved_when_idle_shortcut_unavailable(state):
+    activity = ObservableTaskQueue()
+    if state in ("queued", "in_flight"):
+        activity.put(task("続き"))
+        if state == "in_flight":
+            activity.get_nowait()
+    if state == "speech":
+        activity.set_speech_pending(True)
+    segmenter = SubtitleSegmenter(
+        activity=None if state == "absent" else activity,
+        assembler_skip_idle_wait=state != "disabled",
+        assembler_wait_ms={"equal": 900, "long": 901}.get(state, 200),
+    )
+    first = task("まだ。", "adaptive_pause")
+    results, waits = run_loop(segmenter, first, task("続きです。", start=1))
+    assert results == [first] and len(waits) == 1 and waits[0] > 0
+    assert first.transcript.endswith("続きです。")
+    if state == "in_flight":
+        activity.finish_asr()
+        assert activity.is_idle()
+
+
+@pytest.mark.parametrize("options,wait_ms,queued,skip", [
+    ({}, 649, False, True),
+    ({}, 650, False, False),
+    ({}, 651, False, False),
+    ({"prefix_retention_length": 0.8}, 199, False, True),
+    ({"prefix_retention_length": 0.8}, 200, False, False),
+    ({"slicing_mode": "legacy"}, 100, False, False),
+    ({"disable_vad": True}, 100, False, False),
+    ({}, 100, True, False),
+])
+def test_pipeline_idle_wait_bound(options, wait_ms, queued, skip):
+    from stream_translator_gpt.common import AudioSourceQueue
+    from stream_translator_gpt.pipeline_runner import create_subtitle_segmenter
+
+    source = AudioSourceQueue()
+    if queued:
+        source.put(np.zeros(512, dtype=np.float32))
+    segmenter = create_subtitle_segmenter(dict(
+        slicing_mode="omnivad_native", min_audio_length=0.7, prefix_retention_length=0.25,
+        omnivad_min_silence_frame=20, subtitle_assembler_wait_ms=wait_ms,
+        asr_emits_punctuation=True,
+    ) | options)
+    segmenter.activity = ObservableTaskQueue(audio_source=source)
+    _, waits = run_loop(segmenter, task("まだ途中"))
+    assert len(waits) == (0 if skip else 1)
+
+
+def test_asr_exception_releases_in_flight():
+    from stream_translator_gpt.audio_transcriber import AudioTranscriber
+
+    activity = ObservableTaskQueue()
+
+    class FailingTranscriber(AudioTranscriber):
+        def transcribe(self, audio, initial_prompt=None):
+            assert not activity.is_idle()
+            raise RuntimeError("ASR failed")
+
+    activity.put(task(""))
+    with pytest.raises(RuntimeError, match="ASR failed"):
+        FailingTranscriber().loop(activity, queue.SimpleQueue())
+    assert activity.is_idle()
+
+
+def test_completed_asr_result_is_merged_even_if_upstream_idle():
+    activity = ObservableTaskQueue()
+    incoming, outgoing = queue.SimpleQueue(), queue.SimpleQueue()
+    first = task("まだ")
+    incoming.put(first)
+    activity.put(task("続きです。", start=1))
+    activity.finish_asr(incoming, activity.get_nowait())
+    incoming.put(None)
+    SubtitleSegmenter(activity=activity).loop(incoming, outgoing)
+    assert outgoing.get_nowait().transcript == "まだ続きです。"
+    assert outgoing.get_nowait() is None
+
+
 def run_loop(segmenter, *tasks):
     incoming = Mock()
     incoming.get.side_effect = [*tasks, None]
+    incoming.empty.return_value = True  # Simulate each later result arriving during get().
     outgoing = queue.SimpleQueue()
     segmenter.loop(incoming, outgoing)
     results = list(iter(outgoing.get_nowait, None))
@@ -57,7 +144,7 @@ def test_natural_boundary_emits_without_timed_read(boundary):
 
 
 @pytest.mark.parametrize(("text", "boundary"), [
-    ("話します", "max_length"), ("そうだけど", None), ("今から", None),
+    ("話します", "adaptive_pause"), ("話します", "max_length"), ("そうだけど", None), ("今から", None),
     ("聞いて", "speech_end"), ("そう言って", None),
 ])
 def test_incomplete_fragments_wait_then_merge(text, boundary):
@@ -65,7 +152,7 @@ def test_incomplete_fragments_wait_then_merge(text, boundary):
     results, waits = run_loop(SubtitleSegmenter(emits_punctuation=False), first, task("次です", start=1))
     assert results == [first]
     assert len(waits) == 1
-    assert first.transcript == text + ("次です" if boundary == "max_length" else "、次です")
+    assert first.transcript == text + ("次です" if boundary in ("max_length", "adaptive_pause") else "、次です")
     assert first.raw_transcript == text + "次です"
 
 

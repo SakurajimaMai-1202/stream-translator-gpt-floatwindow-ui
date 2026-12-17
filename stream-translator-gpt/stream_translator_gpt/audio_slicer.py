@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from .common import AudioSourceQueue, AUDIO_STREAM_GAP, LatencyTrace, TranslationTask, SAMPLE_RATE, FRAME_DURATION, LoopWorkerBase, WARNING
+from .common import ObservableTaskQueue, AudioSourceQueue, AUDIO_STREAM_GAP, LatencyTrace, TranslationTask, SAMPLE_RATE, FRAME_DURATION, LoopWorkerBase, WARNING
 from .torch_setup import disable_nnpack
 
 try:
@@ -153,6 +153,12 @@ def _get_dynamic_no_speech_threshold(audio_length: float, initial_threshold: flo
 
 
 class AudioSlicer(LoopWorkerBase):
+    # Keep partial instances on the legacy path until adaptive cutting is configured.
+    _adaptive_start = None
+    _adaptive_cut = False
+    _adaptive_depth_db = 12
+    _recent_native = None
+    _native_active = False
 
     def __init__(self, min_audio_length: float, max_audio_length: float, target_audio_length: float,
                  continuous_no_speech_threshold: float, dynamic_no_speech_threshold: bool,
@@ -165,7 +171,10 @@ class AudioSlicer(LoopWorkerBase):
                  omnivad_threshold: float = 0.35,
                  native_short_segment_target: float = 0.0,
                  native_short_segment_wait: float = 0.35,
-                 preprocessor=None):
+                 preprocessor=None,
+                 omnivad_adaptive_cut_enabled: bool = False,
+                 omnivad_adaptive_cut_max_audio_length: float = 14,
+                 omnivad_adaptive_cut_depth_db: float = 12):
         self.preprocessor = preprocessor
         self.min_audio_length = min_audio_length
         self.max_audio_length = max_audio_length
@@ -196,6 +205,18 @@ class AudioSlicer(LoopWorkerBase):
         normalized_vad_backend = (vad_backend or 'firered').strip().lower()
         if self.slicing_mode == 'omnivad_native' and (disable_vad or normalized_vad_backend != 'firered'):
             raise ValueError('OmniVAD native slicing requires enabled FireRed VAD.')
+        self._adaptive_start = None
+        self._adaptive_cut = False
+        if self.slicing_mode == 'omnivad_native' and omnivad_adaptive_cut_enabled:
+            if not max_audio_length < omnivad_adaptive_cut_max_audio_length <= 30:
+                raise ValueError('強制切段上限須大於原生模式最大音訊長度，且不可超過 30 秒')
+            if not 6 <= omnivad_adaptive_cut_depth_db <= 24:
+                raise ValueError('音量降幅須介於 6 到 24 dB 之間')
+            self._adaptive_start = max_audio_length
+            self.max_audio_length = omnivad_adaptive_cut_max_audio_length
+            self._adaptive_depth_db = omnivad_adaptive_cut_depth_db
+            # Five 10 ms frames cover the retained 48 ms, including the split frame.
+            self._recent_native = collections.deque(maxlen=5)
         self._native_active = False
         self._native_end_pending = False
         self._native_end_sample = None
@@ -299,6 +320,9 @@ class AudioSlicer(LoopWorkerBase):
         for chunk, event in self.vad.process_native_events(audio):
             self.audio_buffer.append(chunk)
             self._native_total_samples += len(chunk)
+            if self._adaptive_start is not None:
+                self._recent_native.append((event is not None and event.is_speech,
+                                            frame_received_at, self.last_speech_at))
             if event is not None and event.is_speech_start:
                 self._native_active = True
                 self._native_end_pending = False
@@ -325,13 +349,32 @@ class AudioSlicer(LoopWorkerBase):
                                           + (self._native_total_samples - buffered_samples) / SAMPLE_RATE)
                 self.capture_started_at = frame_received_at
 
+    def _at_length_limit(self, duration):
+        if self._adaptive_start is not None:
+            return duration >= self.max_audio_length
+        return duration > self.max_audio_length
+
+    def _quiet_window(self):
+        # Native frames are 10 ms. Only copy the trailing 1.5 seconds.
+        context = np.concatenate(self.audio_buffer[-150:])[-int(1.5 * SAMPLE_RATE):]
+        window = int(0.096 * SAMPLE_RATE)
+        if len(context) < window:
+            return False
+        power = np.square(context, dtype=np.float64)
+        quiet = np.sqrt(power[-window:].mean()) + 1e-9
+        reference = np.sqrt(power.mean()) + 1e-9
+        return 20 * np.log10(quiet / reference) <= -self._adaptive_depth_db
+
     def should_slice(self):
         audio_length = self._buffer_duration()
         if audio_length < self.min_audio_length:
             return False
-        if audio_length > self.max_audio_length:
+        if self._at_length_limit(audio_length):
             return True
         if self.slicing_mode == 'omnivad_native':
+            if self._adaptive_start is not None and self._native_active and audio_length >= self._adaptive_start:
+                self._adaptive_cut = self._quiet_window()
+                return self._adaptive_cut
             if not (self.speech_count > 0 and self._native_end_pending):
                 return False
             if self._native_end_sample is not None and self.native_short_segment_target:
@@ -358,15 +401,42 @@ class AudioSlicer(LoopWorkerBase):
         slice_emitted_at = time.perf_counter()
         self.last_slice_boundary = (
             'max_length' if self.slicing_mode == 'omnivad_native'
-            and self._native_active and self._buffer_duration() > self.max_audio_length else 'speech_end'
+            and self._native_active and self._at_length_limit(self._buffer_duration()) else 'speech_end'
         )
-        self.last_speech_rms = (float(np.sqrt(self._speech_sq_sum / self._speech_sample_count))
-                                if self._speech_sample_count else None)
-        self._speech_sq_sum = 0.0
-        self._speech_sample_count = 0
         concatenate_buffer = self.prefix_audio_buffer + self.audio_buffer
         concatenate_audio = np.concatenate(concatenate_buffer)
         self.audio_buffer = []
+        tail_count = 0
+        tail_energy = 0.0
+        tail_samples = 0
+        tail_last_speech = None
+        if self._adaptive_cut:
+            self._adaptive_cut = False
+            self.last_slice_boundary = 'adaptive_pause'
+            tail_count = int(0.048 * SAMPLE_RATE)
+            self.audio_buffer = [concatenate_audio[-tail_count:].copy()]
+            concatenate_audio = concatenate_audio[:-tail_count]
+            # Only VAD-positive samples contributed to speech RMS.
+            remaining = tail_count
+            for frame, (speech, received, previous) in zip(reversed(concatenate_buffer),
+                                                           reversed(self._recent_native)):
+                size = min(remaining, len(frame))
+                if speech:
+                    tail_energy += np.square(frame[-size:], dtype=np.float64).sum()
+                    tail_samples += size
+                    if tail_last_speech is None:
+                        tail_last_speech = received
+                remaining -= size
+                if not remaining:
+                    # The frame containing the cut contributes to both traces.
+                    self.last_speech_at = received if speech and size < len(frame) else previous
+                    break
+            self._speech_sq_sum = max(0.0, self._speech_sq_sum - tail_energy)
+            self._speech_sample_count -= tail_samples
+        self.last_speech_rms = (float(np.sqrt(self._speech_sq_sum / self._speech_sample_count))
+                                if self._speech_sample_count else None)
+        self._speech_sq_sum = tail_energy
+        self._speech_sample_count = tail_samples
         retention_count = self.prefix_retention_count
         if self.slicing_mode == 'omnivad_native':
             # Standby frames supply pre-roll for a new utterance. Only a hard cut needs overlap.
@@ -393,21 +463,26 @@ class AudioSlicer(LoopWorkerBase):
         slice_second = (self._native_total_samples / SAMPLE_RATE
                         if self.slicing_mode == 'omnivad_native' else self.counter * FRAME_DURATION)
         slice_second += self._timeline_offset
+        if tail_count:
+            slice_second -= tail_count / SAMPLE_RATE
+            self.capture_started_at = self._recent_native[0][1]
+            self.last_speech_at = tail_last_speech
         last_slice_second = self.last_slice_second
         self.last_slice_second = slice_second
         self._native_end_pending = False
         self._native_end_sample = None
         if self.slicing_mode == 'omnivad_native' and self._native_active:
-            # A max-length guard may split an active native speech segment. Keep
+            # A length limit or adaptive pause may split active native speech. Keep
             # accepting the continuation because no second START event will occur.
             self.speech_count = 1
-            self.first_speech_at = slice_emitted_at
+            self.first_speech_at = self.capture_started_at if tail_count else slice_emitted_at
         return concatenate_audio, (last_slice_second, slice_second)
 
     def loop(self, input_queue: queue.SimpleQueue[np.array], output_queue: queue.SimpleQueue[TranslationTask]):
         vad_reset_interval = round(60 * 5 / FRAME_DURATION)  # 5 minutes
 
         reset_context_pending = False
+        activity = output_queue if isinstance(output_queue, ObservableTaskQueue) else None
 
         def emit_slice() -> None:
             nonlocal reset_context_pending
@@ -417,6 +492,8 @@ class AudioSlicer(LoopWorkerBase):
             task.audio_boundary = self.last_slice_boundary
             task.reset_context = reset_context_pending
             output_queue.put(task)
+            if activity is not None:
+                activity.set_speech_pending(bool(self.speech_count))
             reset_context_pending = False
 
         def flush_buffer(*, eof: bool) -> None:
@@ -425,6 +502,11 @@ class AudioSlicer(LoopWorkerBase):
                 if len(pending):
                     self.audio_buffer.append(pending)
                     self._native_total_samples += len(pending)
+                if eof and self.last_slice_boundary == 'adaptive_pause' and len(self.audio_buffer) == 1:
+                    # The cut seeds one tail frame. Any new audio, even VAD residue,
+                    # appends another frame and must still be flushed.
+                    self.audio_buffer.clear()
+                    return
             if (self.speech_count > 0 and any(len(frame) for frame in self.audio_buffer)
                     and (eof or self._buffer_duration() >= self.min_audio_length)):
                 emit_slice()
@@ -462,10 +544,14 @@ class AudioSlicer(LoopWorkerBase):
                     self._native_active = False
                     self._native_end_pending = False
                     self.speech_count = 0
+                if activity is not None:
+                    activity.set_speech_pending(False)
                 continue
             if self.preprocessor is not None:
                 audio = self.preprocessor.process(audio)
             self.put(audio)
+            if activity is not None:
+                activity.set_speech_pending(bool(self.speech_count))
             if self.should_slice():
                 emit_slice()
             if (not self.disable_vad and self.slicing_mode == 'legacy'

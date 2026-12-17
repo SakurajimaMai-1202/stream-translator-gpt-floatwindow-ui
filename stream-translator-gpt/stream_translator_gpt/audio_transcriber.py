@@ -19,7 +19,7 @@ from scipy.io.wavfile import write as write_audio
 import numpy as np
 
 from . import filters
-from .common import TranslationTask, SAMPLE_RATE, LoopWorkerBase, sec2str, ApiKeyPool, ERROR, INFO, WARNING
+from .common import ObservableTaskQueue, TranslationTask, SAMPLE_RATE, LoopWorkerBase, sec2str, ApiKeyPool, ERROR, INFO, WARNING
 from .torch_setup import disable_nnpack
 from .asr_postprocessor import (
     ASRTermCorrector,
@@ -173,6 +173,7 @@ class AudioTranscriber(LoopWorkerBase):
                 learner.close()
 
     def _transcribe_loop(self, input_queue, output_queue, learner):
+        activity = input_queue if isinstance(input_queue, ObservableTaskQueue) else None
         previous_text = ""
         previous_transcript = ""
 
@@ -181,134 +182,138 @@ class AudioTranscriber(LoopWorkerBase):
             if task is None:
                 output_queue.put(None)
                 break
-            if hasattr(input_queue, "snapshot"):
-                queue_snapshot = input_queue.snapshot()
-                current_audio_seconds = len(task.audio) / SAMPLE_RATE
-                current_wait_ms = max(0.0, time.perf_counter() - task.created_at_monotonic) * 1000
-                task.latency_trace.asr_queue_depth = int(queue_snapshot["depth"]) + 1
-                task.latency_trace.asr_queue_audio_seconds = float(queue_snapshot["audio_seconds"]) + current_audio_seconds
-                task.latency_trace.asr_queue_oldest_wait_ms = max(
-                    float(queue_snapshot["oldest_wait_ms"]), current_wait_ms
-                )
-
-            if task.reset_context:
-                previous_text = ""
-                previous_transcript = ""
-                self.reset_context()
-
-            dynamic_context = previous_text if not self.disable_transcription_context else ""
-            if FILTER_CONTEXT_SYMBOLS:
-                dynamic_context = filters.symbol_filter(dynamic_context)
-
-            if self.constant_prompt:
-                limit = 500 - len(self.constant_prompt) - 1
-                if len(dynamic_context) > limit:
-                    if limit > 0:
-                        dynamic_context = dynamic_context[-limit:]
-                    else:
-                        dynamic_context = ""
-
-            initial_prompt = f"{self.constant_prompt} {dynamic_context}".strip()
-            if not initial_prompt:
-                initial_prompt = None
-
-            asr_started_at = time.perf_counter()
-            task.latency_trace.asr_started_at = asr_started_at
-            if task.latency_trace.asr_queued_at is not None:
-                task.latency_trace.asr_queue_accumulated_ms = (
-                    asr_started_at - task.latency_trace.asr_queued_at
-                ) * 1000
-            if isinstance(self, Qwen3ASRTranscriber) and task.speech_rms is not None:
-                text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt, speech_rms=task.speech_rms)
-            else:
-                text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt)
-            task.audio = None
             try:
-                text = normalize_chinese_script(text, self.asr_output_language)
-            except Exception as exc:
-                # Never emit text in the wrong script when conversion fails.
-                text = ""
-                if not self._script_conversion_warned:
-                    self._script_conversion_warned = True
-                    print(f'{WARNING}ASR script conversion failed; output cleared: {exc}',
-                          file=sys.stderr, flush=True)
-            task.latency_trace.asr_finished_at = time.perf_counter()
-            task.asr_latency_ms = (task.latency_trace.asr_finished_at - asr_started_at) * 1000
-            task.latency_trace.asr_inference_accumulated_ms = task.asr_latency_ms
+                if hasattr(input_queue, "snapshot"):
+                    queue_snapshot = input_queue.snapshot()
+                    current_audio_seconds = len(task.audio) / SAMPLE_RATE
+                    current_wait_ms = max(0.0, time.perf_counter() - task.created_at_monotonic) * 1000
+                    task.latency_trace.asr_queue_depth = int(queue_snapshot["depth"]) + 1
+                    task.latency_trace.asr_queue_audio_seconds = float(queue_snapshot["audio_seconds"]) + current_audio_seconds
+                    task.latency_trace.asr_queue_oldest_wait_ms = max(
+                        float(queue_snapshot["oldest_wait_ms"]), current_wait_ms
+                    )
 
-            if self.constant_prompt and text.strip().rstrip(',') == self.constant_prompt.strip().rstrip(','):
-                text = ""
+                if task.reset_context:
+                    previous_text = ""
+                    previous_transcript = ""
+                    self.reset_context()
 
-            # Repetition detection: reset context if compression ratio too high OR token diversity too low
-            is_repetitive = False
-            if len(text) > 10:
-                zlib_ratio = compression_ratio(text)
-                if tokens:
-                    unique_ratio = len(set(tokens)) / len(tokens)
+                dynamic_context = previous_text if not self.disable_transcription_context else ""
+                if FILTER_CONTEXT_SYMBOLS:
+                    dynamic_context = filters.symbol_filter(dynamic_context)
+
+                if self.constant_prompt:
+                    limit = 500 - len(self.constant_prompt) - 1
+                    if len(dynamic_context) > limit:
+                        if limit > 0:
+                            dynamic_context = dynamic_context[-limit:]
+                        else:
+                            dynamic_context = ""
+
+                initial_prompt = f"{self.constant_prompt} {dynamic_context}".strip()
+                if not initial_prompt:
+                    initial_prompt = None
+
+                asr_started_at = time.perf_counter()
+                task.latency_trace.asr_started_at = asr_started_at
+                if task.latency_trace.asr_queued_at is not None:
+                    task.latency_trace.asr_queue_accumulated_ms = (
+                        asr_started_at - task.latency_trace.asr_queued_at
+                    ) * 1000
+                if isinstance(self, Qwen3ASRTranscriber) and task.speech_rms is not None:
+                    text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt, speech_rms=task.speech_rms)
                 else:
-                    # Fallback to character-level unique ratio for models like Qwen3-ASR that don't return tokens
-                    # We extract alphanumeric characters to avoid punctuation/space bias
-                    clean_text = "".join(c for c in text if c.isalnum())
-                    unique_ratio = len(set(clean_text)) / len(clean_text) if clean_text else 1.0
+                    text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt)
+                task.audio = None
+                try:
+                    text = normalize_chinese_script(text, self.asr_output_language)
+                except Exception as exc:
+                    # Never emit text in the wrong script when conversion fails.
+                    text = ""
+                    if not self._script_conversion_warned:
+                        self._script_conversion_warned = True
+                        print(f'{WARNING}ASR script conversion failed; output cleared: {exc}',
+                              file=sys.stderr, flush=True)
+                task.latency_trace.asr_finished_at = time.perf_counter()
+                task.asr_latency_ms = (task.latency_trace.asr_finished_at - asr_started_at) * 1000
+                task.latency_trace.asr_inference_accumulated_ms = task.asr_latency_ms
 
-                if zlib_ratio > 2.0 or unique_ratio < 0.4:
+                if self.constant_prompt and text.strip().rstrip(',') == self.constant_prompt.strip().rstrip(','):
+                    text = ""
+
+                # Repetition detection: reset context if compression ratio too high OR token diversity too low
+                is_repetitive = False
+                if len(text) > 10:
+                    zlib_ratio = compression_ratio(text)
+                    if tokens:
+                        unique_ratio = len(set(tokens)) / len(tokens)
+                    else:
+                        # Fallback to character-level unique ratio for models like Qwen3-ASR that don't return tokens
+                        # We extract alphanumeric characters to avoid punctuation/space bias
+                        clean_text = "".join(c for c in text if c.isalnum())
+                        unique_ratio = len(set(clean_text)) / len(clean_text) if clean_text else 1.0
+
+                    if zlib_ratio > 2.0 or unique_ratio < 0.4:
+                        self._reset_model_context()
+                        is_repetitive = True
+
+                task.raw_transcript = _filter_text(text, self.whisper_filters).strip()
+                if self.suppress_consecutive_duplicates:
+                    times = task.time_range
+                    if (times and len(times) == 2 and all(isinstance(t, (int, float)) and math.isfinite(t) for t in times)
+                            and times[0] <= times[1]):
+                        start, end = times
+                    else:
+                        start = end = time.monotonic()
+                if (self.suppress_consecutive_duplicates and self._last_emitted_end_time is not None and
+                        0 <= start - self._last_emitted_end_time <= ADJACENT_DUPLICATE_MAX_GAP_SECONDS and
+                        _is_consecutive_duplicate(previous_transcript, task.raw_transcript)):
                     self._reset_model_context()
-                    is_repetitive = True
-
-            task.raw_transcript = _filter_text(text, self.whisper_filters).strip()
-            if self.suppress_consecutive_duplicates:
-                times = task.time_range
-                if (times and len(times) == 2 and all(isinstance(t, (int, float)) and math.isfinite(t) for t in times)
-                        and times[0] <= times[1]):
-                    start, end = times
-                else:
-                    start = end = time.monotonic()
-            if (self.suppress_consecutive_duplicates and self._last_emitted_end_time is not None and
-                    0 <= start - self._last_emitted_end_time <= ADJACENT_DUPLICATE_MAX_GAP_SECONDS and
-                    _is_consecutive_duplicate(previous_transcript, task.raw_transcript)):
-                self._reset_model_context()
-                self._last_emitted_end_time = end
-                previous_text = ""
-                continue
-            task.transcript, correction_matches = self.term_corrector.apply_with_details(
-                task.raw_transcript
-            )
-            task.transcript = task.transcript.strip()
-            if correction_matches and self.asr_correction_log_enabled:
-                log_asr_correction({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "event": "correction_applied",
-                    "segment_id": task.segment_id,
-                    "time_range": list(task.time_range),
-                    "asr_engine": self.asr_engine,
-                    "asr_model": self.asr_model,
-                    "language": getattr(self, "language", None),
-                    "raw_transcript": task.raw_transcript,
-                    "corrected_transcript": task.transcript,
-                    "matches": correction_matches,
-                })
-            if learner is not None:
-                learner.submit(
-                    task.raw_transcript,
-                    segment_id=task.segment_id,
-                    time_range=task.time_range,
-                    asr_engine=self.asr_engine,
-                    asr_model=self.asr_model,
-                    language=getattr(self, "language", None),
+                    self._last_emitted_end_time = end
+                    previous_text = ""
+                    continue
+                task.transcript, correction_matches = self.term_corrector.apply_with_details(
+                    task.raw_transcript
                 )
-            if not task.transcript:
-                continue
-            if self.suppress_consecutive_duplicates:
-                self._last_emitted_end_time = end
-            previous_transcript = task.raw_transcript
-            previous_text = "" if is_repetitive else task.transcript
-            if self.print_result:
-                if self.output_timestamps:
-                    timestamp_text = f'{sec2str(task.time_range[0])} --> {sec2str(task.time_range[1])}'
-                    print(timestamp_text + ' ' + task.transcript, flush=True)
-                else:
-                    print(task.transcript, flush=True)
-            output_queue.put(task)
+                task.transcript = task.transcript.strip()
+                if correction_matches and self.asr_correction_log_enabled:
+                    log_asr_correction({
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "event": "correction_applied",
+                        "segment_id": task.segment_id,
+                        "time_range": list(task.time_range),
+                        "asr_engine": self.asr_engine,
+                        "asr_model": self.asr_model,
+                        "language": getattr(self, "language", None),
+                        "raw_transcript": task.raw_transcript,
+                        "corrected_transcript": task.transcript,
+                        "matches": correction_matches,
+                    })
+                if learner is not None:
+                    learner.submit(
+                        task.raw_transcript,
+                        segment_id=task.segment_id,
+                        time_range=task.time_range,
+                        asr_engine=self.asr_engine,
+                        asr_model=self.asr_model,
+                        language=getattr(self, "language", None),
+                    )
+                if not task.transcript:
+                    continue
+                if self.suppress_consecutive_duplicates:
+                    self._last_emitted_end_time = end
+                previous_transcript = task.raw_transcript
+                previous_text = "" if is_repetitive else task.transcript
+                if self.print_result:
+                    if self.output_timestamps:
+                        timestamp_text = f'{sec2str(task.time_range[0])} --> {sec2str(task.time_range[1])}'
+                        print(timestamp_text + ' ' + task.transcript, flush=True)
+                    else:
+                        print(task.transcript, flush=True)
+                output_queue.put(task)
+            finally:
+                if activity is not None:
+                    activity.finish_asr()
 
 
 class OpenaiWhisper(AudioTranscriber):

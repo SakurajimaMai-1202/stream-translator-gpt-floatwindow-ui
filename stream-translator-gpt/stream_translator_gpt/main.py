@@ -243,7 +243,7 @@ def main(url, **kwargs):
 
     # Init queues
     getter_to_slicer_queue = AudioSourceQueue()
-    slicer_to_transcriber_queue = ObservableTaskQueue()
+    slicer_to_transcriber_queue = ObservableTaskQueue(audio_source=getter_to_slicer_queue)
     transcriber_to_segmenter_queue = queue.SimpleQueue()
     segmenter_to_translator_queue = queue.SimpleQueue()
     translator_to_exporter_queue = queue.SimpleQueue() if translation_prompt else segmenter_to_translator_queue
@@ -312,6 +312,9 @@ def main(url, **kwargs):
             omnivad_max_speech_frame=omnivad_max_speech_frame,
             omnivad_min_silence_frame=omnivad_min_silence_frame,
             omnivad_threshold=omnivad_threshold,
+            omnivad_adaptive_cut_enabled=kwargs.get('omnivad_adaptive_cut_enabled', False),
+            omnivad_adaptive_cut_max_audio_length=kwargs.get('omnivad_adaptive_cut_max_audio_length', 14),
+            omnivad_adaptive_cut_depth_db=kwargs.get('omnivad_adaptive_cut_depth_db', 12),
             native_short_segment_target=native_short_segment_target(use_qwen3_asr, language),
             preprocessor=build_audio_preprocessor(
                 enabled=bool(audio_preprocess),
@@ -561,6 +564,8 @@ def main(url, **kwargs):
                 audio_getter.close()
             raise
         segmenter = create_subtitle_segmenter(kwargs, segmenter_cls=SubtitleSegmenter)
+        if hasattr(segmenter, "activity"):
+            segmenter.activity = slicer_to_transcriber_queue
 
     if hasattr(audio_getter, '_exit_handler'):
         signal.signal(signal.SIGINT, audio_getter._exit_handler)
@@ -861,6 +866,11 @@ def cli():
     parser.add_argument('--omnivad_max_speech_frame', type=int, default=2000)
     parser.add_argument('--omnivad_min_silence_frame', type=int, default=20)
     parser.add_argument('--omnivad_threshold', type=float, default=0.35)
+    parser.add_argument('--omnivad_adaptive_cut_enabled', action='store_true', help='啟用原生模式自適應切段')
+    parser.add_argument('--omnivad_adaptive_cut_max_audio_length', type=float, default=14, help='強制切段上限（秒）')
+    parser.add_argument('--omnivad_adaptive_cut_depth_db', type=float, default=12, help='切段所需音量降幅（dB）')
+    parser.add_argument('--disable_subtitle_assembler_skip_idle_wait', action='store_true',
+                        help='即使語音辨識閒置也等待下一段字幕')
     parser.add_argument('--audio_preprocess',
                         action='store_true',
                         help='Enable engine-side audio preprocessing (boost-only AGC and/or 80 Hz high-pass).')

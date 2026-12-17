@@ -38,6 +38,9 @@ LIVE_AUDIO_KEYS = {
     "slicing_mode",
     "omnivad_threshold",
     "omnivad_max_audio_length",
+    "omnivad_adaptive_cut_enabled",
+    "omnivad_adaptive_cut_max_audio_length",
+    "omnivad_adaptive_cut_depth_db",
     "omnivad_smooth_window_size",
     "omnivad_pad_start_frame",
     "omnivad_min_speech_frame",
@@ -227,6 +230,9 @@ def test_audio_vad_defaults_match_recommended_live_settings(tmp_path):
         "slicing_mode": "omnivad_native",
         "omnivad_threshold": 0.35,
         "omnivad_max_audio_length": 10.0,
+        "omnivad_adaptive_cut_enabled": False,
+        "omnivad_adaptive_cut_max_audio_length": 14,
+        "omnivad_adaptive_cut_depth_db": 12,
         "omnivad_smooth_window_size": 5,
         "omnivad_pad_start_frame": 5,
         "omnivad_min_speech_frame": 8,
@@ -330,6 +336,76 @@ def test_vad_controls_are_supported_by_runtime_cli_contract():
         assert f"kwargs.get('{key}', {value})" in runtime_source
 
 
+def test_adaptive_and_idle_defaults_legacy_load_and_args(tmp_path):
+    path = tmp_path / "config.yaml"
+    old = json.loads(json.dumps(ConfigManager.DEFAULT_CONFIG))
+    defaults = {
+        "omnivad_adaptive_cut_enabled": False,
+        "omnivad_adaptive_cut_max_audio_length": 14,
+        "omnivad_adaptive_cut_depth_db": 12,
+    }
+    for key, value in defaults.items():
+        assert old["audio_slicing_vad"].pop(key) == value
+    assert old["translation"].pop("subtitle_assembler_skip_idle_wait") is True
+    path.write_text(yaml.safe_dump(old), encoding="utf-8")
+    manager = ConfigManager(path)
+    config = manager.get_config()
+    for source in (old, config):
+        args = manager.to_main_args(source)
+        assert {key: args[key] for key in defaults} == defaults
+        assert args["disable_subtitle_assembler_skip_idle_wait"] is False
+    assert config["translation"]["subtitle_assembler_skip_idle_wait"] is True
+    assert {key: config["audio_slicing_vad"][key] for key in defaults} == defaults
+    config["audio_slicing_vad"].update(omnivad_adaptive_cut_enabled=True,
+                                       omnivad_adaptive_cut_max_audio_length=18,
+                                       omnivad_adaptive_cut_depth_db=16)
+    config["translation"]["subtitle_assembler_skip_idle_wait"] = False
+    args = manager.to_main_args(config)
+    assert args["disable_subtitle_assembler_skip_idle_wait"] is True
+    assert args["omnivad_adaptive_cut_enabled"] is True
+    assert args["omnivad_adaptive_cut_max_audio_length"] == 18
+    assert args["omnivad_adaptive_cut_depth_db"] == 16
+
+
+@pytest.mark.parametrize("cap,depth,valid", [
+    (10, 12, False), (9, 12, False), (30.1, 12, False), (10.1, 6, True),
+    (30, 24, True), (14, 5.9, False), (14, 24.1, False),
+])
+def test_adaptive_ranges(cap, depth, valid):
+    audio = dict(ConfigManager.DEFAULT_CONFIG["audio_slicing_vad"], omnivad_adaptive_cut_enabled=True,
+                 omnivad_adaptive_cut_max_audio_length=cap, omnivad_adaptive_cut_depth_db=depth)
+    if valid:
+        ConfigManager._validate_audio_lengths(audio)
+    else:
+        with pytest.raises(ValueError):
+            ConfigManager._validate_audio_lengths(audio)
+    ConfigManager._validate_audio_lengths(dict(audio, omnivad_adaptive_cut_enabled=False))
+    ConfigManager._validate_audio_lengths(dict(audio, slicing_mode="legacy"))
+
+
+def test_adaptive_frontend_validation():
+    frontend = APP_DIR / "frontend"
+    if not (frontend / "node_modules/typescript").exists():
+        pytest.skip("未安裝前端 TypeScript 套件")
+    subprocess.run(["node", "-e", """
+        const ts = require('typescript');
+        const source = require('fs').readFileSync('src/composables/settings/audioSlicingValidation.ts', 'utf8');
+        const api = {};
+        new Function('exports', ts.transpile(source, {module: ts.ModuleKind.CommonJS}))(api);
+        const check = (cap, depth, enabled = true) => api.validateAudioSlicing({
+            slicing_mode: 'omnivad_native', vad_enabled: true, omnivad_max_audio_length: 10,
+            omnivad_adaptive_cut_enabled: enabled, omnivad_adaptive_cut_max_audio_length: cap,
+            omnivad_adaptive_cut_depth_db: depth,
+        });
+        const assert = require('node:assert/strict');
+        for (const pair of [[10,12], [9,12], [30.1,12], [14,5.9], [14,24.1], ['',12], [14,NaN]])
+            assert.ok(check(...pair));
+        assert.equal(check(10.1, 6), '');
+        assert.equal(check(30, 24), '');
+        assert.equal(check(10, 5, false), '');
+    """], cwd=frontend, check=True)
+
+
 def test_native_vad_uses_its_validated_six_second_max_without_changing_legacy():
     manager = ConfigManager.__new__(ConfigManager)
     config = json.loads(json.dumps(ConfigManager.DEFAULT_CONFIG))
@@ -374,6 +450,7 @@ def test_translation_pipeline_controls_are_supported_by_runtime_cli_contract():
         "disable_paired_subtitle_mode",
         "disable_asr_overlap_deduplication",
         "disable_subtitle_assembler",
+        "disable_subtitle_assembler_skip_idle_wait",
         "subtitle_assembler_wait_ms",
         "subtitle_assembler_max_duration",
         "subtitle_assembler_gap_threshold",
@@ -389,6 +466,7 @@ def test_translation_pipeline_controls_are_supported_by_runtime_cli_contract():
         "slicing_mode", "omnivad_threshold", "omnivad_smooth_window_size",
         "omnivad_pad_start_frame", "omnivad_min_speech_frame",
         "omnivad_max_speech_frame", "omnivad_min_silence_frame",
+        "omnivad_adaptive_cut_enabled", "omnivad_adaptive_cut_max_audio_length", "omnivad_adaptive_cut_depth_db",
     ):
         assert f"'{flag}'" in translator_source
         assert f"'--{flag}'" in runtime_source

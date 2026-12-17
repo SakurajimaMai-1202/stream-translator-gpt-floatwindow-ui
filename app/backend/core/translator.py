@@ -747,6 +747,8 @@ class TranslationContext:
             'slicing_mode', 'omnivad_smooth_window_size', 'omnivad_pad_start_frame',
             'omnivad_min_speech_frame', 'omnivad_max_speech_frame', 'omnivad_min_silence_frame',
             'omnivad_threshold',
+            'omnivad_adaptive_cut_enabled', 'omnivad_adaptive_cut_max_audio_length',
+            'omnivad_adaptive_cut_depth_db', 'disable_subtitle_assembler_skip_idle_wait',
             'use_hf_asr', 'use_nemo_asr', 'nemo_asr_model', 'nemo_asr_device', 'nemo_asr_decoding', 'nemo_asr_dtype',
             'use_sensevoice_asr', 'sensevoice_model', 'sensevoice_device',
             'qwen3_asr_model', 'qwen3_asr_dtype', 'qwen3_asr_device_map', 'qwen3_asr_max_new_tokens',

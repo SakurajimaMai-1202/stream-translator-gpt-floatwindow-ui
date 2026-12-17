@@ -46,6 +46,9 @@ audio_slicing_vad:
   slicing_mode: omnivad_native
   omnivad_threshold: 0.35
   omnivad_max_audio_length: 10.0
+  omnivad_adaptive_cut_enabled: false
+  omnivad_adaptive_cut_max_audio_length: 14
+  omnivad_adaptive_cut_depth_db: 12
   omnivad_smooth_window_size: 5
   omnivad_pad_start_frame: 5
   omnivad_min_speech_frame: 8
@@ -152,6 +155,7 @@ translation:
   deduplicate_asr_overlap: true
   subtitle_assembler_enabled: true
   subtitle_assembler_wait_ms: 400
+  subtitle_assembler_skip_idle_wait: true
   subtitle_assembler_max_duration: 6.0
   subtitle_assembler_gap_threshold: 0.8
   ja_punct_enabled: true  # 安裝外掛後，僅用於本身不輸出標點的日文辨識模型

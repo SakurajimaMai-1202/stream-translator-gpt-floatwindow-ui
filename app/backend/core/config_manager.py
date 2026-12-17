@@ -294,6 +294,9 @@ class ConfigManager:
             'slicing_mode': 'omnivad_native',
             'omnivad_threshold': 0.35,
             'omnivad_max_audio_length': 10.0,
+            'omnivad_adaptive_cut_enabled': False,
+            'omnivad_adaptive_cut_max_audio_length': 14,
+            'omnivad_adaptive_cut_depth_db': 12,
             'omnivad_smooth_window_size': 5,
             'omnivad_pad_start_frame': 5,
             'omnivad_min_speech_frame': 8,
@@ -399,6 +402,7 @@ class ConfigManager:
             'deduplicate_asr_overlap': True,
             'subtitle_assembler_enabled': True,
             'subtitle_assembler_wait_ms': 400,
+            'subtitle_assembler_skip_idle_wait': True,
             'subtitle_assembler_max_duration': 6.0,
             'subtitle_assembler_gap_threshold': 0.8,
             'ja_punct_enabled': True,
@@ -1296,6 +1300,9 @@ class ConfigManager:
             'firered_vad_model_path': config.get('audio_slicing_vad', {}).get('firered_vad_model_path', ''),
             'slicing_mode': config.get('audio_slicing_vad', {}).get('slicing_mode', 'omnivad_native'),
             'omnivad_threshold': config.get('audio_slicing_vad', {}).get('omnivad_threshold', 0.35),
+            'omnivad_adaptive_cut_enabled': config.get('audio_slicing_vad', {}).get('omnivad_adaptive_cut_enabled', False),
+            'omnivad_adaptive_cut_max_audio_length': config.get('audio_slicing_vad', {}).get('omnivad_adaptive_cut_max_audio_length', 14),
+            'omnivad_adaptive_cut_depth_db': config.get('audio_slicing_vad', {}).get('omnivad_adaptive_cut_depth_db', 12),
             'omnivad_smooth_window_size': config.get('audio_slicing_vad', {}).get('omnivad_smooth_window_size', 5),
             'omnivad_pad_start_frame': config.get('audio_slicing_vad', {}).get('omnivad_pad_start_frame', 5),
             'omnivad_min_speech_frame': config.get('audio_slicing_vad', {}).get('omnivad_min_speech_frame', 8),
@@ -1495,6 +1502,7 @@ class ConfigManager:
             'disable_paired_subtitle_mode': not translation_config.get('paired_subtitle_mode', True),
             'disable_asr_overlap_deduplication': not translation_config.get('deduplicate_asr_overlap', True),
             'disable_subtitle_assembler': not translation_config.get('subtitle_assembler_enabled', True),
+            'disable_subtitle_assembler_skip_idle_wait': not translation_config.get('subtitle_assembler_skip_idle_wait', True),
             'subtitle_assembler_wait_ms': translation_config.get('subtitle_assembler_wait_ms', 400),
             'subtitle_assembler_max_duration': translation_config.get('subtitle_assembler_max_duration', 6.0),
             'subtitle_assembler_gap_threshold': translation_config.get('subtitle_assembler_gap_threshold', 0.8),
@@ -1748,6 +1756,13 @@ class ConfigManager:
                     or not math.isfinite(value) or value <= 0):
                 raise ConfigValidationError(f"{label}必須是大於 0 的數字")
         maximum = 'omnivad_max_audio_length' if native else 'max_audio_length'
+        if native and audio.get('vad_enabled', True) and audio.get('omnivad_adaptive_cut_enabled'):
+            cap = audio.get('omnivad_adaptive_cut_max_audio_length', 14)
+            depth = audio.get('omnivad_adaptive_cut_depth_db', 12)
+            if type(cap) not in (int, float) or not audio[maximum] < cap <= 30:
+                raise ConfigValidationError('強制切段上限須大於原生模式最大音訊長度，且不可超過 30 秒')
+            if type(depth) not in (int, float) or not 6 <= depth <= 24:
+                raise ConfigValidationError('音量降幅須介於 6 到 24 dB 之間')
         if audio['min_audio_length'] > audio[maximum]:
             raise ConfigValidationError(
                 f"最小音訊長度（{audio['min_audio_length']:g} 秒）不可大於"

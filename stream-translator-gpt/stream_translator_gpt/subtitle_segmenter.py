@@ -89,7 +89,14 @@ class _EmitStats:
     successful_merges: int = 0
 
 
+_CONTINUATION_BOUNDARIES = ('max_length', 'adaptive_pause')
+
+
 class SubtitleSegmenter(LoopWorkerBase):
+    activity = None
+    assembler_skip_idle_wait = True
+    min_next_audio_ms = 650
+
     def __init__(
         self,
         deduplicate_overlap: bool = True,
@@ -103,7 +110,13 @@ class SubtitleSegmenter(LoopWorkerBase):
         emits_punctuation: bool = True,
         filler_guard_enabled: bool = False,
         punctuator: object | None = None,
+        activity=None,
+        assembler_skip_idle_wait: bool = True,
+        min_next_audio_ms: float = 650,
     ):
+        self.activity = activity
+        self.assembler_skip_idle_wait = assembler_skip_idle_wait
+        self.min_next_audio_ms = min_next_audio_ms
         self._emit_count = 0
         self._emit_stats: defaultdict[str, _EmitStats] = defaultdict(_EmitStats)
         self.emits_punctuation = emits_punctuation
@@ -125,7 +138,7 @@ class SubtitleSegmenter(LoopWorkerBase):
     @staticmethod
     def _is_complete(task: TranslationTask) -> bool:
         text = str(task.transcript or "").strip()
-        if getattr(task, 'audio_boundary', None) == 'max_length':
+        if getattr(task, 'audio_boundary', None) in _CONTINUATION_BOUNDARIES:
             return False
         tail = re.sub(r'[。！？!?…．.」』”’）)\]]+$', '', text)
         if _JAPANESE_RE.search(tail) and _DEPENDENT_JAPANESE_TAIL_RE.search(tail):
@@ -136,7 +149,7 @@ class SubtitleSegmenter(LoopWorkerBase):
         if self.emits_punctuation:
             return self._is_complete(task)
         tail = re.sub(r'[。！？!?…．.」』”’）)\]]+$', '', str(task.transcript or '').strip())
-        return getattr(task, 'audio_boundary', None) != 'max_length' and not _CONTINUATION_RE.search(tail)
+        return getattr(task, 'audio_boundary', None) not in _CONTINUATION_BOUNDARIES and not _CONTINUATION_RE.search(tail)
 
     def _prepare(self, task: TranslationTask) -> TranslationTask | None:
         if task.latency_trace.assembler_received_at is None:
@@ -175,7 +188,8 @@ class SubtitleSegmenter(LoopWorkerBase):
         tail = re.sub(r'[。！？!?…．.」』”’）)\]]+$', '', str(left or '').strip())
         if self.emits_punctuation and _JAPANESE_RE.search(tail) and _DEPENDENT_JAPANESE_TAIL_RE.search(tail):
             left = tail
-        if not self.emits_punctuation and self.punctuator is None and first.audio_boundary != "max_length":
+        if (not self.emits_punctuation and self.punctuator is None
+                and getattr(first, 'audio_boundary', None) not in _CONTINUATION_BOUNDARIES):
             left = left.rstrip()
             seam = left[-1:] + second.transcript.lstrip()[:1]
             if re.fullmatch(r"[\u3040-\u30ff\u3400-\u9fff]{2}", seam) and seam.isalpha():
@@ -277,6 +291,13 @@ class SubtitleSegmenter(LoopWorkerBase):
 
                 remaining = max(0.0, self.assembler_wait_seconds -
                                 (time.perf_counter() - pending.latency_trace.assembler_received_at))
+                # Check completed results last so an ASR handoff cannot hide a merge.
+                if (remaining > 0 and self.assembler_skip_idle_wait and self.activity is not None
+                        and self.assembler_wait_seconds * 1000 < self.min_next_audio_ms
+                        and self.activity.is_idle() and input_queue.empty()):
+                    self._emit(pending, output_queue, 'idle')
+                    pending = None
+                    continue
                 wait_started = time.perf_counter()
                 try:
                     task = input_queue.get(timeout=remaining)

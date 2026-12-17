@@ -1,3 +1,4 @@
+import queue
 from types import SimpleNamespace
 
 import numpy as np
@@ -20,6 +21,99 @@ def slicer(monkeypatch):
         prefix_retention_length=0.25, vad_threshold=0.5, dynamic_vad_threshold=False,
         slicing_mode='omnivad_native',
     )
+
+
+def long_slicer(monkeypatch, enabled=True, mode='omnivad_native'):
+    vad = SimpleNamespace(process_native_events=lambda audio: [(audio, vad.event)],
+                          get_speech_prob=lambda audio: 1.0)
+    monkeypatch.setattr(audio_slicer, 'create_vad_adapter', lambda *args: vad)
+    return audio_slicer.AudioSlicer(
+        0.7, 10, 3, 0.5, False, 0.25, 0.35, False, slicing_mode=mode,
+        omnivad_adaptive_cut_enabled=enabled,
+    )
+
+
+def test_adaptive_pause_preserves_samples_timeline_and_energy(monkeypatch):
+    slicer = long_slicer(monkeypatch)
+    sr = audio_slicer.SAMPLE_RATE
+    signal = np.sin(2 * np.pi * 440 * np.arange(12 * sr) / sr).astype(np.float32)
+    signal[11 * sr:11 * sr + 12 * FRAME] *= 0.15
+    segments = []
+    for i, frame in enumerate(signal.reshape(-1, FRAME)):
+        slicer.vad.event = SimpleNamespace(is_speech_start=i == 0, is_speech=True, is_speech_end=i == 1199)
+        slicer.put(frame)
+        if slicer.should_slice():
+            audio, interval = slicer.slice()
+            assert slicer.last_speech_rms == pytest.approx(np.sqrt(np.mean(audio.astype(float) ** 2)))
+            assert slicer.last_latency_trace.audio_duration_ms == pytest.approx(len(audio) / sr * 1000)
+            if not segments:
+                assert slicer.last_slice_boundary == 'adaptive_pause'
+                assert slicer.last_slice_second == pytest.approx(11.052)
+                assert slicer.prefix_audio_buffer == []
+                assert len(slicer.audio_buffer[0]) == int(0.048 * sr)
+                retained = signal[len(audio):(i + 1) * FRAME]
+                assert slicer._speech_sample_count == len(retained)
+                assert slicer._speech_sq_sum == pytest.approx(np.sum(retained.astype(float) ** 2))
+                assert slicer._native_active and slicer.speech_count
+            else:
+                trace = slicer.last_latency_trace
+                assert trace.capture_started_at <= trace.first_speech_at <= trace.last_speech_at <= trace.slice_emitted_at
+            segments.append((audio, interval))
+    (head, first), (tail, second) = segments
+    np.testing.assert_array_equal(np.concatenate([head, tail]), signal)
+    assert first == pytest.approx((0, len(head) / sr))
+    assert second == pytest.approx((first[1], 12))
+
+
+@pytest.mark.parametrize('gap,extra', [(False, 0), (True, 0), (False, 1)])
+def test_adaptive_tail_at_stream_boundary(monkeypatch, gap, extra):
+    slicer = long_slicer(monkeypatch)
+    incoming, outgoing = queue.SimpleQueue(), queue.SimpleQueue()
+    slicer.vad.process_native_events = lambda audio: [
+        (audio, SimpleNamespace(is_speech_start=not slicer._native_active, is_speech=True, is_speech_end=False))
+    ]
+    slicer.vad.take_pending_audio = lambda: np.ones(extra, dtype=np.float32)
+    def reset_states():
+        assert not slicer.audio_buffer  # GAP discarded the tail before EOF.
+
+    slicer.vad.reset_states = reset_states
+    for i in range(1110):
+        incoming.put(np.full(FRAME, 0.5 if i < 1100 else 0.001, dtype=np.float32))
+    if gap:
+        # Short tails are deliberately discarded across transport gaps.
+        incoming.put(audio_slicer.AUDIO_STREAM_GAP)
+    incoming.put(None)
+    slicer.loop(incoming, outgoing)
+    assert outgoing.get_nowait().audio_boundary == 'adaptive_pause'
+    if extra:
+        continuation = outgoing.get_nowait()
+        assert len(continuation.audio) == int(0.048 * audio_slicer.SAMPLE_RATE) + extra
+        trace = continuation.latency_trace
+        assert trace.capture_started_at <= trace.first_speech_at <= trace.last_speech_at <= trace.slice_emitted_at
+    assert outgoing.get_nowait() is None
+    assert not slicer.audio_buffer
+
+
+@pytest.mark.parametrize('enabled,frames', [(True, 1400), (False, 1001)])
+def test_native_hard_limit_preserves_prefix(monkeypatch, enabled, frames):
+    slicer = long_slicer(monkeypatch, enabled)
+    for i in range(frames):
+        slicer.vad.event = SimpleNamespace(is_speech_start=i == 0, is_speech=True, is_speech_end=False)
+        slicer.put(np.full(FRAME, 0.5, dtype=np.float32))
+        assert slicer.should_slice() == (i == frames - 1)
+    _, interval = slicer.slice()
+    assert interval == pytest.approx((0, frames / 100))
+    assert slicer.last_slice_boundary == 'max_length'
+    assert len(np.concatenate(slicer.prefix_audio_buffer)) == PREFIX
+
+
+def test_legacy_ignores_adaptive_cut(monkeypatch):
+    slicer = long_slicer(monkeypatch, mode='legacy')
+    for _ in range(int(10 / audio_slicer.FRAME_DURATION)):
+        slicer.put(np.ones(512, dtype=np.float32))
+        assert not slicer.should_slice()
+    slicer.put(np.ones(512, dtype=np.float32))
+    assert slicer.should_slice()
 
 
 def feed(slicer, marker, frames, *, speech=False):

@@ -216,6 +216,33 @@ class TranslationTask:
 class ObservableTaskQueue(queue.Queue):
     """Task queue exposing numeric backlog only, never audio or transcript content."""
 
+    def __init__(self, maxsize=0, *, audio_source=None):
+        super().__init__(maxsize)
+        self._audio_source = audio_source
+        self._speech_pending = False
+        self._in_flight = False
+
+    def set_speech_pending(self, pending):
+        with self.mutex:
+            self._speech_pending = pending
+
+    def _get(self):
+        # Queue.get holds the mutex across dequeue and the single worker handoff.
+        task = super()._get()
+        self._in_flight = task is not None
+        return task
+
+    def finish_asr(self, results=None, task=None):
+        with self.mutex:
+            if results is not None:
+                results.put(task)  # unbounded SimpleQueue
+            self._in_flight = False
+
+    def is_idle(self):
+        with self.mutex:
+            return not (self._speech_pending or self.queue or self._in_flight
+                        or (self._audio_source is not None and not self._audio_source.empty()))
+
     def snapshot(self) -> dict[str, float | int]:
         now = time.perf_counter()
         with self.mutex:

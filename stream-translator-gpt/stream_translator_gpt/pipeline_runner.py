@@ -87,6 +87,9 @@ def create_slicer(options: dict):
         omnivad_max_speech_frame=options.get("omnivad_max_speech_frame", 2000),
         omnivad_min_silence_frame=options.get("omnivad_min_silence_frame", 20),
         omnivad_threshold=options.get("omnivad_threshold", 0.35),
+        omnivad_adaptive_cut_enabled=options.get("omnivad_adaptive_cut_enabled", False),
+        omnivad_adaptive_cut_max_audio_length=options.get("omnivad_adaptive_cut_max_audio_length", 14),
+        omnivad_adaptive_cut_depth_db=options.get("omnivad_adaptive_cut_depth_db", 12),
         native_short_segment_target=native_short_segment_target(options.get('use_qwen3_asr'), options.get('language')),
         preprocessor=build_audio_preprocessor(
             enabled=bool(options.get("audio_preprocess")),
@@ -265,7 +268,13 @@ def create_subtitle_segmenter(options: dict, *, segmenter_cls=SubtitleSegmenter)
         elif requested_dir:
             print(f"[WARNING] Japanese punctuation model directory {requested_dir!s} is missing required files.",
                   file=sys.stderr)
-    return segmenter_cls(
+    native_vad = not options.get("disable_vad") and options.get("slicing_mode", "omnivad_native") == "omnivad_native"
+    bound_ms = 0
+    if native_vad:
+        # Standby pre-roll already counts toward the minimum slice duration.
+        new_audio = max(0, options.get("min_audio_length", 0.7) - options.get("prefix_retention_length", 0.25))
+        bound_ms = new_audio * 1000 + options.get("omnivad_min_silence_frame", 20) * 10
+    segmenter = segmenter_cls(
         emits_punctuation=emits,
         filler_guard_enabled=not emits and not options.get("disable_ja_filler_guard", False),
         punctuator=punctuator,
@@ -277,6 +286,11 @@ def create_subtitle_segmenter(options: dict, *, segmenter_cls=SubtitleSegmenter)
         print_result=not bool(options.get("hide_transcribe_result")),
         output_timestamps=bool(options.get("output_timestamps")),
     )
+    if hasattr(segmenter, "assembler_skip_idle_wait"):
+        segmenter.assembler_skip_idle_wait = native_vad and not options.get("disable_subtitle_assembler_skip_idle_wait", False)
+    if hasattr(segmenter, "min_next_audio_ms"):
+        segmenter.min_next_audio_ms = bound_ms
+    return segmenter
 
 
 def run_inprocess_pipeline(url: str,
@@ -300,7 +314,7 @@ def run_inprocess_pipeline(url: str,
                     google_base_url=options.get("google_base_url"))
 
     getter_to_slicer_queue = AudioSourceQueue()
-    slicer_to_transcriber_queue = ObservableTaskQueue()
+    slicer_to_transcriber_queue = ObservableTaskQueue(audio_source=getter_to_slicer_queue)
     transcriber_to_segmenter_queue = queue.SimpleQueue()
     segmenter_to_translator_queue = queue.SimpleQueue()
     translator_to_exporter_queue = queue.SimpleQueue() if options.get("translation_prompt") else segmenter_to_translator_queue
@@ -316,6 +330,8 @@ def run_inprocess_pipeline(url: str,
     if translator is not None:
         translator.llm_client.reset_context()
     segmenter = create_subtitle_segmenter(options)
+    if hasattr(segmenter, "activity"):
+        segmenter.activity = slicer_to_transcriber_queue
     # The segmenter decides which ASR results actually enter translation.
     # Printing earlier leaves untranslated rows behind for discarded overlaps.
     transcriber.print_result = False

@@ -71,11 +71,21 @@ def test_wait_preserved_when_idle_shortcut_unavailable(state):
 
 
 @pytest.mark.parametrize("options,wait_ms,queued,skip", [
-    ({}, 649, False, True),
-    ({}, 650, False, False),
-    ({}, 651, False, False),
-    ({"prefix_retention_length": 0.8}, 199, False, True),
-    ({"prefix_retention_length": 0.8}, 200, False, False),
+    ({}, 200, False, True),
+    ({}, 317, False, True),
+    ({}, 318, False, False),  # 450 - 100 - 32
+    ({"device_recording_interval": 0.25}, 200, False, False),
+    ({"url": "loopback"}, 200, False, True),
+    ({"url": "file.wav", "loopback": True}, 200, False, True),
+    ({"url": "process_audio"}, 200, False, True),
+    ({"url": "process_audio"}, 317, False, True),
+    ({"url": "process_audio"}, 318, False, False),
+    ({"url": "https://example.com/live"}, 200, False, False),
+    ({"url": "file.wav"}, 200, False, False),
+    ({"url": "file.wav", "realtime_processing": True}, 200, False, True),
+    ({"url": "https://example.com/live", "realtime_processing": True}, 200, False, True),
+    ({"prefix_retention_length": 0.8}, 147, False, True),
+    ({"prefix_retention_length": 0.8}, 148, False, False),  # (8 + 20) * 10 - 100 - 32
     ({"slicing_mode": "legacy"}, 100, False, False),
     ({"disable_vad": True}, 100, False, False),
     ({}, 100, True, False),
@@ -88,7 +98,7 @@ def test_pipeline_idle_wait_bound(options, wait_ms, queued, skip):
     if queued:
         source.put(np.zeros(512, dtype=np.float32))
     segmenter = create_subtitle_segmenter(dict(
-        slicing_mode="omnivad_native", min_audio_length=0.7, prefix_retention_length=0.25,
+        url="device", slicing_mode="omnivad_native", min_audio_length=0.7, prefix_retention_length=0.25,
         omnivad_min_silence_frame=20, subtitle_assembler_wait_ms=wait_ms,
         asr_emits_punctuation=True,
     ) | options)
@@ -114,13 +124,20 @@ def test_asr_exception_releases_in_flight():
 
 
 def test_completed_asr_result_is_merged_even_if_upstream_idle():
+    from stream_translator_gpt.audio_transcriber import AudioTranscriber
+
+    class CompletedTranscriber(AudioTranscriber):
+        def transcribe(self, audio, initial_prompt=None):
+            return "続きです。", []
+
     activity = ObservableTaskQueue()
     incoming, outgoing = queue.SimpleQueue(), queue.SimpleQueue()
     first = task("まだ")
     incoming.put(first)
-    activity.put(task("続きです。", start=1))
-    activity.finish_asr(incoming, activity.get_nowait())
-    incoming.put(None)
+    activity.put(task("", start=1))
+    activity.put(None)
+    CompletedTranscriber().loop(activity, incoming)
+    assert activity.is_idle()
     SubtitleSegmenter(activity=activity).loop(incoming, outgoing)
     assert outgoing.get_nowait().transcript == "まだ続きです。"
     assert outgoing.get_nowait() is None

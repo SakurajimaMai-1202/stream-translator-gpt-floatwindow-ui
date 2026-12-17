@@ -95,7 +95,7 @@ _CONTINUATION_BOUNDARIES = ('max_length', 'adaptive_pause')
 class SubtitleSegmenter(LoopWorkerBase):
     activity = None
     assembler_skip_idle_wait = True
-    min_next_audio_ms = 650
+    min_next_audio_ms = 450
 
     def __init__(
         self,
@@ -112,7 +112,7 @@ class SubtitleSegmenter(LoopWorkerBase):
         punctuator: object | None = None,
         activity=None,
         assembler_skip_idle_wait: bool = True,
-        min_next_audio_ms: float = 650,
+        min_next_audio_ms: float = 450,
     ):
         self.activity = activity
         self.assembler_skip_idle_wait = assembler_skip_idle_wait

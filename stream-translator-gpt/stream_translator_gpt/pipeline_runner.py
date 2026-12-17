@@ -8,7 +8,7 @@ from .audio_getter import StreamAudioGetter, LocalFileAudioGetter, DeviceAudioGe
 from .process_audio_capture import ProcessAudioGetter
 from .audio_slicer import AudioSlicer
 from .audio_preprocessor import build_audio_preprocessor
-from .common import AudioSourceQueue, ClientPool, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors
+from .common import AudioSourceQueue, ClientPool, FRAME_DURATION, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors
 from .result_exporter import ResultExporter
 from .ja_punctuator import JA_PUNCT_ENV_VAR, JapanesePunctuator, resolve_ja_punct_model_dir, should_preload_ja_punct
 from .subtitle_segmenter import SubtitleSegmenter, model_emits_punctuation
@@ -43,23 +43,25 @@ def create_audio_getter(url: str, options: dict):
     if options.get("loopback") or url.lower() == "loopback":
         return DeviceAudioGetter(
             device_index=options.get("device_index"),
-            recording_interval=options.get("device_recording_interval"),
+            recording_interval=options.get("device_recording_interval", 0.1),
             use_loopback=True,
         )
     if url.lower() == "device":
         return DeviceAudioGetter(
             device_index=options.get("device_index"),
-            recording_interval=options.get("device_recording_interval"),
+            recording_interval=options.get("device_recording_interval", 0.1),
             use_loopback=False,
         )
+    throttle = options.get("realtime_processing", False)
     if is_url(url):
         return StreamAudioGetter(
+            realtime_throttle=throttle,
             url=url,
             format=options.get("format"),
             cookies=options.get("cookies"),
             proxy=options.get("input_proxy"),
         )
-    return LocalFileAudioGetter(file_path=url)
+    return LocalFileAudioGetter(file_path=url, realtime_throttle=throttle)
 
 
 def native_short_segment_target(use_qwen3_asr: bool, language: str | None) -> float:
@@ -269,11 +271,23 @@ def create_subtitle_segmenter(options: dict, *, segmenter_cls=SubtitleSegmenter)
             print(f"[WARNING] Japanese punctuation model directory {requested_dir!s} is missing required files.",
                   file=sys.stderr)
     native_vad = not options.get("disable_vad") and options.get("slicing_mode", "omnivad_native") == "omnivad_native"
+    source = options.get("url", "").lower()
+    chunk = None
+    if options.get("loopback") or source in ("device", "loopback"):
+        chunk = options.get("device_recording_interval", 0.1)
+    elif source == "process_audio":
+        # NativeCapture.read returns up to 100 ms (48 kHz stereo buffer of 9600 floats).
+        chunk = 0.1
+    elif options.get("realtime_processing"):
+        # Throttled readers deliver 512 samples per chunk.
+        chunk = FRAME_DURATION
     bound_ms = 0
-    if native_vad:
-        # Standby pre-roll already counts toward the minimum slice duration.
-        new_audio = max(0, options.get("min_audio_length", 0.7) - options.get("prefix_retention_length", 0.25))
-        bound_ms = new_audio * 1000 + options.get("omnivad_min_silence_frame", 20) * 10
+    if native_vad and chunk is not None:
+        # End silence is already part of the minimum buffered duration.
+        new_ms = options.get("min_audio_length", 0.7) * 1000 - options.get("prefix_retention_length", 0.25) * 1000
+        vad_ms = (options.get("omnivad_min_speech_frame", 8) + options.get("omnivad_min_silence_frame", 20)) * 10
+        # A capture chunk and a slicer frame may already be in progress.
+        bound_ms = max(new_ms, vad_ms) - chunk * 1000 - FRAME_DURATION * 1000
     segmenter = segmenter_cls(
         emits_punctuation=emits,
         filler_guard_enabled=not emits and not options.get("disable_ja_filler_guard", False),
@@ -287,7 +301,7 @@ def create_subtitle_segmenter(options: dict, *, segmenter_cls=SubtitleSegmenter)
         output_timestamps=bool(options.get("output_timestamps")),
     )
     if hasattr(segmenter, "assembler_skip_idle_wait"):
-        segmenter.assembler_skip_idle_wait = native_vad and not options.get("disable_subtitle_assembler_skip_idle_wait", False)
+        segmenter.assembler_skip_idle_wait = bound_ms > 0 and not options.get("disable_subtitle_assembler_skip_idle_wait", False)
     if hasattr(segmenter, "min_next_audio_ms"):
         segmenter.min_next_audio_ms = bound_ms
     return segmenter
@@ -329,7 +343,7 @@ def run_inprocess_pipeline(url: str,
     # Each invocation owns one source/session; reset before any worker starts.
     if translator is not None:
         translator.llm_client.reset_context()
-    segmenter = create_subtitle_segmenter(options)
+    segmenter = create_subtitle_segmenter(dict(options, url=url))
     if hasattr(segmenter, "activity"):
         segmenter.activity = slicer_to_transcriber_queue
     # The segmenter decides which ASR results actually enter translation.

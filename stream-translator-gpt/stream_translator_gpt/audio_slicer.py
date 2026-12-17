@@ -20,6 +20,7 @@ if torch is not None:
 warnings.filterwarnings('ignore')
 
 FIRERED_FRAME_LENGTH = 160
+ADAPTIVE_TAIL_SAMPLES = int(0.048 * SAMPLE_RATE)
 
 
 def _init_jit_model(model_path: str, device=None):
@@ -413,7 +414,7 @@ class AudioSlicer(LoopWorkerBase):
         if self._adaptive_cut:
             self._adaptive_cut = False
             self.last_slice_boundary = 'adaptive_pause'
-            tail_count = int(0.048 * SAMPLE_RATE)
+            tail_count = ADAPTIVE_TAIL_SAMPLES
             self.audio_buffer = [concatenate_audio[-tail_count:].copy()]
             concatenate_audio = concatenate_audio[:-tail_count]
             # Only VAD-positive samples contributed to speech RMS.
@@ -499,14 +500,15 @@ class AudioSlicer(LoopWorkerBase):
         def flush_buffer(*, eof: bool) -> None:
             if self.slicing_mode == 'omnivad_native':
                 pending = self.vad.take_pending_audio()
+                # Check the seeded tail before appending the partial VAD frame.
+                if (eof and self.last_slice_boundary == 'adaptive_pause'
+                        and len(self.audio_buffer) == 1
+                        and len(self.audio_buffer[0]) + len(pending) < ADAPTIVE_TAIL_SAMPLES + FIRERED_FRAME_LENGTH):
+                    self.audio_buffer.clear()
+                    return
                 if len(pending):
                     self.audio_buffer.append(pending)
                     self._native_total_samples += len(pending)
-                if eof and self.last_slice_boundary == 'adaptive_pause' and len(self.audio_buffer) == 1:
-                    # The cut seeds one tail frame. Any new audio, even VAD residue,
-                    # appends another frame and must still be flushed.
-                    self.audio_buffer.clear()
-                    return
             if (self.speech_count > 0 and any(len(frame) for frame in self.audio_buffer)
                     and (eof or self._buffer_duration() >= self.min_audio_length)):
                 emit_slice()

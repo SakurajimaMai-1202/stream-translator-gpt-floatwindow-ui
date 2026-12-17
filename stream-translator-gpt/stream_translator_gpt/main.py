@@ -563,7 +563,7 @@ def main(url, **kwargs):
             if isinstance(audio_getter, ProcessAudioGetter):
                 audio_getter.close()
             raise
-        segmenter = create_subtitle_segmenter(kwargs, segmenter_cls=SubtitleSegmenter)
+        segmenter = create_subtitle_segmenter(dict(kwargs, url=url), segmenter_cls=SubtitleSegmenter)
         if hasattr(segmenter, "activity"):
             segmenter.activity = slicer_to_transcriber_queue
 

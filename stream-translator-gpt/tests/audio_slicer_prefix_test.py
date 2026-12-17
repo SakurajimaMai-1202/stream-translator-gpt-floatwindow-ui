@@ -65,8 +65,37 @@ def test_adaptive_pause_preserves_samples_timeline_and_energy(monkeypatch):
     assert second == pytest.approx((first[1], 12))
 
 
-@pytest.mark.parametrize('gap,extra', [(False, 0), (True, 0), (False, 1)])
-def test_adaptive_tail_at_stream_boundary(monkeypatch, gap, extra):
+def test_native_first_slice_after_idle(monkeypatch):
+    slicer = long_slicer(monkeypatch)
+    silence = np.zeros(FRAME, dtype=np.float32)
+    slicer.vad.event = None
+    for _ in range(100):
+        slicer.put(silence)
+        assert not slicer.should_slice()
+    assert not slicer.speech_count
+    assert sum(map(len, slicer.audio_buffer)) == PREFIX
+
+    # A short utterance ends after 8 speech and 20 silent frames. The
+    # remaining silence fills the buffer to 700 ms including pre-roll.
+    for i in range(1, 51):
+        slicer.vad.event = SimpleNamespace(
+            is_speech_start=i == 1, is_speech=i <= 8, is_speech_end=i == 28,
+        )
+        slicer.put(np.ones_like(silence) if i <= 8 else silence)
+        if slicer.should_slice():
+            audio, _ = slicer.slice()
+            assert i * FRAME * 1000 / audio_slicer.SAMPLE_RATE == 450
+            assert len(audio) == PREFIX + i * FRAME
+            break
+    else:
+        pytest.fail("No slice after 500 ms of new audio")
+
+
+@pytest.mark.parametrize('gap,extra,new_frame', [
+    (False, 0, False), (True, 0, False), (True, 1, False),
+    (False, 1, False), (False, FRAME - 1, False), (False, 1, True),
+])
+def test_adaptive_tail_at_stream_boundary(monkeypatch, gap, extra, new_frame):
     slicer = long_slicer(monkeypatch)
     incoming, outgoing = queue.SimpleQueue(), queue.SimpleQueue()
     slicer.vad.process_native_events = lambda audio: [
@@ -77,7 +106,7 @@ def test_adaptive_tail_at_stream_boundary(monkeypatch, gap, extra):
         assert not slicer.audio_buffer  # GAP discarded the tail before EOF.
 
     slicer.vad.reset_states = reset_states
-    for i in range(1110):
+    for i in range(1110 + int(new_frame)):
         incoming.put(np.full(FRAME, 0.5 if i < 1100 else 0.001, dtype=np.float32))
     if gap:
         # Short tails are deliberately discarded across transport gaps.
@@ -85,9 +114,9 @@ def test_adaptive_tail_at_stream_boundary(monkeypatch, gap, extra):
     incoming.put(None)
     slicer.loop(incoming, outgoing)
     assert outgoing.get_nowait().audio_boundary == 'adaptive_pause'
-    if extra:
+    if new_frame:
         continuation = outgoing.get_nowait()
-        assert len(continuation.audio) == int(0.048 * audio_slicer.SAMPLE_RATE) + extra
+        assert len(continuation.audio) == int(0.048 * audio_slicer.SAMPLE_RATE) + FRAME + extra
         trace = continuation.latency_trace
         assert trace.capture_started_at <= trace.first_speech_at <= trace.last_speech_at <= trace.slice_emitted_at
     assert outgoing.get_nowait() is None

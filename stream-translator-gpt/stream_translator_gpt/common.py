@@ -1,3 +1,4 @@
+import atexit
 import os
 import re
 import threading
@@ -60,7 +61,95 @@ WARNING = f'{YELLOW}[WARNING]{ENDC} '
 ERROR = f'{RED}[ERROR]{ENDC} '
 
 
+_stdio_lock = threading.RLock()
+_event_stdout = None
+
+
+class _LineAtomicStream:
+    """Keep print's separate text and newline writes together across threads."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._lock = threading.RLock()
+        self._pending = {}
+        atexit.register(self._drain)
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._stream, name)
+
+    def write(self, text):
+        with self._lock:
+            if self._stream.closed:
+                raise ValueError("I/O operation on closed file")
+            thread = threading.get_ident()
+            combined = self._pending.pop(thread, "") + text
+            end = combined.rfind("\n") + 1
+            if len(combined) - end > 64 * 1024:
+                end = len(combined)
+            if end:
+                self._stream.write(combined[:end])
+            if end < len(combined):
+                self._pending[thread] = combined[end:]
+            return len(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        with self._lock:
+            pending = self._pending.pop(threading.get_ident(), "")
+            if pending:
+                self._stream.write(pending)
+            self._stream.flush()
+
+    def _drain(self):
+        with self._lock:
+            pending = list(self._pending.values())
+            self._pending.clear()
+            if pending and not self._stream.closed:
+                self._stream.write("".join(text if text.endswith("\n") else text + "\n"
+                                           for text in pending))
+                self._stream.flush()
+
+    def close(self):
+        with self._lock:
+            try:
+                self._drain()
+            finally:
+                atexit.unregister(self._drain)
+                self._stream.close()
+
+    def __enter__(self):
+        if self._stream.closed:
+            raise ValueError("I/O operation on closed file")
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+
+
+def event_stdout():
+    import sys
+    return _event_stdout if _event_stdout is not None else sys.stdout
+
+
 def configure_utf8_stdio() -> None:
+    global _event_stdout
+    import sys
+    with _stdio_lock:
+        _configure_windows_stdio()
+        for name in ("stdout", "stderr"):
+            stream = getattr(sys, name)
+            if stream is not None and not isinstance(stream, _LineAtomicStream):
+                setattr(sys, name, _LineAtomicStream(stream))
+        if isinstance(sys.stdout, _LineAtomicStream):
+            _event_stdout = sys.stdout
+
+
+def _configure_windows_stdio() -> None:
     """Keep Windows worker-thread output from crashing on non-CP950 text."""
     if os.name != "nt":
         return
@@ -70,6 +159,8 @@ def configure_utf8_stdio() -> None:
     import sys
     for stream_name in ("stdout", "stderr"):
         stream = getattr(sys, stream_name)
+        if isinstance(stream, _LineAtomicStream):
+            continue
         try:
             stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
             continue

@@ -8,7 +8,7 @@ from .audio_getter import StreamAudioGetter, LocalFileAudioGetter, DeviceAudioGe
 from .process_audio_capture import ProcessAudioGetter
 from .audio_slicer import AudioSlicer
 from .audio_preprocessor import build_audio_preprocessor
-from .common import AudioSourceQueue, ClientPool, FRAME_DURATION, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors
+from .common import AudioSourceQueue, ClientPool, FRAME_DURATION, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, configure_utf8_stdio
 from .result_exporter import ResultExporter
 from .ja_punctuator import JA_PUNCT_ENV_VAR, JapanesePunctuator, resolve_ja_punct_model_dir, should_preload_ja_punct
 from .subtitle_segmenter import SubtitleSegmenter, model_emits_punctuation
@@ -313,6 +313,7 @@ def run_inprocess_pipeline(url: str,
                            controller: PipelineController | None = None,
                            subtitle_share_push_url: str | None = None,
                            subtitle_share_token: str | None = None) -> int:
+    configure_utf8_stdio()
     if options.get("proxy"):
         proxy = options.get("proxy")
         os.environ["http_proxy"] = proxy

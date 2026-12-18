@@ -168,13 +168,43 @@ def _diagnostic_status(line, recent, now, cmd):
     return {"type": "status", "data": {"message": message, "level": level}}
 
 
-def _parse_structured_subtitle_event(line: str) -> Optional[Dict[str, Any]]:
-    if not line.startswith(_SUBTITLE_EVENT_PREFIX):
+def _parse_structured_subtitle_event(line: str, *, with_end=False):
+    start = line.find(_SUBTITLE_EVENT_PREFIX)
+    if start < 0:
         return None
-    payload = json.loads(line[len(_SUBTITLE_EVENT_PREFIX):])
+    start += len(_SUBTITLE_EVENT_PREFIX)
+    while start < len(line) and line[start].isspace():
+        start += 1
+    payload, end = json.JSONDecoder().raw_decode(line, start)
     if not isinstance(payload, dict):
         raise ValueError("subtitle event payload must be an object")
-    return payload
+    return (payload, end) if with_end else payload
+
+
+def _split_stdout_line(line: str):
+    """Yield ordinary text and decoded events in wire order. None resets traceback state."""
+    if _SUBTITLE_EVENT_PREFIX not in line:
+        yield line
+        return
+    while (start := line.find(_SUBTITLE_EVENT_PREFIX)) >= 0:
+        before, line = line[:start], line[start:]
+        if before.strip():
+            yield before
+        try:
+            payload, end = _parse_structured_subtitle_event(line, with_end=True)
+        except ValueError as exc:
+            logger.warning(f"Invalid structured subtitle event: {exc}")
+            yield None
+            # Skip the malformed payload but allow a later event to recover.
+            next_event = line.find(_SUBTITLE_EVENT_PREFIX, len(_SUBTITLE_EVENT_PREFIX))
+            if next_event < 0:
+                return
+            line = line[next_event:]
+        else:
+            yield payload
+            line = line[end:]
+    if line.strip():
+        yield line
 
 
 def _extract_latency_metrics(line: str) -> tuple[str, Dict[str, float]]:
@@ -1063,23 +1093,40 @@ class TranslationContext:
                 structured_timestamps = {}
                 stdout_traceback = 0
                 hide_transcribe_result = self.config.get('output_notification', {}).get('hide_transcribe_result', False)
-                try:
+
+                def stdout_pieces():
                     for line in self.process.stdout:
                         if self.stop_requested:
                             break
-                        
                         line = line.rstrip("\r\n")
                         if not line.strip():
+                            yield None, False
+                            continue
+                        is_translation = '\033[1m' in line
+                        clean_line = re.sub(r'\x1b\[[0-9;]*m', '', line)
+                        if _SUBTITLE_EVENT_PREFIX in clean_line:
+                            for piece in _split_stdout_line(clean_line):
+                                yield piece, is_translation
+                        else:
+                            yield clean_line, is_translation
+
+                try:
+                    for clean_line, is_translation in stdout_pieces():
+                        if clean_line is None:
                             stdout_traceback = 0
                             continue
-                        
-                        # 檢查是否為翻譯行 (result_exporter.py 會加上 \x1b[1m BOLD)
-                        is_translation = '\033[1m' in line or '\x1b[1m' in line
-                        
-                        # 移除 ANSI 顏色碼
-                        clean_line = re.sub(r'\x1b\[[0-9;]*m', '', line)
+                        if isinstance(clean_line, dict):
+                            stdout_traceback = 0
+                            data = clean_line
+                            timestamp = str(data.get("timestamp") or "")
+                            if timestamp:
+                                structured_timestamps[timestamp] = time.time()
+                            logger.debug(f"[Subtitle JSON] Emit segment={data.get('segment_id')}")
+                            self._broadcast({"type": "subtitle", "data": data})
+                            continue
+
                         safe_clean_line = _redact_engine_output(clean_line, command_secrets)
-                        if clean_line.startswith((_SUBTITLE_EVENT_PREFIX, '[INFO]', '[WARNING]', '[ERROR]', '[DEBUG]')):
+                        if clean_line.startswith(('[INFO]', '[WARNING]', '[ERROR]', '[DEBUG]')):
                             stdout_traceback = 0
                         elif stdout_traceback or clean_line.startswith((
                             "Traceback (most recent call last):",
@@ -1111,18 +1158,6 @@ class TranslationContext:
                             if _ASR_READY_EVENT in clean_line:
                                 continue
 
-                        if clean_line.startswith(_SUBTITLE_EVENT_PREFIX):
-                            try:
-                                data = _parse_structured_subtitle_event(clean_line)
-                                timestamp = str(data.get("timestamp") or "")
-                                if timestamp:
-                                    structured_timestamps[timestamp] = time.time()
-                                logger.debug(f"[Subtitle JSON] Emit segment={data.get('segment_id')}")
-                                self._broadcast({"type": "subtitle", "data": data})
-                            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                                logger.warning(f"Invalid structured subtitle event: {exc}")
-                            continue
-
                         clean_line, latency_metrics = _extract_latency_metrics(clean_line)
                         
                         diagnostic = _diagnostic_status(safe_clean_line, diagnostic_messages, time.monotonic(), cmd)
@@ -1132,6 +1167,8 @@ class TranslationContext:
 
                         # 處理並過濾日誌行
                         if any(marker in clean_line for marker in ['[INFO]', '[ERROR]', '[WARNING]', '[DEBUG]']):
+                            if clean_line.startswith('[DEBUG]'):
+                                _log_engine_output("debug", clean_line, command_secrets, "[STDOUT] ")
                             if '[INFO]' in clean_line:
                                 msg = safe_clean_line.replace('[INFO]', '').strip()
                                 # 篩選出載入與就緒相關的重要狀態日誌，並廣播給前端

@@ -8,7 +8,7 @@ from urllib.parse import urlencode, urlparse, urlunparse
 
 import requests
 
-from .common import TranslationTask, LoopWorkerBase, sec2str, start_daemon_thread, BOLD, ENDC, WARNING
+from .common import TranslationTask, LoopWorkerBase, sec2str, start_daemon_thread, BOLD, ENDC, WARNING, event_stdout
 from .subtitle_sharing import format_srt_timestamp
 from .latency_stats import LatencyWindow
 
@@ -341,14 +341,14 @@ class ResultExporter(LoopWorkerBase):
                 elif task.translation_failed:
                     subtitle_event_data["translation_status"] = "failed"
             if self.emit_json_events:
-                print(
-                    SUBTITLE_EVENT_PREFIX + json.dumps(
-                        subtitle_event_data,
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    ),
-                    flush=True,
+                line = SUBTITLE_EVENT_PREFIX + json.dumps(
+                    subtitle_event_data,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
                 )
+                out = event_stdout()
+                out.write(line + "\n")
+                out.flush()
 
             # GUI 回呼
             if self.gui_callback:

@@ -1,13 +1,49 @@
 """The subprocess stdout must carry each completed subtitle only once."""
 
+from contextlib import redirect_stdout
+import io
 import json
 import queue
 
 import numpy as np
 import pytest
 
+from stream_translator_gpt import common
 from stream_translator_gpt.common import TranslationTask
 from stream_translator_gpt.result_exporter import ResultExporter, SUBTITLE_EVENT_PREFIX
+
+
+@pytest.fixture(autouse=True)
+def reset_event_stdout(monkeypatch):
+    monkeypatch.setattr(common, "_event_stdout", None)
+
+
+def test_structured_event_survives_redirect_stdout(monkeypatch):
+    task = TranslationTask(np.zeros(160, dtype=np.float32), (0, 1))
+    task.transcript = "こんにちは"
+    exporter = ResultExporter(
+        cqhttp_url=None, cqhttp_token=None, discord_webhook_url=None,
+        telegram_token=None, telegram_chat_id=None, output_file_path=None,
+        proxy=None, output_whisper_result=True, output_timestamps=False,
+        emit_json_events=True,
+    )
+    exporter.subtitle_share_queue = queue.SimpleQueue()
+    inputs = queue.SimpleQueue()
+    inputs.put(task)
+    inputs.put(None)
+
+    sink = io.StringIO()
+    redirected = io.StringIO()
+    with common._LineAtomicStream(sink) as stream:
+        monkeypatch.setattr(common, "_event_stdout", stream)
+        with redirect_stdout(redirected):
+            exporter.loop(inputs)
+        payload = exporter.subtitle_share_queue.get_nowait()["data"]
+        expected = SUBTITLE_EVENT_PREFIX + json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":"),
+        ) + "\n"
+        assert sink.getvalue() == expected
+        assert redirected.getvalue() == ""
 
 
 @pytest.mark.parametrize("timestamps", [False, True])

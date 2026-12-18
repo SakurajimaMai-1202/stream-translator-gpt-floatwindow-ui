@@ -125,10 +125,32 @@ class LogLevelControlsTest(unittest.TestCase):
                   _ASR_READY_EVENT="__ST_ASR_READY__")
         extract("app/backend/core/translator.py",
                 {"_redact_engine_output", "_log_engine_output", "_diagnostic_status",
-                 "_redact_command_args", "_extract_latency_metrics"}, ns)
+                 "_redact_command_args", "_extract_latency_metrics",
+                 "_split_stdout_line", "_parse_structured_subtitle_event"}, ns)
         exec(compile(ast.Module(body=[reader], type_ignores=[]), "stdout_reader", "exec"), ns)
         ns["read_output"]()
         return context, log
+
+    def test_stdout_structured_events_and_diagnostics(self):
+        payloads = [{"segment_id": i, "original": f"字幕 {i}"} for i in range(1, 6)]
+        events = ["__ST_SUBTITLE_EVENT__" + json.dumps(data) for data in payloads]
+        context, log = self.stdout_reader([
+            "[DEBUG] x" + events[0] + "\n",
+            events[1] + "[ERROR] GPT 翻譯錯誤: y\n",
+            events[2] + events[3] + "\n",
+            "__ST_ASR_READY__\n",
+            "__ST_SUBTITLE_EVENT__{broken\n",
+            events[4] + "\n",
+        ])
+        broadcasts = [call.args[0] for call in context._broadcast.call_args_list]
+        self.assertEqual([event["data"] for event in broadcasts if event["type"] == "subtitle"],
+                         payloads)
+        self.assertTrue(context.asr_ready)
+        self.assertIn({"type": "status", "data": {"asr_ready": True}}, broadcasts)
+        log.debug.assert_any_call("%s%s", "[STDOUT] ", "[DEBUG] x")
+        log.error.assert_called_once_with("%s", "GPT 翻譯錯誤: y")
+        log.warning.assert_called_once()
+        self.assertIn("Invalid structured subtitle event:", log.warning.call_args.args[0])
 
     def test_stdout_traceback_ends_before_legacy_subtitle(self):
         context, log = self.stdout_reader([

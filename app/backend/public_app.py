@@ -114,7 +114,7 @@ async def public_get_task_status(task_id: str):
 
 
 @public_app.get("/api/translation/stream/{task_id}")
-async def public_stream_subtitles(task_id: str, request: Request = None, since: int = None):
+async def public_stream_subtitles(task_id: str, request: Request = None, since: str = None):
     """SSE 端點：實時推送字幕"""
     if not _is_subtitle_sharing_enabled():
         raise HTTPException(status_code=404, detail="Subtitle sharing is disabled")
@@ -123,11 +123,9 @@ async def public_stream_subtitles(task_id: str, request: Request = None, since: 
     if not context:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    if request and request.headers.get("last-event-id"):
-        try:
-            since = int(request.headers["last-event-id"])
-        except ValueError:
-            pass
+    from stream_translator_gpt.subtitle_cursor import parse_subtitle_cursor
+    cursor = request.headers.get("last-event-id") if request else None
+    since = parse_subtitle_cursor(cursor or since)
 
     async def event_generator():
         try:
@@ -146,7 +144,7 @@ async def public_stream_subtitles(task_id: str, request: Request = None, since: 
                         if "id" in event:
                             yield f"id: {event['id']}\n"
                     elif event["type"] == "status":
-                        fields = ("status", "stage", "message", "asr_ready", "level", "code")
+                        fields = ("status", "stage", "message", "asr_ready", "level", "code", "missing")
                         data = {key: data[key] for key in fields if key in data}
                     yield f"event: {event['type']}\n"
                     yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"

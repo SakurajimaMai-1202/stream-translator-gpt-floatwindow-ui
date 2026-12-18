@@ -581,3 +581,11 @@ def test_subtitle_layout_cache_invalidates_on_text_and_size():
     finally:
         window.close()
         app.processEvents()
+
+
+def test_parser_commits_id_only_for_complete_blocks():
+    parser = SseEventParser()
+    parser.feed(b"id: 4\ndata: {}\n\nid: 5\n")
+    assert parser.last_event_id == "4"
+    parser.feed(b"data: {}\n\n")
+    assert parser.last_event_id == "5"

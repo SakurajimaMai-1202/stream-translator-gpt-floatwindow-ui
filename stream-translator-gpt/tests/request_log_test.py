@@ -383,3 +383,39 @@ def test_prepare_prompt_keeps_prompt_text_for_comparison_only(monkeypatch, tmp_p
     task.transcript = "source line"
     prepared = client._prepare_prompt(task)
     assert prepared.user_content in task._attempt_prompt_text
+
+
+def test_info_trace_filter_and_privacy(monkeypatch, tmp_path):
+    monkeypatch.setenv("STREAM_TRANSLATOR_LOG_DIR", str(tmp_path))
+    monkeypatch.setenv("STREAM_TRANSLATOR_REQUEST_LOG", "info")
+    task = SimpleNamespace(segment_id=8, _translation_attempts=1, translation_failed=False,
+                           translation_queue_latency_ms=5, transcript="secret",
+                           _attempt_raw_output="secret", _attempt_prompt_text="secret")
+    client = SimpleNamespace(prompt="secret")
+    for duration in (1, 3000, 3001):
+        request_log.log_attempt(client, task, duration)
+    task.translation_failed = True
+    task._attempt_error = "TimeoutError"
+    request_log.log_attempt(client, task, 2)
+    task.translation_failed = False
+    task._attempt_error = None
+    task._translation_attempts = 2
+    request_log.log_attempt(client, task, 3)
+    content = (tmp_path / "translation_requests.jsonl").read_text()
+    assert "secret" not in content
+    rows = list(map(json.loads, content.splitlines()))
+    assert [row["attempt_ms"] for row in rows] == [3001, 2, 3]
+    assert rows[1]["error"] == "TimeoutError"
+    request_log.log_skip(tmp_path, 9, "skipped", None)
+    assert json.loads((tmp_path / "translation_skips.jsonl").read_text())["segment_id"] == 9
+
+
+def test_write_failure_warning_limited(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("STREAM_TRANSLATOR_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(request_log, "_last_warning", -float("inf"))
+    monkeypatch.setattr(request_log, "_write_failures", 0)
+    (tmp_path / "translation_requests.jsonl").mkdir()
+    for _ in range(2):
+        request_log._write({"type": "attempt"})
+    assert request_log._write_failures == 2
+    assert caplog.text.count("Request log write failures=") == 1

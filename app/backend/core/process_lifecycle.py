@@ -175,7 +175,7 @@ def kill_process_tree(process, timeout=5, job=None):
             return
     if process is None:
         return
-    if os.name != "nt" and process.poll() is not None:
+    if process.poll() is not None:
         return
     if os.name == "nt":
         try:

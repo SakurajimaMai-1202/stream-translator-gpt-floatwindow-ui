@@ -103,6 +103,8 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
     }, speed);
     typingTimers.set(itemId, timer);
   }
+  let resumeTask = '';
+  let lastEventId = '';
   let sse: EventSource | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -164,7 +166,11 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
 
     statusText.value = '正在連線...';
     const url = `${getApiBase()}/api/translation/stream/${taskId}`;
-    const source = new EventSource(url);
+    if (resumeTask !== taskId) {
+      resumeTask = taskId;
+      lastEventId = '';
+    }
+    const source = new EventSource(lastEventId ? url + '?since=' + encodeURIComponent(lastEventId) : url);
     sse = source;
 
     source.onopen = () => {
@@ -179,6 +185,7 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
       try {
         const data = JSON.parse(e.data);
         addOrUpdateSubtitle(data);
+        lastEventId = e.lastEventId;
       } catch {}
     });
 
@@ -197,8 +204,11 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
 
     source.onerror = () => {
       if (sse !== source) return;
+      isConnected.value = false;
       status.value = 'error';
       statusText.value = '連線中斷，重連中...';
+      // CONNECTING retries automatically with the Last-Event-ID header.
+      if (source.readyState === 0) return;
       closeSource();
       reconnectTimer = setTimeout(connect, 3000);
     };

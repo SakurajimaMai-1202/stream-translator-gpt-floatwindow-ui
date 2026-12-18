@@ -56,7 +56,7 @@ def _reset_root_logger_state():
     logging_setup._RESETTED_LOG_FILES.clear()
 
 
-def test_configure_logging_clears_existing_log_and_backups(monkeypatch, tmp_path):
+def test_configure_logging_rotates_existing_log_and_backups(monkeypatch, tmp_path):
     monkeypatch.setattr(logging_setup, "resolve_log_dir", lambda: tmp_path)
     _reset_root_logger_state()
 
@@ -74,12 +74,15 @@ def test_configure_logging_clears_existing_log_and_backups(monkeypatch, tmp_path
     content = log_file.read_text(encoding="utf-8")
     assert "fresh backend log" in content
     assert "old backend log" not in content
-    assert not backup_log.exists()
+    logging_setup._reset_log_targets(["backend"])
+    assert backup_log.read_text() == "old backend log\n"
+    assert (tmp_path / "backend.log.2").read_text() == "old backup\n"
+    assert not (tmp_path / "backend.log.3").exists()
 
     _reset_root_logger_state()
 
 
-def test_configure_logging_clears_extra_log_files(monkeypatch, tmp_path):
+def test_configure_logging_rotates_extra_log_files(monkeypatch, tmp_path):
     monkeypatch.setattr(logging_setup, "resolve_log_dir", lambda: tmp_path)
     _reset_root_logger_state()
 
@@ -98,7 +101,7 @@ def test_configure_logging_clears_extra_log_files(monkeypatch, tmp_path):
         handle.write("new stderr\n")
 
     assert stderr_log.read_text(encoding="utf-8") == "new stderr\n"
-    assert not stderr_backup.exists()
+    assert stderr_backup.read_text() == "old stderr\n"
 
     _reset_root_logger_state()
 
@@ -148,3 +151,60 @@ def test_backend_startup_probe_backoff():
     exec(compile(ast.Module(body=[schedule], type_ignores=[]), "services.py", "exec"), namespace)
     delay = namespace["_startup_probe_delay_ms"]
     assert [delay(attempt) for attempt in range(7)] == [100, 200, 400, 800, 1000, 1000, 1000]
+
+
+def test_rotation_locked_file_appends(tmp_path, monkeypatch):
+    path = tmp_path / "backend.log"
+    path.write_text("old\n")
+
+    backup = tmp_path / "backend.log.1"
+    backup.write_text("previous")
+    replace = Path.replace
+
+    def locked(source, target):
+        if source == path:
+            raise PermissionError
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", locked)
+    logging_setup._reset_log_path(path)
+    handler = logging_setup._SessionHandler(path, maxBytes=1, backupCount=5)
+    try:
+        handler.emit(logging.makeLogRecord({"msg": "new"}))
+    finally:
+        handler.close()
+    assert path.read_text() == "old\nnew\n"
+    assert backup.read_text() == "previous"
+    assert not (tmp_path / "backend.log.2").exists()
+
+
+def test_backend_entry_leaves_gui_logs_alone(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    for name in ("app.log", "app.log.1"):
+        (tmp_path / name).write_text(name)
+    subprocess.run([sys.executable, str(APP_DIR / "main.py"), "--backend", "--help"],
+                   env=dict(os.environ, STREAM_TRANSLATOR_LOG_DIR=str(tmp_path)),
+                   check=True, timeout=30)
+    assert {p.name: p.read_text() for p in tmp_path.glob("app.log*")} == {
+        "app.log": "app.log", "app.log.1": "app.log.1"}
+
+
+def test_startup_log_ownership(tmp_path, monkeypatch):
+    import ast
+    monkeypatch.setattr(logging_setup, "resolve_log_dir", lambda: tmp_path)
+    path = tmp_path / "backend.log"
+    path.write_text("old")
+    for entry in ("main.py", "backend/main.py"):
+        tree = ast.parse((APP_DIR / entry).read_text(encoding="utf-8"))
+        call = next(n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                    and getattr(n.func, "id", "") == "configure_logging")
+        names = [ast.literal_eval(call.args[0])]
+        for arg in call.keywords:
+            if arg.arg == "reset_log_names":
+                names.extend(ast.literal_eval(arg.value))
+        assert ("backend" in names) == (entry == "backend/main.py")
+        logging_setup._reset_log_targets(names)
+    assert (tmp_path / "backend.log.1").read_text() == "old"

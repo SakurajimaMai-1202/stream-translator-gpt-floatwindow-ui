@@ -31,7 +31,7 @@ function harness(overrides = {}) {
     constructor(url) { this.url = url; sources.push(this); }
     addEventListener(name, callback) { this.listeners[name] = callback; }
     close() { this.closed = true; }
-    emit(name, data) { this.listeners[name]({ data: typeof data === 'string' ? data : JSON.stringify(data) }); }
+    emit(name, data, lastEventId = '') { this.listeners[name]({ lastEventId, data: typeof data === 'string' ? data : JSON.stringify(data) }); }
   }
   const globals = {
     console: { log() {}, error() {} }, Date, Math,
@@ -101,10 +101,21 @@ function harness(overrides = {}) {
   source.emit('status', { status: 'completed' });
   assert.equal(source.closed, true);
   await h.retry(3000);
+  h.sources[1].emit('subtitle', { original: 'resume' }, '17');
+  h.sources[1].readyState = 0;
+  h.sources[1].onerror();
+  assert.ok(!h.sources[1].closed);
+  h.sources[1].readyState = 2;
   h.sources[1].onerror();
   assert.equal(h.stream.status.value, 'error');
   await h.retry(3000);
+  assert.match(h.sources[2].url, /[?]since=17$/);
+  h.sources[2].emit('status', { code: 'replay_gap', missing: 2 });
+  assert.ok(!h.sources[2].closed);
   h.sources[2].emit('status', { status: 'error' });
+  h.setTask('next');
+  await h.retry(3000);
+  assert.ok(!h.sources[3].url.includes('since='));
   h.stream.dispose();
   assert.equal(h.timers.size, 0);
   assert.equal(h.intervals.size, 0);

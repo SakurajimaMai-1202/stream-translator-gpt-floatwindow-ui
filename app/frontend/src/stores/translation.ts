@@ -326,10 +326,22 @@ export const useTranslationStore = defineStore('translation', () => {
     }
   }
 
+  let failedReconciles = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function resetReconciliation() {
+    failedReconciles = 0;
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+
   async function syncRunningState() {
+    const source = eventSource;
     try {
       const wasRunning = isRunning.value;
       const status = await translationApi.getStatus();
+      if (source !== eventSource) return;
+      resetReconciliation();
       const runningTask = status.tasks?.find((task: any) => task.is_running) || null;
 
       if (runningTask) {
@@ -355,6 +367,24 @@ export const useTranslationStore = defineStore('translation', () => {
         }
       }
     } catch (error: any) {
+      if (source && source === eventSource && source.readyState === 0) {
+        if (++failedReconciles < 3) {
+          if (retryTimer === undefined) {
+            retryTimer = setTimeout(() => {
+              retryTimer = undefined;
+              if (source === eventSource && source.readyState === 0) void syncRunningState();
+            }, 2000);
+          }
+          return;
+        }
+        disconnectEventSource();
+        isRunning.value = false;
+        asrReady.value = false;
+        currentTaskId.value = '';
+        currentUrl.value = '';
+        statusMessage.value = '';
+        errorMessage.value = 'SSE 連接中斷';
+      }
       console.warn('[TranslationStore] 同步執行狀態失敗:', error?.message || error);
     }
   }
@@ -372,11 +402,13 @@ export const useTranslationStore = defineStore('translation', () => {
 
     console.log('[SSE] Creating EventSource for task:', taskId);
     eventSource = translationApi.createEventSource(taskId);
+    resetReconciliation();
     connectedTaskId = taskId;
     const source = eventSource;
     console.log('[SSE] EventSource created, readyState:', eventSource.readyState);
 
     eventSource.onopen = () => {
+      if (source === eventSource) resetReconciliation();
       console.log('[SSE] Connection opened successfully');
     };
 
@@ -527,17 +559,15 @@ export const useTranslationStore = defineStore('translation', () => {
       if ('data' in error || eventSource !== source) return;
       console.error('[SSE] EventSource error:', error);
       console.error('[SSE] EventSource readyState:', eventSource?.readyState);
-      disconnectEventSource();
-      if (isRunning.value) {
-        if (!errorMessage.value) errorMessage.value = 'SSE 連接中斷';
-        isRunning.value = false;
-        asrReady.value = false;
-      }
+      // Native retry uses the server's retry delay and retains Last-Event-ID.
+      // Only a permanently CLOSED source needs replacement by reconciliation.
+      if (source.readyState === 2) disconnectEventSource();
       void syncRunningState();
     };
   }
 
   function disconnectEventSource() {
+    resetReconciliation();
     if (eventSource) {
       eventSource.close();
       eventSource = null;

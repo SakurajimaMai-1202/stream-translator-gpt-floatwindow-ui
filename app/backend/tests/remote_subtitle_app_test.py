@@ -461,3 +461,20 @@ def test_main_invalid_server_falls_back(tmp_path, monkeypatch):
     message_box.warning.assert_called_once()
     assert factory.call_args.args[2] == "http://saved"
     controller.open_settings.assert_called_once()
+
+
+def test_stream_resume_header_scoped_to_task():
+    app = QApplication.instance() or QApplication([])
+    client = NativeSubtitleSseClient("http://host", token="")
+    client._running = True
+    client._manager = Mock()
+    client._open_stream("one")
+    reply = client._stream_reply
+    reply.readAll.return_value = b'id: 27\nevent: subtitle\ndata: {}\n\n'
+    client._stream_ready_read(reply)
+    for task, expected in [("one", b"27"), ("two", b"")]:
+        client._stream_reply = None
+        client._open_stream(task)
+        request = client._manager.get.call_args.args[0]
+        assert bytes(request.rawHeader(b"Last-Event-ID")) == expected
+    client.stop()

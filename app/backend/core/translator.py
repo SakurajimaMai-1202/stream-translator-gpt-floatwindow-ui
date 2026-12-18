@@ -487,11 +487,15 @@ class _SubtitleSummary:
     fields = (("total_latency_ms", "total_ms"), ("asr_latency_ms", "asr_ms"),
               ("llm_latency_ms", "llm_ms"), ("translation_queue_latency_ms", "queue_ms"))
 
-    def __init__(self, task_id, clock=time.monotonic, on_slow=None):
+    def __init__(self, task_id, clock=time.monotonic, on_slow=None, lock=None):
         self.on_slow = on_slow
         self.task_id = task_id
         self.clock = clock
-        self.started = clock()
+        self.started = self.last_subtitle = clock()
+        self.failures = self.skips = self.drops = 0
+        self.stop_timer = threading.Event()
+        self.timer_active = False
+        self.on_skip = None
         self.count = self.total = 0
         self.samples = {key: [] for key, _ in self.fields}
         self.seen = set()
@@ -499,7 +503,7 @@ class _SubtitleSummary:
         self.previous_seen = set()
         self.previous_sampled = set()
         self.finished = False
-        self.lock = threading.Lock()
+        self.lock = lock or threading.RLock()
 
     @staticmethod
     def percentile(values, fraction):
@@ -509,9 +513,34 @@ class _SubtitleSummary:
         upper = min(lower + 1, len(ordered) - 1)
         return ordered[lower] + (ordered[upper] - ordered[lower]) * (index - lower)
 
-    def _emit(self, final=False):
-        if not self.count and not final:
+    def start_timer(self):
+        def monitor():
+            while not self.stop_timer.wait(max(0, self.started + 60 - self.clock())):
+                with self.lock:
+                    if self.finished:
+                        return
+                    self._advance(self.clock(), timer=True)
+
+        self.timer_active = True
+        threading.Thread(target=monitor, daemon=True).start()
+
+    def _advance(self, now, timer=False):
+        if now - self.started < 60:
             return
+        if timer or self.count or self.drops:
+            self._emit()
+        self.previous_seen, self.seen = self.seen, set()
+        self.previous_sampled, self.sampled = self.sampled, set()
+        if now - self.started >= 120:
+            self.previous_seen.clear()
+            self.previous_sampled.clear()
+        self.started = now
+
+    def report_drops(self, count):
+        with self.lock:
+            self.drops += count
+
+    def _emit(self, final=False):
         window = "final" if final else "60s"
         parts = [f"[Summary] task={self.task_id} {window}: subtitles={self.count}"]
         asr_p95 = None
@@ -528,25 +557,29 @@ class _SubtitleSummary:
                 parts.append(f"{label} {' '.join(stats)}")
         if final:
             parts.append(f"task_total={self.total}")
+        parts.append(f"translation_failures={self.failures} translation_skips={self.skips}")
+        if self.drops:
+            parts.append(f"asr_drops={self.drops}")
+        if not self.samples["total_latency_ms"]:
+            parts.append("total_ms p50=n/a p95=n/a")
+        idle = int(self.clock() - self.last_subtitle)
+        if idle >= 60:
+            parts.append(f"no subtitles for {idle} s")
         logger.info("%s", " ".join(parts))
+        self.failures = self.skips = self.drops = 0
         if not final and self.on_slow and self.count >= 10 and asr_p95 is not None and asr_p95 > 1000:
             self.on_slow(round(asr_p95))
         self.count = 0
         self.samples = {key: [] for key, _ in self.fields}
 
-    def add(self, data):
+    def add(self, data, *, defer_skip=False):
+        skip = None
         with self.lock:
             if self.finished:
                 return
             now = self.clock()
-            if now - self.started >= 60:
-                self._emit()
-                self.previous_seen, self.seen = self.seen, set()
-                self.previous_sampled, self.sampled = self.sampled, set()
-                if now - self.started >= 120:
-                    self.previous_seen.clear()
-                    self.previous_sampled.clear()
-                self.started = now
+            if not self.timer_active:
+                self._advance(now)
             # One subtitle is sent again when its translation arrives; count it once
             # and take each latency field once per subtitle.
             segment = data.get("segment_id")
@@ -557,6 +590,20 @@ class _SubtitleSummary:
                     self.seen.add(segment)
                 self.count += 1
                 self.total += 1
+                self.last_subtitle = now
+            status = data.get("translation_status")
+            outcome = ("outcome", segment)
+            if status in ("failed", "timeout", "skipped") and (
+                    segment is None or outcome not in self.sampled and outcome not in self.previous_sampled):
+                if segment is not None:
+                    self.sampled.add(outcome)
+                # Backlog and circuit skips are exported as failures without an LLM call.
+                if status != "failed" or ("llm_latency_ms" in data and data["llm_latency_ms"] is None):
+                    self.skips += 1
+                    if self.on_skip:
+                        skip = (self.on_skip, "timeout" if status == "timeout" else "skipped")
+                else:
+                    self.failures += 1
             for key, _ in self.fields:
                 value = data.get(key)
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
@@ -565,10 +612,15 @@ class _SubtitleSummary:
                             continue
                         self.sampled.add((key, segment))
                     self.samples[key].append(value)
+        if defer_skip:
+            return skip
+        if skip:
+            skip[0](data, skip[1])
 
     def finish(self):
         with self.lock:
             if not self.finished:
+                self.stop_timer.set()
                 self._emit(final=True)
                 self.finished = True
 
@@ -619,6 +671,8 @@ class TranslationContext:
         self.task_id = task_id
         self._slow_sent = False
         self._summary = _SubtitleSummary(task_id, on_slow=self._notify_slow)
+        # Summary callbacks can re-enter _broadcast from the timer or reader.
+        self._subscriber_lock = self._summary.lock
         self.process = None
         self.process_job = None
         self.running = False
@@ -630,7 +684,7 @@ class TranslationContext:
         self._history = deque(maxlen=64)
         self._terminal = None
         self._last_seq = self._sse_id = 0
-        self._subscriber_lock = threading.Lock()
+
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._last_timestamp = None
         
@@ -643,7 +697,8 @@ class TranslationContext:
         if self.running:
             return
             
-        self._summary = _SubtitleSummary(self.task_id, on_slow=self._notify_slow)
+        self._summary = _SubtitleSummary(self.task_id, on_slow=self._notify_slow,
+                                         lock=self._subscriber_lock)
         self._terminal = None
         self._history.clear()
         self._last_seq = self._sse_id = 0
@@ -653,13 +708,18 @@ class TranslationContext:
         self._loop = asyncio.get_running_loop()
         
         # 啟動後台處理任務
+        self._summary.start_timer()
         self._startup_task = asyncio.create_task(self._process_loop())
 
     def _subscribe(self, since=None) -> asyncio.Queue:
         """建立並返回此連線專屬的 Queue"""
         q = _SubscriberQueue(maxsize=256)
         with self._subscriber_lock:
-            if since is not None:
+            if self._history:
+                since = since if since is not None else 0
+                if since < self._history[0]["id"] - 1:
+                    q.put_nowait({"type": "status", "data": {
+                        "code": "replay_gap", "missing": self._history[0]["id"] - since - 1}})
                 for event in self._history:
                     if event["id"] > since:
                         q.put_nowait(event)
@@ -691,14 +751,15 @@ class TranslationContext:
 
     def _broadcast(self, event: dict):
         """將事件廣播給所有訂閱者（從任意執行緒呼叫）"""
-        if event.get("type") == "subtitle":
-            try:
-                self._summary.add(event["data"])
-            except Exception:
-                logger.debug("Subtitle summary update failed", exc_info=True)
+        skip = None
         with self._subscriber_lock:
             if self._terminal:
                 return
+            if event.get("type") == "subtitle":
+                try:
+                    skip = self._summary.add(event["data"], defer_skip=True)
+                except Exception:
+                    logger.debug("Subtitle summary update failed", exc_info=True)
             terminal = event["type"] == "status" and event["data"].get("status") in ("completed", "error")
             if event["type"] == "subtitle":
                 seq = event["data"].get("event_seq")
@@ -706,7 +767,12 @@ class TranslationContext:
                     if seq > self._last_seq + 1:
                         logger.warning("Task %s subtitle event_seq gap %d..%d",
                                        self.task_id, self._last_seq + 1, seq - 1)
-                    self._last_seq = seq
+                    if seq > self._last_seq:
+                        self._last_seq = seq
+                    else:
+                        logger.warning("Task %s subtitle event_seq %s: %d after %d", self.task_id,
+                                       "duplicate" if seq == self._last_seq else "regression",
+                                       seq, self._last_seq)
                 self._sse_id += 1
                 event = dict(event, id=self._sse_id)
                 self._history.append(event)
@@ -720,6 +786,14 @@ class TranslationContext:
                     if not sub_loop.is_closed():
                         raise
                     self._subscribers.pop(q, None)
+            if terminal:
+                self._summary.finish()
+        if skip:
+            try:
+                callback, status = skip
+                callback(event["data"], status)
+            except Exception:
+                logger.debug("Skip trace failed", exc_info=True)
 
     def _build_command(self) -> List[str]:
         """構建 subprocess 命令行參數"""
@@ -1003,8 +1077,16 @@ class TranslationContext:
             await asyncio.to_thread(apply_ytdlp_addon_environment, env)
             env['STREAM_TRANSLATOR_LOG_DIR'] = str(resolve_log_dir())
             # Child environment changes apply from the next task start.
-            if get_configured_log_level() == logging.DEBUG:
-                env['STREAM_TRANSLATOR_REQUEST_LOG'] = '1'
+            level = get_configured_log_level()
+            if level <= logging.INFO:
+                env['STREAM_TRANSLATOR_REQUEST_LOG'] = '1' if level == logging.DEBUG else 'info'
+
+                def trace_skip(data, status):
+                    from stream_translator_gpt.request_log import log_skip
+                    log_skip(env['STREAM_TRANSLATOR_LOG_DIR'], data.get("segment_id"),
+                             status, data.get("translation_queue_latency_ms"))
+
+                self._summary.on_skip = trace_skip
             else:
                 env.pop('STREAM_TRANSLATOR_REQUEST_LOG', None)
             env['PYTHONIOENCODING'] = 'utf-8'
@@ -1083,6 +1165,8 @@ class TranslationContext:
                     for line in self.process.stderr:
                         line = line.strip()
                         if line:
+                            if line.startswith("[INFO] ASR drops last 60s:"):
+                                self._summary.report_drops(sum(map(int, re.findall(r"=(\d+)", line))))
                             safe_line = _redact_engine_output(line, command_secrets)
                             if self.stop_requested and (
                                 "exited with code" in safe_line.lower()
@@ -1304,7 +1388,6 @@ class TranslationContext:
                 "type": "error",
                 "data": {"message": f"{type(e).__name__}: {e}"}
             })
-            self._summary.finish()
             self._broadcast({"type": "status", "data": {"status": "error", "code": -1}})
             self.asr_ready = False
 
@@ -1381,6 +1464,10 @@ class TranslationContext:
                 try:
                     event = await asyncio.wait_for(my_queue.get(), timeout=1.0)
                 except asyncio.TimeoutError:
+                    # A terminal may still be queued on the loop behind subtitles.
+                    with self._subscriber_lock:
+                        if not self.running and not self._terminal and my_queue.empty():
+                            break
                     yield {"type": "ping", "data": {}}
                     continue
                 yield event
@@ -1401,12 +1488,6 @@ class TranslationContext:
             reader.join(timeout=max(0.0, deadline - time.monotonic()))
         if read_thread.is_alive() or stderr_thread.is_alive():
             logger.warning("Timed out draining translation output for %s", self.task_id)
-            if os.name == "nt":
-                try:
-                    # Bypass the already closed job and fall back to taskkill.
-                    kill_process_tree(self.process, timeout=2, job=None)
-                except Exception:
-                    logger.warning("Process tree cleanup failed", exc_info=True)
         intentional_stop = self.stop_requested
         if return_code != 0 and not intentional_stop:
             logger.error(
@@ -1429,7 +1510,6 @@ class TranslationContext:
             "type": "status",
             "data": {"status": status, "code": return_code}
         })
-        self._summary.finish()
 
     async def stop(self):
         """要求子進程排空字幕，逾時強制停止"""
@@ -1441,18 +1521,23 @@ class TranslationContext:
             startup.cancel()
             await asyncio.gather(startup, return_exceptions=True)
 
-        # Only blocking termination work needs a worker thread.
         if self.process is not None:
-            await asyncio.to_thread(self._stop_processes)
-            if self._wait_thread is not None:
-                # Allow for process polling, reader drain and taskkill fallback.
-                await asyncio.to_thread(self._wait_thread.join, timeout=15.0)
-                if self._wait_thread.is_alive():
-                    logger.warning("Timed out waiting for task %s to finish", self.task_id)
-        else:
+            # A slow OS kill or blocked reader must not hold the HTTP request open.
+            try:
+                await asyncio.wait_for(asyncio.shield(asyncio.to_thread(self._stop_and_join)), timeout=4.9)
+            except asyncio.TimeoutError:
+                logger.warning("Timed out waiting for task %s to finish", self.task_id)
+            except Exception:
+                logger.exception("Task cleanup failed")
+        if not self._terminal:
             self._broadcast({"type": "status", "data": {"status": "completed", "code": 0}})
-            self._summary.finish()
         logger.info(f"Task {self.task_id} stopped")
+
+    def _stop_and_join(self):
+        deadline = time.monotonic() + 4.8
+        self._stop_processes()
+        if self._wait_thread is not None:
+            self._wait_thread.join(timeout=max(0, deadline - time.monotonic()))
 
     def _stop_processes(self):
         process = self.process
@@ -1467,22 +1552,16 @@ class TranslationContext:
                 logger.warning("Subtitle drain timed out, terminating process tree")
             except (OSError, ValueError):
                 logger.warning("Could not request subtitle drain", exc_info=True)
-        if self.process and (os.name == 'nt' or self.process.poll() is None):
+        if self.process and (self.process_job is not None or self.process.poll() is None):
             pid = self.process.pid
             logger.info(f"Terminating translation subprocess (PID: {pid})")
             try:
                 if os.name == 'nt':
-                    kill_process_tree(self.process, job=self.process_job)
+                    kill_process_tree(self.process, timeout=5, job=self.process_job)
                     logger.info(f"Process tree {pid} terminated")
                     return
-                self.process.terminate()
-                try:
-                    self.process.wait(timeout=5.0)
-                    logger.info(f"Process {pid} terminated cleanly")
-                except subprocess.TimeoutExpired:
-                    logger.warning(f"Process {pid} did not terminate in 5s, killing forcefully")
-                    self.process.kill()
-                    self.process.wait(timeout=2.0)
+                self.process.kill()
+                self.process.wait(timeout=1.0)
             except Exception as e:
                 logger.error(f"Failed to terminate process {pid}: {e}")
         

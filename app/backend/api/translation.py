@@ -434,7 +434,7 @@ async def start_translation(request: StartTranslationRequest, http_request: Requ
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/stream/{task_id}")
-async def stream_subtitles(task_id: str):
+async def stream_subtitles(task_id: str, request: Request = None):
     """SSE 端點：實時推送字幕"""
     import logging
     logger = logging.getLogger(__name__)
@@ -447,11 +447,17 @@ async def stream_subtitles(task_id: str):
     
     logger.info(f"Task found, running={context.running}")
     
+    cursor = request.headers.get("last-event-id", "") if request else ""
+    from stream_translator_gpt.subtitle_cursor import parse_subtitle_cursor
+    since = parse_subtitle_cursor(cursor)
+
     async def event_generator():
         try:
             logger.info(f"Starting event generator for task {task_id}")
             event_count = 0
-            async for event in context.stream_output():
+            yield "retry: 3000\n\n"
+            events = context.stream_output(since=since) if since is not None else context.stream_output()
+            async for event in events:
                 event_count += 1
                 # SSE 格式: type(event) 和 data
                 # 注意: SSE 標準格式是 `event: type\ndata: payload\n\n`
@@ -462,6 +468,8 @@ async def stream_subtitles(task_id: str):
                     logger.log(logging.DEBUG if event["type"] == "subtitle" else logging.INFO,
                                "[SSE] Sending event #%s type=%s data=%s",
                                event_count, event["type"], event["data"])
+                    if "id" in event:
+                        yield f"id: {event['id']}\n"
                     yield f"event: {event['type']}\n"
                     yield f"data: {json.dumps(event['data'], ensure_ascii=False)}\n\n"
             logger.info(f"Event generator finished for task {task_id}, sent {event_count} events")

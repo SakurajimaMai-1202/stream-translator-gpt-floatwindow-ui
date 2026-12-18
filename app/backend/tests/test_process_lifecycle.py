@@ -117,7 +117,7 @@ def test_translation_stop_uses_tree_kill_on_windows(monkeypatch):
             return None
 
     monkeypatch.setattr(translator.os, "name", "nt")
-    monkeypatch.setattr(translator, "kill_process_tree", lambda process, job=None: calls.append(process))
+    monkeypatch.setattr(translator, "kill_process_tree", lambda process, job=None, timeout=None: calls.append(process))
     context = translator.TranslationContext({}, "task")
     context.process = Process()
     import asyncio
@@ -134,7 +134,7 @@ def test_translation_stop_passes_job_even_after_root_exit(monkeypatch, exited):
     context.process_job = object()
     monkeypatch.setattr(translator.os, "name", "nt")
     monkeypatch.setattr(translator, "persistent_process", None)
-    monkeypatch.setattr(translator, "kill_process_tree", lambda process, job: calls.append((process, job)))
+    monkeypatch.setattr(translator, "kill_process_tree", lambda process, job, timeout=None: calls.append((process, job)))
     asyncio.run(context.stop())
     assert calls == [(context.process, context.process_job)]
 
@@ -199,14 +199,14 @@ def test_translation_job_setup_and_failure_cleanup(monkeypatch, failure):
         job.close()
 
 
-def test_taskkill_fallback_runs_even_after_root_exit(monkeypatch):
+def test_taskkill_fallback_skips_exited_root(monkeypatch):
     calls = []
     monkeypatch.setattr(lifecycle.os, "name", "nt")
     monkeypatch.setattr(lifecycle.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
     monkeypatch.setattr(lifecycle.subprocess, "run", lambda command, **kw: calls.append(command))
     process = type("Process", (), {"pid": 123, "poll": lambda self: 0, "wait": lambda self, timeout: 0})()
     lifecycle.kill_process_tree(process)
-    assert calls == [["taskkill", "/F", "/T", "/PID", "123"]]
+    assert calls == []
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Objects required")

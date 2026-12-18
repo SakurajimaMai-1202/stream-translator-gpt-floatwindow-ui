@@ -10,6 +10,7 @@ class SseEventParser:
 
     def __init__(self) -> None:
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.last_event_id: str | None = None
         self._buffer = ""
         self._pending_cr = False
 
@@ -36,6 +37,8 @@ class SseEventParser:
                     value = value[1:]
                 if field == "event":
                     event_type = value
+                elif field == "id" and "\0" not in value:
+                    self.last_event_id = value
                 elif field == "data":
                     data_lines.append(value)
             if data_lines:

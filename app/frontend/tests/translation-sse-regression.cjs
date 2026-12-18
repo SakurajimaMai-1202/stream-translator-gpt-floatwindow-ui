@@ -28,7 +28,7 @@ class MockEventSource {
   }
 }
 
-function createStore() {
+function createStore(offline = false) {
   const sources = [];
   const starts = [];
   const statusRequests = [];
@@ -49,6 +49,7 @@ function createStore() {
         },
         async getStatus() {
           statusRequests.push(true);
+          if (offline) throw new Error('offline');
           return { tasks: [] };
         },
         createEventSource() {
@@ -58,8 +59,8 @@ function createStore() {
       throw new Error(`Unexpected import: ${name}`);
     },
     BroadcastChannel: class { postMessage() {} },
-    console: { log() {}, error() {} },
-    performance,
+    console: { log() {}, error() {}, warn() {} },
+    performance, setTimeout, clearTimeout,
     requestAnimationFrame: callback => callback(),
   });
   const store = exports.useTranslationStore();
@@ -100,10 +101,11 @@ for (const status of ['completed', 'stopped', 'error']) {
 
 {
   const { store, sources: [source], statusRequests } = createStore();
+  source.readyState = 0;
   source.transportError();
   assert.equal(statusRequests.length, 1);
-  assert.equal(store.errorMessage.value, 'SSE 連接中斷');
-  assert.equal(store.isRunning.value, false);
+  assert.equal(source.readyState, 0);
+  assert.equal(store.isRunning.value, true);
 }
 
 {
@@ -137,6 +139,15 @@ for (const status of ['completed', 'stopped', 'error']) {
 }
 
 async function testLegacyStart() {
+  const offline = createStore(true);
+  offline.sources[0].readyState = 0;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await offline.store.syncRunningState();
+    assert.equal(offline.store.isRunning.value, attempt < 3);
+  }
+  assert.equal(offline.sources[0].readyState, 2);
+  assert.ok(offline.store.errorMessage.value);
+
   const { store, starts } = createStore();
   store.config.value.transcription = { backend: 'simul_streaming', use_simul_streaming: true };
   await store.startTranslation('https://example.test/live');
@@ -147,5 +158,5 @@ async function testLegacyStart() {
   assert.equal(store.errorMessage.value, '');
 }
 
-testLegacyStart().then(() => console.log('SSE lifecycle and ASR start regression: 8 scenarios passed'))
+testLegacyStart().then(() => console.log('SSE lifecycle and ASR start regression: 9 scenarios passed'))
   .catch(error => { console.error(error); process.exitCode = 1; });

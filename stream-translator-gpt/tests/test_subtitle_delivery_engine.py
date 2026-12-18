@@ -68,3 +68,26 @@ def test_backend_stop_polls_until_broken_pipe(monkeypatch):
     engine._watch_backend_stop(stopped.set)
     assert stopped.wait(2)
     assert calls == [123, 0.1, 123, 0.1, 123]
+
+
+def test_share_handler_resume_and_gap(monkeypatch):
+    from stream_translator_gpt import subtitle_sharing as sharing
+    monkeypatch.setattr(sharing, "MAX_HISTORY_EVENTS", 2)
+    server = SubtitleShareServer()
+    server.begin_task("task", None)
+    for i in range(5):
+        server.publish_subtitle("task", {"original": str(i)})
+    server.finish_task("task", 0)
+    handler = object.__new__(sharing.SubtitleShareRequestHandler)
+    handler.share_server = server
+    handler.path = "/api/translation/stream/task?since=0"
+    handler.send_response = handler.send_header = handler.end_headers = lambda *args: None
+    for cursor, ids in [(4, [5]), (1, [4, 5])]:
+        handler.headers = {"Last-Event-ID": str(cursor)}
+        events = []
+        handler._write_sse_event = events.append
+        handler._handle_stream("task")
+        assert [e["id"] for e in events if "id" in e] == ids
+        if cursor == 1:
+            assert events[0] == {"event": "status", "data": {"code": "replay_gap", "missing": 2}}
+        assert events[-1]["data"]["status"] == "completed"

@@ -13,6 +13,7 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 
+logger = logging.getLogger(__name__)
 _logger = logging.Logger(__name__, level=logging.INFO)
 _logger.propagate = False
 _lock = threading.Lock()
@@ -24,34 +25,58 @@ _RAW_OUTPUT_REASONS = frozenset({"unexpected_multiline_output"})
 _PROMPT_TEXT_MARKS = ("〖", "【", "<think>", "</think>", "请将以下文本翻译", "請將以下文本翻譯")
 
 
-class _QuietHandler(RotatingFileHandler):
+_write_failures = 0
+_last_warning = -float("inf")
+_failure_lock = threading.Lock()
+SLOW_MS = 3000
+
+
+def _write_failed():
+    global _write_failures, _last_warning
+    with _failure_lock:
+        _write_failures += 1
+        now = time.monotonic()
+        if now - _last_warning >= 60:
+            _last_warning = now
+            logger.warning("Request log write failures=%d", _write_failures)
+
+
+class _CountingHandler(RotatingFileHandler):
     def handleError(self, record):
-        pass
+        _write_failed()
 
 
-def _write(record):
+def _write(record, *, skip_directory=None):
     global _path
-    if os.environ.get("STREAM_TRANSLATOR_REQUEST_LOG") != "1":
+    if skip_directory is None and os.environ.get("STREAM_TRANSLATOR_REQUEST_LOG") not in ("1", "info"):
         return
     try:
-        directory = os.environ.get("STREAM_TRANSLATOR_LOG_DIR", "").strip()
+        directory = skip_directory or os.environ.get("STREAM_TRANSLATOR_LOG_DIR", "").strip()
         if not directory:
             return
-        path = Path(directory).resolve() / "translation_requests.jsonl"
+        path = Path(directory).resolve() / (
+            "translation_skips.jsonl" if skip_directory else "translation_requests.jsonl")
         with _lock:
             if path != _path:
                 for handler in _logger.handlers[:]:
                     _logger.removeHandler(handler)
                     handler.close()
+                _path = None
                 path.parent.mkdir(parents=True, exist_ok=True)
-                handler = _QuietHandler(path, maxBytes=2*1024*1024, backupCount=2,
+                handler = _CountingHandler(path, maxBytes=2*1024*1024, backupCount=2,
                                         encoding="utf-8", delay=True)
                 handler.setFormatter(logging.Formatter("%(message)s"))
                 _logger.addHandler(handler)
                 _path = path
             _logger.info(json.dumps(record, ensure_ascii=False))
     except Exception:
-        pass
+        _write_failed()
+
+
+def log_skip(directory, segment_id, status, queue_ms):
+    # The backend owns this file so it never races the engine's rollover.
+    _write(dict(ts=_timestamp(), segment_id=segment_id, status=status, queue_ms=queue_ms),
+           skip_directory=directory)
 
 
 def _timestamp():
@@ -121,7 +146,19 @@ def _loggable_raw_output(client, task, validation, raw_output):
 
 def log_attempt(client, task, attempt_ms):
     try:
-        if os.environ.get("STREAM_TRANSLATOR_REQUEST_LOG") != "1":
+        mode = os.environ.get("STREAM_TRANSLATOR_REQUEST_LOG")
+        if mode == "info":
+            attempt = max(1, task._translation_attempts)
+            failed = bool(task.translation_failed)
+            error = getattr(task, "_attempt_error", None)
+            if not (failed or error or attempt > 1 or attempt_ms > SLOW_MS):
+                return
+            _write(dict(ts=_timestamp(), segment_id=task.segment_id, attempt=attempt,
+                        attempt_ms=attempt_ms, queue_ms=task.translation_queue_latency_ms,
+                        status="failed" if failed or error else "ok",
+                        error=error if isinstance(error, str) and error.isidentifier() else None))
+            return
+        if mode != "1":
             return
         if not os.environ.get("STREAM_TRANSLATOR_LOG_DIR", "").strip():
             return

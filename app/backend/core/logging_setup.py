@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from uuid import uuid4
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional, Sequence
@@ -87,39 +88,35 @@ def _build_formatter() -> logging.Formatter:
     )
 
 
-def _iter_log_family_paths(log_file: Path):
-    yield log_file
-
-    prefix = f"{log_file.name}."
+def _rotate(log_file: Path, count: int):
+    staged = log_file.with_name(f"{log_file.name}.{uuid4().hex}.tmp")
     try:
-        for candidate in log_file.parent.iterdir():
-            if not candidate.is_file():
-                continue
-            if not candidate.name.startswith(prefix):
-                continue
-            suffix = candidate.name[len(prefix):]
-            if suffix.isdigit():
-                yield candidate
-    except FileNotFoundError:
+        log_file.replace(staged)
+    except (FileNotFoundError, PermissionError):
         return
+    try:
+        for index in range(count, 1, -1):
+            source = Path(f"{log_file}.{index - 1}")
+            if source.exists():
+                source.replace(f"{log_file}.{index}")
+        staged.replace(f"{log_file}.1")
+    except OSError:
+        if not log_file.exists():
+            staged.replace(log_file)
 
 
 def _reset_log_path(log_file: Path):
-    seen: set[Path] = set()
-    for candidate in _iter_log_family_paths(log_file):
-        if candidate in seen:
-            continue
-        seen.add(candidate)
-        try:
-            candidate.unlink(missing_ok=True)
-        except TypeError:
-            if candidate.exists():
-                candidate.unlink()
-        except FileNotFoundError:
-            pass
-        except Exception:
-            logger.debug("清理舊日誌失敗", exc_info=True)
-            pass
+    _rotate(log_file, LOG_BACKUP_COUNT)
+
+
+class _SessionHandler(RotatingFileHandler):
+    def doRollover(self):
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+        if self.backupCount:
+            _rotate(Path(self.baseFilename), self.backupCount)
+        self.stream = self._open()
 
 
 def _reset_log_targets(log_names: Sequence[str]):
@@ -181,7 +178,7 @@ def configure_logging(
         log_names_to_reset.extend(reset_log_names)
     _reset_log_targets(log_names_to_reset)
 
-    file_handler = RotatingFileHandler(
+    file_handler = _SessionHandler(
         log_file,
         maxBytes=LOG_MAX_BYTES,
         backupCount=LOG_BACKUP_COUNT,
@@ -245,7 +242,7 @@ def configure_dedicated_file_logger(logger_name: str, log_name: str) -> logging.
             return logger
 
     _close_handlers(logger)
-    handler = RotatingFileHandler(
+    handler = _SessionHandler(
         expected_path,
         maxBytes=LOG_MAX_BYTES,
         backupCount=LOG_BACKUP_COUNT,

@@ -61,6 +61,8 @@ class NativeSubtitleSseClient(QObject):
         self._stream_reply: QNetworkReply | None = None
         self._parser: SseEventParser | None = None
         self._reconnect_attempt = 0
+        self._resume_task = None
+        self._last_event_id = None
         self._current_task_id: str | None = None
 
     def start(self) -> None:
@@ -190,7 +192,13 @@ class NativeSubtitleSseClient(QObject):
         self._readiness_timer.start()
         self._stream_activity.invalidate()
         self._parser = SseEventParser()
-        reply = self._manager.get(self._request(f"/api/translation/stream/{task_id}"))
+        if self._resume_task != task_id:
+            self._resume_task = task_id
+            self._last_event_id = None
+        request = self._request(f"/api/translation/stream/{task_id}")
+        if self._last_event_id:
+            request.setRawHeader(b"Last-Event-ID", self._last_event_id.encode("utf-8"))
+        reply = self._manager.get(request)
         self._stream_reply = reply
         self._idle_timer.start()
         reply.readyRead.connect(lambda current=reply: self._stream_ready_read(current))
@@ -212,7 +220,10 @@ class NativeSubtitleSseClient(QObject):
         if not self._stream_activity.isValid():
             self._stream_activity.start()
             self.connectionStateChanged.emit("connected")
-        for event_type, payload in self._parser.feed(chunk):
+        events = self._parser.feed(chunk)
+        if self._parser.last_event_id is not None:
+            self._last_event_id = self._parser.last_event_id
+        for event_type, payload in events:
             if event_type == "subtitle":
                 try:
                     subtitle = json.loads(payload)

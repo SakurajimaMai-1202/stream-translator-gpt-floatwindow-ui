@@ -12,6 +12,8 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 from uuid import uuid4
 
+from stream_translator_gpt.subtitle_cursor import parse_subtitle_cursor
+
 
 DEFAULT_PUBLIC_PORT = 8765
 DEFAULT_PUBLIC_HOST = "0.0.0.0"
@@ -365,13 +367,14 @@ class SubtitleShareRequestHandler(BaseHTTPRequestHandler):
             completed = status_event["data"].get("status") == "completed"
             if not completed:
                 self._write_sse_event(status_event)
-            try:
-                since = int(self.headers.get("Last-Event-ID") or
-                            parse_qs(urlparse(self.path).query).get("since", ["0"])[0])
-            except ValueError:
-                since = 0
+            cursor = self.headers.get("Last-Event-ID") or parse_qs(
+                urlparse(self.path).query).get("since", [None])[0]
+            since = parse_subtitle_cursor(cursor)
+            if history and since is not None and since < history[0]["id"] - 1:
+                self._write_sse_event({"event": "status", "data": {
+                    "code": "replay_gap", "missing": history[0]["id"] - since - 1}})
             for event in history:
-                if event["id"] > since:
+                if since is None or event["id"] > since:
                     self._write_sse_event(event)
             if completed:
                 self._write_sse_event(status_event)
@@ -422,5 +425,5 @@ class SubtitleShareRequestHandler(BaseHTTPRequestHandler):
 
     def _send_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Last-Event-ID")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")

@@ -190,6 +190,7 @@ class AudioSlicer(LoopWorkerBase):
         self._speech_sq_sum = 0.0
         self._speech_sample_count = 0
         self.prefix_audio_buffer = []
+        self._prefix_from_length_cut = False
         self.speech_count = 0
         self.no_speech_count = 0
         self.continuous_no_speech_count = 0
@@ -401,9 +402,14 @@ class AudioSlicer(LoopWorkerBase):
 
     def slice(self):
         slice_emitted_at = time.perf_counter()
+        self.last_audio_overlap_ms = (
+            sum(map(len, self.prefix_audio_buffer)) * 1000 / SAMPLE_RATE
+            if self._prefix_from_length_cut else 0
+        )
+        at_length_limit = self._at_length_limit(self._buffer_duration())
         self.last_slice_boundary = (
             'max_length' if self.slicing_mode == 'omnivad_native'
-            and self._native_active and self._at_length_limit(self._buffer_duration()) else 'speech_end'
+            and self._native_active and at_length_limit else 'speech_end'
         )
         concatenate_buffer = self.prefix_audio_buffer + self.audio_buffer
         concatenate_audio = np.concatenate(concatenate_buffer)
@@ -439,6 +445,10 @@ class AudioSlicer(LoopWorkerBase):
                                 if self._speech_sample_count else None)
         self._speech_sq_sum = tail_energy
         self._speech_sample_count = tail_samples
+        self._prefix_from_length_cut = (
+            self.last_slice_boundary == 'max_length'
+            if self.slicing_mode == 'omnivad_native' else at_length_limit
+        )
         retention_count = self.prefix_retention_count
         if self.slicing_mode == 'omnivad_native':
             # Standby frames supply pre-roll for a new utterance. Only a hard cut needs overlap.
@@ -492,6 +502,7 @@ class AudioSlicer(LoopWorkerBase):
             task = TranslationTask(sliced_audio, time_range, latency_trace=self.last_latency_trace,
                                    speech_rms=self.last_speech_rms)
             task.audio_boundary = self.last_slice_boundary
+            task.audio_overlap_ms = self.last_audio_overlap_ms
             task.reset_context = reset_context_pending
             output_queue.put(task)
             if activity is not None:
@@ -532,6 +543,7 @@ class AudioSlicer(LoopWorkerBase):
             if audio is AUDIO_STREAM_GAP:
                 flush_buffer(eof=False)
                 self.prefix_audio_buffer.clear()
+                self._prefix_from_length_cut = False
                 self.capture_started_at = None
                 self.first_speech_at = None
                 self.last_speech_at = None

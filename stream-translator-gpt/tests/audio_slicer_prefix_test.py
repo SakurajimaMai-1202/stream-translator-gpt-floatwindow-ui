@@ -179,3 +179,40 @@ def test_continuous_speech_keeps_overlap_only_until_end(slicer):
     assert len(second) == PREFIX + 49 * FRAME
     np.testing.assert_array_equal(second[:PREFIX], first[-PREFIX:])
     assert slicer.prefix_audio_buffer == []
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_task_overlap_tracks_hard_cut_prefix_and_reconnect(slicer, gap):
+    incoming, outgoing = queue.SimpleQueue(), queue.SimpleQueue()
+    slicer.vad.process_native_events = lambda packet: [packet]
+    slicer.vad.take_pending_audio = lambda: np.empty(0, dtype=np.float32)
+    slicer.vad.reset_states = lambda: None
+
+    def utterance(frames, marker, *, start, end):
+        for i in range(frames):
+            incoming.put((np.full(FRAME, marker, dtype=np.float32), SimpleNamespace(
+                is_speech_start=start and i == 0,
+                is_speech=True,
+                is_speech_end=end and i == frames - 1,
+            )))
+
+    utterance(101, 1, start=True, end=False)
+    if gap:
+        incoming.put(audio_slicer.AUDIO_STREAM_GAP)
+    utterance(50, 2, start=gap, end=True)
+    utterance(50, 3, start=True, end=True)
+    incoming.put(None)
+    slicer.loop(incoming, outgoing)
+
+    hard_cut = outgoing.get_nowait()
+    assert hard_cut.audio_boundary == "max_length"
+    assert hard_cut.audio_overlap_ms == 0
+    second = outgoing.get_nowait()
+    assert second.audio_boundary == "speech_end"
+    assert second.reset_context is gap
+    assert second.audio_overlap_ms == (0 if gap else 250)
+    assert len(second.audio) == 50 * FRAME + (0 if gap else PREFIX)
+    if not gap:
+        np.testing.assert_array_equal(second.audio[:PREFIX], hard_cut.audio[-PREFIX:])
+    normal = outgoing.get_nowait()
+    assert normal.audio_overlap_ms == 0
+    assert outgoing.get_nowait() is None

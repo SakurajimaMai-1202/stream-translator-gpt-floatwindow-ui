@@ -15,7 +15,13 @@ from uuid import uuid4
 
 DEFAULT_PUBLIC_PORT = 8765
 DEFAULT_PUBLIC_HOST = "0.0.0.0"
-PING_INTERVAL_SECONDS = 15
+PING_INTERVAL_SECONDS = 5
+SUBTITLE_FIELDS = (
+    "timestamp", "segment_id", "original", "translated", "translation_status",
+    "asr_latency_ms", "llm_latency_ms", "total_latency_ms", "translation_queue_latency_ms",
+    "translation_retry_count", "translation_retry_ms",
+)
+
 MAX_HISTORY_EVENTS = 200
 LIVE_SUBTITLES_PAGE_PATHS = {"/", "/live_subtitles.html"}
 _LIVE_SUBTITLES_HTML: bytes | None = None
@@ -57,6 +63,7 @@ class SharedTask:
     pid: int | None
     status: str = "running"
     code: int | None = None
+    sequence: int = 0
     history: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=MAX_HISTORY_EVENTS))
     subscribers: set[queue.Queue] = field(default_factory=set)
 
@@ -166,9 +173,12 @@ class SubtitleShareServer:
             task = self._tasks.get(task_id)
             if task is None:
                 return False
-            event = {"event": "subtitle", "data": data}
+            task.sequence += 1
+            event = {"event": "subtitle", "id": task.sequence,
+                     "data": {key: data[key] for key in SUBTITLE_FIELDS if key in data}}
             task.history.append(event)
-        self._broadcast(task, event)
+            for subscriber in task.subscribers:
+                subscriber.put_nowait(event)
         return True
 
     def publish_status(self, task_id: str, data: dict[str, Any]) -> bool:
@@ -352,9 +362,20 @@ class SubtitleShareRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
         try:
-            self._write_sse_event(status_event)
+            completed = status_event["data"].get("status") == "completed"
+            if not completed:
+                self._write_sse_event(status_event)
+            try:
+                since = int(self.headers.get("Last-Event-ID") or
+                            parse_qs(urlparse(self.path).query).get("since", ["0"])[0])
+            except ValueError:
+                since = 0
             for event in history:
-                self._write_sse_event(event)
+                if event["id"] > since:
+                    self._write_sse_event(event)
+            if completed:
+                self._write_sse_event(status_event)
+                return
             while True:
                 try:
                     event = subscriber_queue.get(timeout=PING_INTERVAL_SECONDS)
@@ -377,6 +398,8 @@ class SubtitleShareRequestHandler(BaseHTTPRequestHandler):
 
     def _write_sse_event(self, event: dict[str, Any]) -> None:
         event_name = event.get("event")
+        if "id" in event:
+            self._write_raw_sse(f"id: {event['id']}\n")
         if event_name:
             self._write_raw_sse(f"event: {event_name}\n")
         data = json.dumps(event.get("data") or {}, ensure_ascii=False, separators=(",", ":"))

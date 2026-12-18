@@ -20,6 +20,13 @@ from backend.static_files import resolve_static_file
 
 logger = logging.getLogger(__name__)
 
+SUBTITLE_FIELDS = (
+    "timestamp", "segment_id", "original", "translated", "translation_status",
+    "asr_latency_ms", "llm_latency_ms", "total_latency_ms", "translation_queue_latency_ms",
+    "translation_retry_count", "translation_retry_ms",
+)
+
+
 
 def _is_subtitle_sharing_enabled() -> bool:
     """讀取目前設定中的字幕分享開關。"""
@@ -107,7 +114,7 @@ async def public_get_task_status(task_id: str):
 
 
 @public_app.get("/api/translation/stream/{task_id}")
-async def public_stream_subtitles(task_id: str):
+async def public_stream_subtitles(task_id: str, request: Request = None, since: int = None):
     """SSE 端點：實時推送字幕"""
     if not _is_subtitle_sharing_enabled():
         raise HTTPException(status_code=404, detail="Subtitle sharing is disabled")
@@ -116,9 +123,16 @@ async def public_stream_subtitles(task_id: str):
     if not context:
         raise HTTPException(status_code=404, detail="Task not found")
 
+    if request and request.headers.get("last-event-id"):
+        try:
+            since = int(request.headers["last-event-id"])
+        except ValueError:
+            pass
+
     async def event_generator():
         try:
-            async for event in context.stream_output():
+            stream = context.stream_output() if since is None else context.stream_output(since=since)
+            async for event in stream:
                 if not _is_subtitle_sharing_enabled():
                     yield "event: error\n"
                     yield f"data: {json.dumps({'message': 'Subtitle sharing is disabled'}, ensure_ascii=False)}\n\n"
@@ -127,7 +141,11 @@ async def public_stream_subtitles(task_id: str):
                     yield ": ping\n\n"
                 else:
                     data = event["data"]
-                    if event["type"] == "status":
+                    if event["type"] == "subtitle":
+                        data = {key: data[key] for key in SUBTITLE_FIELDS if key in data}
+                        if "id" in event:
+                            yield f"id: {event['id']}\n"
+                    elif event["type"] == "status":
                         fields = ("status", "stage", "message", "asr_ready", "level", "code")
                         data = {key: data[key] for key in fields if key in data}
                     yield f"event: {event['type']}\n"

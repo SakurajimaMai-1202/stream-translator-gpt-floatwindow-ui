@@ -235,7 +235,14 @@ class SubtitleSegmenter(LoopWorkerBase):
             task.translation_queued_at = task.latency_trace.assembler_emitted_at
         task.latency_trace.translation_queued_at = task.translation_queued_at
         if self.print_result:
-            if self.output_timestamps:
+            import os
+            if os.environ.get("STREAM_TRANSLATOR_STRUCTURED_ORIGINAL") == "1":
+                from .common import emit_subtitle_event
+                from .subtitle_sharing import format_srt_timestamp
+                start, end = map(format_srt_timestamp, task.time_range)
+                emit_subtitle_event({"timestamp": f"{start} -> {end}", "original": task.transcript,
+                                     "translated": "", "segment_id": task.segment_id})
+            elif self.output_timestamps:
                 timestamp = f'{sec2str(task.time_range[0])} --> {sec2str(task.time_range[1])}'
                 print(f'{timestamp} {task.transcript}', flush=True)
             else:

@@ -167,7 +167,7 @@ def test_sensevoice_config_maps_to_cli_args_for_cuda():
     assert args["sensevoice_model"] == "iic/SenseVoiceSmall"
     assert args["sensevoice_device"] == "auto"
     assert args["preload_asr_model"] is True
-    assert args["keep_asr_loaded"] is True
+    assert args["keep_asr_loaded"] is False
 
 
 def test_parakeet_v3_config_maps_to_cli_args_for_cuda():
@@ -193,7 +193,7 @@ def test_parakeet_v3_config_maps_to_cli_args_for_cuda():
     assert args["language"] == "auto"
     assert args["nemo_asr_dtype"] == "bfloat16"
     assert args["preload_asr_model"] is True
-    assert args["keep_asr_loaded"] is True
+    assert args["keep_asr_loaded"] is False
 
 
 def test_nvidia_parakeet_en_migrates_to_v3():

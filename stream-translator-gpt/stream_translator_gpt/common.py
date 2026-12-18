@@ -157,12 +157,17 @@ SUBTITLE_EVENT_PREFIX = "__ST_SUBTITLE_EVENT__"
 
 
 def emit_subtitle_event(data):
-    line = SUBTITLE_EVENT_PREFIX + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    out = event_stdout()
-    if out is None:  # no stdout handle (windowed process): nothing to deliver to
-        return
-    out.write(line + "\n")
-    out.flush()
+    # Allocate under the write lock so concurrent outputs stay in sequence.
+    with _stdio_lock:
+        out = event_stdout()
+        if out is None:
+            return
+        seq = getattr(emit_subtitle_event, "_seq", 0) + 1
+        data["event_seq"] = seq
+        line = SUBTITLE_EVENT_PREFIX + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        out.write(line + "\n")
+        out.flush()
+        emit_subtitle_event._seq = seq
 
 
 def event_stdout():

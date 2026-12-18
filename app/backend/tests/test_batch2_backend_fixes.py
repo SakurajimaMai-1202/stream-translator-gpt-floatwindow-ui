@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 
-@pytest.mark.parametrize("source,keep", [("file", False), ("url", True), ("system_audio", True)])
+@pytest.mark.parametrize("source,keep", [("file", False), ("url", False), ("system_audio", False)])
 def test_local_asr_lifetime(tmp_path, source, keep):
     from backend.core.config_manager import ConfigManager
 

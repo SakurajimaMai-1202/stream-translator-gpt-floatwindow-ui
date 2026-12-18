@@ -43,14 +43,17 @@ with ThreadPoolExecutor(max_workers=8) as pool:
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.endswith("\n"))
-        events, logs = [], []
+        events, logs, seqs = [], [], []
         for line in result.stdout.split("\n")[:-1]:
             if line.startswith(common.SUBTITLE_EVENT_PREFIX):
-                events.append(json.loads(line.removeprefix(common.SUBTITLE_EVENT_PREFIX)))
+                event = json.loads(line.removeprefix(common.SUBTITLE_EVENT_PREFIX))
+                seqs.append(event.pop("event_seq"))
+                events.append(event)
             else:
                 logs.append(line)
         self.assertCountEqual(logs, [f"log {i}:{j}" for i in range(1, 8, 2) for j in range(250)])
         self.assertEqual(len(events), 1000)
+        self.assertEqual(len(set(seqs)), 1000)
         for i in range(0, 8, 2):
             self.assertEqual([d for d in events if d["segment_id"].startswith(f"{i}:")],
                              [dict(timestamp="t", segment_id=f"{i}:{j}", original="\u5b57\u5e55")

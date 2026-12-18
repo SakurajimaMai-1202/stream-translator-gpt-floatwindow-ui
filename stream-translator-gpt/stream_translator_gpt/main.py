@@ -44,6 +44,49 @@ if sys.argv[1:] != ['--cpu_asr_benchmark']:
     from . import __version__
 
 
+def _peek_backend_pipe():
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    peek = ctypes.WinDLL("kernel32", use_last_error=True).PeekNamedPipe
+    peek.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+                     ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    peek.restype = wintypes.BOOL
+    handle = msvcrt.get_osfhandle(0)
+    # This pipe carries only EOF. Never issue a synchronous Windows read.
+    while peek(handle, None, 0, None, None, None):
+        time.sleep(0.1)
+    error = ctypes.get_last_error()
+    if error not in (38, 109, 232, 233):  # EOF, broken, closing or disconnected pipe
+        raise ctypes.WinError(error)
+
+
+def _watch_backend_stop(stop):
+    if os.environ.get("STREAM_TRANSLATOR_STOP_ON_EOF") != "1":
+        return
+
+    def watch():
+        try:
+            if os.name == "nt":
+                _peek_backend_pipe()
+            else:
+                import select
+                os.set_blocking(0, False)
+                while True:
+                    if select.select([0], [], [], 0.1)[0]:
+                        try:
+                            if not os.read(0, 256):
+                                break
+                        except BlockingIOError:
+                            continue
+        except OSError:
+            pass
+        stop()
+
+    threading.Thread(target=watch, daemon=True, name="backend-stop").start()
+
+
 def main(url, **kwargs):
     configure_utf8_stdio()
     # Extract args
@@ -601,6 +644,7 @@ def main(url, **kwargs):
     print('__ST_ASR_READY__', flush=True)
     print(f'{INFO}Initialization complete, starting up...', flush=True)
 
+    _watch_backend_stop(getattr(audio_getter, "stop", lambda: None))
     pipeline_exit_code = 0
     try:
         while exporter_thread.is_alive():
@@ -637,6 +681,7 @@ def _run_preloaded_task(url: str, args: dict, manager: PreloadedTranscriberManag
     config = build_asr_config(args)
     transcriber = manager.get_for_run(config)
     controller = PipelineController()
+    _watch_backend_stop(controller.request_stop)
     result = {"code": 0, "error": None}
     local_share_server = None
     task_id = None
@@ -697,7 +742,7 @@ def run_preloaded_cli(url: str, args: dict) -> None:
     config = build_asr_config(args)
     print(f"{INFO}{manager.preload(config)}")
 
-    keep_loaded = bool(args.get("keep_asr_loaded"))
+    keep_loaded = bool(args.get("keep_asr_loaded")) and os.environ.get("STREAM_TRANSLATOR_STOP_ON_EOF") != "1"
     share_server = None
     try:
         if keep_loaded and args.get("enable_subtitle_sharing"):
@@ -711,7 +756,7 @@ def run_preloaded_cli(url: str, args: dict) -> None:
                 break
             try:
                 next_url = input("Next URL> ").strip()
-            except KeyboardInterrupt:
+            except (EOFError, KeyboardInterrupt):
                 print()
                 break
             if not next_url or next_url.lower() == "exit":

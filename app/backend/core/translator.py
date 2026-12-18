@@ -4,6 +4,7 @@
 """
 
 import asyncio
+from collections import deque
 import subprocess
 import threading
 import sys
@@ -35,6 +36,7 @@ _SUBTITLE_EVENT_PREFIX = "__ST_SUBTITLE_EVENT__"
 _ASR_READY_EVENT = "__ST_ASR_READY__"
 
 _SENSITIVE_ARG_NAMES = {
+    "--cookies",
     "--openai_api_key",
     "--openai_transcription_api_key",
     "--gemini_transcription_api_key",
@@ -139,10 +141,33 @@ def _log_engine_output(level: str, line: str, secrets: List[str], prefix: str = 
 
 
 def _log_command_args(cmd: List[str]) -> None:
-    try:
-        logger.info(f"Full command args: {json.dumps(_redact_command_args(cmd), ensure_ascii=False)}")
-    except (TypeError, ValueError):
-        logger.info(f"Full command (fallback): {_redact_command_args(cmd)}")
+    from backend.core.config_secrets import mask_secrets
+
+    source = cmd[-1] if cmd else ""
+    kind = source if source in ("loopback", "process_audio", "device") else (
+        "url" if "://" in source else "file")
+    summary = {"source": kind, "cookies_present": "no", "glossary_entries": 0}
+    for i, arg in enumerate(cmd):
+        key, sep, value = arg.partition("=")
+        if not sep:
+            value = cmd[i + 1] if i + 1 < len(cmd) else ""
+        if key == "--cookies":
+            summary["cookies_present"] = "yes"
+        elif key == "--translation_glossary":
+            try:
+                glossary = json.loads(value)
+                if isinstance(glossary, (dict, list)):
+                    summary["glossary_entries"] = len(glossary)
+            except (ValueError, RecursionError):
+                pass
+        elif key in ("--model", "--gpt_model", "--gemini_model", "--sensevoice_model",
+                     "--nemo_asr_model", "--qwen3_asr_model"):
+            if re.fullmatch(r"[\w.-]{1,100}(/[\w.-]{1,100})?", value):
+                summary[key[2:]] = value
+        elif key in ("--beam_size", "--min_audio_length", "--max_audio_length", "--vad_threshold"):
+            if re.fullmatch(r"\d{1,8}(?:\.\d{1,8})?", value):
+                summary[key[2:]] = value
+    logger.info("Engine options %s (other arguments <redacted>)", mask_secrets(summary))
 
 
 def _diagnostic_status(line, recent, now, cmd):
@@ -556,8 +581,16 @@ def _write_engine_stderr(log_path, line, safe_line):
 
 
 class _SubscriberQueue(asyncio.Queue):
+    drops = 0
+    last_warning = float("-inf")
+
     def enqueue_bounded(self, event):
         if self.full():
+            self.drops += 1
+            now = time.monotonic()
+            if now - self.last_warning >= 10:
+                logger.warning("Subscriber %x dropped %d events", id(self), self.drops)
+                self.last_warning = now
             # Keep control events in FIFO order while shedding stale subtitles.
             for index, pending in enumerate(self._queue):
                 if pending["type"] not in ("status", "error"):
@@ -572,7 +605,7 @@ class _SubscriberQueue(asyncio.Queue):
                             and pending["data"].get("status") not in ("completed", "error")):
                         break
                 else:
-                    return
+                    index = 0
             del self._queue[index]
             self.task_done()
         self.put_nowait(event)
@@ -592,7 +625,11 @@ class TranslationContext:
         self.asr_ready = False
         self._stop_requested = False
         self._startup_task = None
+        self._wait_thread = None
         self._subscribers = {}
+        self._history = deque(maxlen=64)
+        self._terminal = None
+        self._last_seq = self._sse_id = 0
         self._subscriber_lock = threading.Lock()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._last_timestamp = None
@@ -607,6 +644,9 @@ class TranslationContext:
             return
             
         self._summary = _SubtitleSummary(self.task_id, on_slow=self._notify_slow)
+        self._terminal = None
+        self._history.clear()
+        self._last_seq = self._sse_id = 0
         self.running = True
         self.asr_ready = False
         self._stop_requested = False
@@ -615,11 +655,18 @@ class TranslationContext:
         # 啟動後台處理任務
         self._startup_task = asyncio.create_task(self._process_loop())
 
-    def _subscribe(self) -> asyncio.Queue:
+    def _subscribe(self, since=None) -> asyncio.Queue:
         """建立並返回此連線專屬的 Queue"""
         q = _SubscriberQueue(maxsize=256)
         with self._subscriber_lock:
-            self._subscribers[q] = asyncio.get_running_loop()
+            if since is not None:
+                for event in self._history:
+                    if event["id"] > since:
+                        q.put_nowait(event)
+            if self._terminal:
+                q.enqueue_bounded(self._terminal)
+            else:
+                self._subscribers[q] = asyncio.get_running_loop()
         return q
 
     def _unsubscribe(self, q: asyncio.Queue):
@@ -650,14 +697,29 @@ class TranslationContext:
             except Exception:
                 logger.debug("Subtitle summary update failed", exc_info=True)
         with self._subscriber_lock:
-            subscribers = tuple(self._subscribers.items())
-        for q, sub_loop in subscribers:
-            try:
-                sub_loop.call_soon_threadsafe(q.enqueue_bounded, event)
-            except RuntimeError:
-                if not sub_loop.is_closed():
-                    raise
-                self._unsubscribe(q)
+            if self._terminal:
+                return
+            terminal = event["type"] == "status" and event["data"].get("status") in ("completed", "error")
+            if event["type"] == "subtitle":
+                seq = event["data"].get("event_seq")
+                if type(seq) is int:
+                    if seq > self._last_seq + 1:
+                        logger.warning("Task %s subtitle event_seq gap %d..%d",
+                                       self.task_id, self._last_seq + 1, seq - 1)
+                    self._last_seq = seq
+                self._sse_id += 1
+                event = dict(event, id=self._sse_id)
+                self._history.append(event)
+            if terminal:
+                self._terminal = event
+                self.running = self.asr_ready = False
+            for q, sub_loop in tuple(self._subscribers.items()):
+                try:
+                    sub_loop.call_soon_threadsafe(q.enqueue_bounded, event)
+                except RuntimeError:
+                    if not sub_loop.is_closed():
+                        raise
+                    self._subscribers.pop(q, None)
 
     def _build_command(self) -> List[str]:
         """構建 subprocess 命令行參數"""
@@ -839,6 +901,7 @@ class TranslationContext:
         
         # 複製配置以避免修改原始字典
         config_copy = self.config.copy()
+        config_copy.pop('keep_asr_loaded', None)
         url = config_copy.pop('url', '')
         from backend.core.ja_punct_addon_installer import is_installed as is_ja_punct_addon_installed
 
@@ -916,25 +979,6 @@ class TranslationContext:
                 return
             command_secrets = _collect_command_secrets(cmd)
             
-            # 安全的命令日誌輸出 - 避免編碼錯誤
-            try:
-                logger.info(f"Starting translation process")
-                logger.debug(f"Command has {len(cmd)} arguments")
-                safe_args = []
-                for arg in _redact_command_args(cmd):
-                    try:
-                        if arg.startswith('--'):
-                            safe_args.append(arg)
-                        elif arg.encode('ascii', errors='ignore').decode('ascii') == arg:
-                            safe_args.append(arg)
-                        else:
-                            safe_args.append('<contains-unicode>')
-                    except (AttributeError, UnicodeError):
-                        safe_args.append('<encoding-error>')
-                logger.debug(f"Args: {' '.join(safe_args[:20])}...")
-            except Exception as log_err:
-                logger.warning(f"Failed to log command: {log_err}")
-            
             # 計算工作目錄 (floatwindow root)
             cwd = settings.BASE_DIR.parent
             
@@ -979,83 +1023,49 @@ class TranslationContext:
             logger.info(f"Creating subprocess with {len(cmd)} arguments")
             logger.info(f"Working directory: {cwd}")
             
-            # 記錄完整命令以便調試
+            # 記錄啟動摘要
             _log_command_args(cmd)
             
-            url = cmd[-1] if cmd else ""
-            config_args = cmd[:-1] if cmd else []
-            process_signature = config_args + ["__REQUEST_LOG__", env.get("STREAM_TRANSLATOR_REQUEST_LOG", ""),
-                                               "__SHERPA_THREADS__", env.get("SHERPA_ONNX_NUM_THREADS", ""),
-                                               "__HF_HOME__", env.get("HF_HOME", ""),
-                                               "__YTDLP_ADDON__", env.get("STREAM_TRANSLATOR_YTDLP_ADDON", "")]
-
-            global persistent_process, persistent_config_args
-            reused = False
-            
+            env["STREAM_TRANSLATOR_STOP_ON_EOF"] = "1"
+            if "--emit_json_events" in cmd:
+                env["STREAM_TRANSLATOR_STRUCTURED_ORIGINAL"] = "1"
             # No await between this check and assigning the subprocess.
             if not self.running or self._stop_requested:
                 return
 
-            if persistent_process is not None:
-                if (url != 'process_audio' and persistent_process.poll() is None
-                        and persistent_config_args == process_signature):
-                    logger.info(f"Reusing persistent ASR subprocess (PID: {persistent_process.pid})")
-                    self.process = persistent_process
-                    persistent_process = None
-                    persistent_config_args = None
-                    reused = True
-                    try:
-                        self.process.stdin.write(url + "\n")
-                        self.process.stdin.flush()
-                    except Exception as e:
-                        logger.error(f"Failed to write URL to persistent stdin: {e}")
-                        reused = False
-                
-                if not reused:
-                    logger.info("Persistent process exists but config changed or process died. Terminating old process.")
-                    try:
-                        if persistent_process.poll() is None:
-                            persistent_process.terminate()
-                            persistent_process.wait(timeout=2.0)
-                    except Exception as e:
-                        logger.error(f"Failed to terminate old persistent process: {e}")
-                    persistent_process = None
-                    persistent_config_args = None
-
-            if not reused:
-                try:
-                    creationflags = 0
-                    if os.name == 'nt':
-                        creationflags = subprocess.CREATE_NO_WINDOW | 0x00000200 # CREATE_NEW_PROCESS_GROUP
-                    # The frozen GUI pins its bundled Qt directory with both
-                    # PATH and SetDllDirectoryW.  Do not pass those DLL search
-                    # overrides to the separate Python/ASR runtime: PyTorch can
-                    # otherwise resolve an incompatible bundled DLL and fail
-                    # while importing c10.dll (WinError 1114).
-                    self.process = popen_external(
-                        cmd,
-                        stdin=subprocess.PIPE,  # 必須開啟 stdin 以寫入後續的 URL
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        cwd=str(cwd),
-                        env=env,
-                        bufsize=1,
-                        text=True,
-                        encoding='utf-8',
-                        errors='replace',
-                        creationflags=creationflags
-                    )
-                    assign_process(self.process)
-                    self.process_job = create_translation_job(self.process)
-                    logger.info(f"Subprocess created successfully, PID: {self.process.pid}")
-                except FileNotFoundError as e:
-                    logger.error(f"Failed to create subprocess - File not found: {e}")
-                    raise
-                except Exception as e:
-                    import traceback
-                    logger.error(f"Failed to create subprocess: {type(e).__name__}: {e}")
-                    logger.error(f"Traceback: {traceback.format_exc()}")
-                    raise
+            try:
+                creationflags = 0
+                if os.name == 'nt':
+                    creationflags = subprocess.CREATE_NO_WINDOW | 0x00000200 # CREATE_NEW_PROCESS_GROUP
+                # The frozen GUI pins its bundled Qt directory with both
+                # PATH and SetDllDirectoryW.  Do not pass those DLL search
+                # overrides to the separate Python/ASR runtime: PyTorch can
+                # otherwise resolve an incompatible bundled DLL and fail
+                # while importing c10.dll (WinError 1114).
+                self.process = popen_external(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    cwd=str(cwd),
+                    env=env,
+                    bufsize=1,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    creationflags=creationflags
+                )
+                assign_process(self.process)
+                self.process_job = create_translation_job(self.process)
+                logger.info(f"Subprocess created successfully, PID: {self.process.pid}")
+            except FileNotFoundError as e:
+                logger.error(f"Failed to create subprocess - File not found: {e}")
+                raise
+            except Exception as e:
+                import traceback
+                logger.error(f"Failed to create subprocess: {type(e).__name__}: {e}")
+                logger.error(f"Traceback: {traceback.format_exc()}")
+                raise
             
             self._broadcast({
                 "type": "status", 
@@ -1102,8 +1112,6 @@ class TranslationContext:
 
                 def stdout_pieces():
                     for line in self.process.stdout:
-                        if self.stop_requested:
-                            break
                         line = line.rstrip("\r\n")
                         if not line.strip():
                             yield None, False
@@ -1284,54 +1292,9 @@ class TranslationContext:
             read_thread.start()
             
             # 等待進程結束（在背景）
-            def wait_process():
-                while True:
-                    if self.stop_requested and self.process is None:
-                        # Reused / persistent process was detached, exit thread safely
-                        break
-                    
-                    # If process has exited
-                    if self.process is not None and self.process.poll() is not None:
-                        return_code = self.process.poll()
-                        if self.process_job is not None:
-                            self.process_job.close()
-                        logger.info(f"Process exited with code: {return_code}")
-                        try:
-                            stderr_thread.join(timeout=2.0)
-                            read_thread.join(timeout=2.0)
-                        except Exception as join_err:
-                            logger.warning(f"Failed to join subprocess reader threads: {join_err}")
-                        intentional_stop = self.stop_requested
-                        if return_code != 0 and not intentional_stop:
-                            logger.error(
-                                "Translation subprocess exited with code %s. "
-                                "See logs/translator_stderr.log for stderr output.",
-                                return_code,
-                            )
-                            if self.config.get('url') == 'process_audio':
-                                self._broadcast({
-                                    'type': 'error',
-                                    'data': {'message': '指定程式收音已停止；程式可能已關閉或擷取失敗，請重新選擇並測試來源。'}
-                                })
-                        elif return_code != 0:
-                            logger.info(
-                                "Translation subprocess exited with code %s after an intentional stop",
-                                return_code,
-                            )
-                        status = "completed" if return_code == 0 or intentional_stop else "error"
-                        self._broadcast({
-                            "type": "status",
-                            "data": {"status": status, "code": return_code}
-                        })
-                        self._summary.finish()
-                        self.running = False
-                        self.asr_ready = False
-                        break
-                    
-                    time.sleep(0.5)
-            
-            wait_thread = threading.Thread(target=wait_process, daemon=True)
-            wait_thread.start()
+            self._wait_thread = threading.Thread(
+                target=self._wait_process, args=(read_thread, stderr_thread), daemon=True)
+            self._wait_thread.start()
             
         except Exception as e:
             import traceback
@@ -1342,7 +1305,7 @@ class TranslationContext:
                 "data": {"message": f"{type(e).__name__}: {e}"}
             })
             self._summary.finish()
-            self.running = False
+            self._broadcast({"type": "status", "data": {"status": "error", "code": -1}})
             self.asr_ready = False
 
     async def _process_subtitle_buffer(self, buffer: List[dict]):
@@ -1408,40 +1371,69 @@ class TranslationContext:
 
 
 
-    async def stream_output(self) -> AsyncGenerator[Dict, None]:
+    async def stream_output(self, since=None) -> AsyncGenerator[Dict, None]:
         """SSE 事件生成器（每個連線訂閱專屬 Queue，避免多客戶端等連互憑事件）"""
         logger.info(f"[Task {self.task_id}] Stream output started")
-        event_count = 0
-        my_queue = self._subscribe()
+        my_queue = self._subscribe(since)
         try:
             yield {"type": "status", "data": {"asr_ready": self.running and self.asr_ready}}
             while True:
-                # 檢查是否停止且建件为空
-                if (not self.running or self.stop_requested) and my_queue.empty():
-                    logger.info(f"[Task {self.task_id}] Stream ending, sent {event_count} events")
-                    break
-                    
                 try:
                     event = await asyncio.wait_for(my_queue.get(), timeout=1.0)
-                    event_count += 1
-                    logger.debug(f"[Task {self.task_id}] Sending event #{event_count}: {event['type']}")
-                    yield event
                 except asyncio.TimeoutError:
-                    if self.running:
-                        yield {"type": "ping", "data": {}}
-                    else:
-                        logger.info(f"[Task {self.task_id}] Not running, breaking stream")
-                        break
-                except Exception as e:
-                    logger.error(f"[Task {self.task_id}] Stream error: {e}")
+                    yield {"type": "ping", "data": {}}
+                    continue
+                yield event
+                # The terminal status itself is the FIFO end sentinel.
+                if event["type"] == "status" and event["data"].get("status") in ("completed", "error"):
                     break
         finally:
             self._unsubscribe(my_queue)
     
+    def _wait_process(self, read_thread, stderr_thread):
+        while (return_code := self.process.poll()) is None:
+            time.sleep(0.5)
+        if self.process_job is not None:
+            self.process_job.close()
+        logger.info("Process exited with code: %s", return_code)
+        deadline = time.monotonic() + 10.0
+        for reader in (read_thread, stderr_thread):
+            reader.join(timeout=max(0.0, deadline - time.monotonic()))
+        if read_thread.is_alive() or stderr_thread.is_alive():
+            logger.warning("Timed out draining translation output for %s", self.task_id)
+            if os.name == "nt":
+                try:
+                    # Bypass the already closed job and fall back to taskkill.
+                    kill_process_tree(self.process, timeout=2, job=None)
+                except Exception:
+                    logger.warning("Process tree cleanup failed", exc_info=True)
+        intentional_stop = self.stop_requested
+        if return_code != 0 and not intentional_stop:
+            logger.error(
+                "Translation subprocess exited with code %s. "
+                "See logs/translator_stderr.log for stderr output.",
+                return_code,
+            )
+            if self.config.get('url') == 'process_audio':
+                self._broadcast({
+                    'type': 'error',
+                    'data': {'message': '指定程式收音已停止；程式可能已關閉或擷取失敗，請重新選擇並測試來源。'}
+                })
+        elif return_code != 0:
+            logger.info(
+                "Translation subprocess exited with code %s after an intentional stop",
+                return_code,
+            )
+        status = "completed" if return_code == 0 or intentional_stop else "error"
+        self._broadcast({
+            "type": "status",
+            "data": {"status": status, "code": return_code}
+        })
+        self._summary.finish()
+
     async def stop(self):
-        """停止任務 - 直接終止子進程確保完全停止"""
+        """要求子進程排空字幕，逾時強制停止"""
         self._stop_requested = True
-        self.running = False
         self.asr_ready = False
         
         startup = self._startup_task
@@ -1450,30 +1442,31 @@ class TranslationContext:
             await asyncio.gather(startup, return_exceptions=True)
 
         # Only blocking termination work needs a worker thread.
-        if self.process is not None or persistent_process is not None:
+        if self.process is not None:
             await asyncio.to_thread(self._stop_processes)
-        self._summary.finish()
+            if self._wait_thread is not None:
+                # Allow for process polling, reader drain and taskkill fallback.
+                await asyncio.to_thread(self._wait_thread.join, timeout=15.0)
+                if self._wait_thread.is_alive():
+                    logger.warning("Timed out waiting for task %s to finish", self.task_id)
+        else:
+            self._broadcast({"type": "status", "data": {"status": "completed", "code": 0}})
+            self._summary.finish()
         logger.info(f"Task {self.task_id} stopped")
 
     def _stop_processes(self):
-        global persistent_process, persistent_config_args
-
-        # 清理可能殘留的持久化進程
-        if persistent_process is not None:
+        process = self.process
+        if process and process.poll() is None and getattr(process, "stdin", None):
             try:
-                if persistent_process.poll() is None:
-                    logger.info(f"Terminating stale persistent process (PID: {persistent_process.pid})")
-                    persistent_process.terminate()
-                    try:
-                        persistent_process.wait(timeout=3.0)
-                    except subprocess.TimeoutExpired:
-                        persistent_process.kill()
-            except Exception as e:
-                logger.error(f"Failed to terminate persistent process: {e}")
-            persistent_process = None
-            persistent_config_args = None
-        
-        # 直接終止主進程
+                process.stdin.close()  # EOF requests capture stop and exporter drain.
+                process.wait(timeout=3.0)
+                if self.process_job:
+                    self.process_job.close()
+                return
+            except subprocess.TimeoutExpired:
+                logger.warning("Subtitle drain timed out, terminating process tree")
+            except (OSError, ValueError):
+                logger.warning("Could not request subtitle drain", exc_info=True)
         if self.process and (os.name == 'nt' or self.process.poll() is None):
             pid = self.process.pid
             logger.info(f"Terminating translation subprocess (PID: {pid})")
@@ -1497,9 +1490,9 @@ class TranslationContext:
 # 全域管理器 (簡單字典實作)
 active_translations: Dict[str, TranslationContext] = {}
 
-# 全域持續化 ASR 進程管理
+# 相容舊版測試，子進程不再重用
 persistent_process = None
-persistent_config_args = None
+
 
 def get_task(task_id: str) -> Optional[TranslationContext]:
     return active_translations.get(task_id)

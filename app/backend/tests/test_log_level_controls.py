@@ -201,7 +201,8 @@ class LogLevelControlsTest(unittest.TestCase):
         log = Mock()
         ns = extract("app/backend/core/translator.py", {"_broadcast"},
                      dict(logger=log), "TranslationContext")
-        context = SimpleNamespace(_summary=Mock(), _subscribers={}, _subscriber_lock=threading.Lock())
+        context = SimpleNamespace(_summary=Mock(), _subscribers={}, _subscriber_lock=threading.Lock(),
+                                  _terminal=None, _last_seq=-1, _sse_id=0, _history=[], task_id="t")
         context._summary.add.side_effect = ValueError("summary failed")
         ns["_broadcast"](context, {"type": "subtitle", "data": {}})
         log.debug.assert_called_once_with("Subtitle summary update failed", exc_info=True)

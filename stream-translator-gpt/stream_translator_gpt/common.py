@@ -145,7 +145,9 @@ def configure_utf8_stdio() -> None:
             stream = getattr(sys, name)
             if stream is not None and not isinstance(stream, _LineAtomicStream):
                 setattr(sys, name, _LineAtomicStream(stream))
-        if isinstance(sys.stdout, _LineAtomicStream):
+        # Keep the first wrapper: a later call made inside redirect_stdout would
+        # otherwise point subtitle events at a throwaway StringIO for good.
+        if _event_stdout is None and isinstance(sys.stdout, _LineAtomicStream):
             _event_stdout = sys.stdout
 
 

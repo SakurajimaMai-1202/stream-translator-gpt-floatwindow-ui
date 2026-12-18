@@ -249,12 +249,12 @@ class LLMClient():
         self.translation_target_language = translation_target_language
         if translation_target_language is None:
             # Legacy CLI callers express the target only through the prompt.
-            import re
             if re.search(r"繁[體体]中文|traditional\s+chinese|zh[-_]hant|zh[-_]tw|zh[-_]hk|繁中|正體中文", prompt, re.IGNORECASE):
                 self.translation_target_language = "Traditional Chinese"
         self.history_size = history_size
         self.proxy = str(proxy).strip() if proxy and str(proxy).strip() else None
-        self.gemini_base_url = gemini_base_url
+        # The Google SDK appends its own API version to the base URL.
+        self.gemini_base_url = re.sub(r"/v1(?:beta)?/?$", "", gemini_base_url) if gemini_base_url else None
         self.glossary = glossary or {}
         self.glossary_auditor = TranslationGlossaryAuditor(
             self.glossary,

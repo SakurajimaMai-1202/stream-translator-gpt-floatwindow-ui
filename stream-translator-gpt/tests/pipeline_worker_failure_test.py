@@ -52,7 +52,7 @@ def test_pipeline_does_not_wait_forever_after_asr_failure(monkeypatch, fail):
                 pass
 
     getter = Getter()
-    monkeypatch.setattr(pipeline_runner.ClientPool, 'init', lambda **_: None)
+    monkeypatch.setattr(pipeline_runner.ApiKeyPool, 'init', lambda **_: None)
     monkeypatch.setattr(pipeline_runner, 'create_audio_getter', lambda *_: getter)
     monkeypatch.setattr(pipeline_runner, 'create_slicer', lambda *_: Forward())
     monkeypatch.setattr(pipeline_runner, 'create_subtitle_segmenter', lambda *_: Forward())
@@ -69,7 +69,7 @@ def test_pipeline_does_not_wait_forever_after_asr_failure(monkeypatch, fail):
 def test_pipeline_resets_translation_session_before_capture(monkeypatch):
     from types import SimpleNamespace
     events = []
-    monkeypatch.setattr(pipeline_runner.ClientPool, 'init', lambda **_: None)
+    monkeypatch.setattr(pipeline_runner.ApiKeyPool, 'init', lambda **_: None)
     monkeypatch.setattr(pipeline_runner, 'create_slicer', lambda *_: object())
     monkeypatch.setattr(pipeline_runner, 'create_translator', lambda *_: SimpleNamespace(
         llm_client=SimpleNamespace(reset_context=lambda: events.append('reset'))))

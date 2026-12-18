@@ -98,10 +98,12 @@ def test_monitor_does_not_remove_audio_or_end_marker(capsys):
 
 
 @pytest.mark.parametrize('translate', [False, True])
-def test_pipeline_checks_each_stage_without_duplicate_export_queue(monkeypatch, translate):
+def test_pipeline_checks_each_stage_without_duplicate_export_queue(monkeypatch, translate, capsys):
     from types import SimpleNamespace
     from stream_translator_gpt import pipeline_runner
 
+    monkeypatch.setattr(pipeline_runner, 'configure_utf8_stdio', lambda: None)
+    monkeypatch.setattr(pipeline_runner, 'report_startup', lambda *_: None)
     monitors = []
 
     class Monitor:
@@ -124,7 +126,7 @@ def test_pipeline_checks_each_stage_without_duplicate_export_queue(monkeypatch, 
 
     worker = SimpleNamespace(loop=lambda **_: None, stop=lambda: None,
                              llm_client=SimpleNamespace(reset_context=lambda: None))
-    monkeypatch.setattr(pipeline_runner.ClientPool, 'init', lambda **_: None)
+    monkeypatch.setattr(pipeline_runner.ApiKeyPool, 'init', lambda **_: None)
     for factory in ('create_audio_getter', 'create_slicer',
                     'create_subtitle_segmenter', 'create_exporter'):
         monkeypatch.setattr(pipeline_runner, factory, lambda *_: worker)
@@ -136,6 +138,7 @@ def test_pipeline_checks_each_stage_without_duplicate_export_queue(monkeypatch, 
     monkeypatch.setattr(pipeline_runner.time, 'sleep', lambda _: None)
     options = {'translation_prompt': 'translate'} if translate else {}
     assert pipeline_runner.run_inprocess_pipeline('test.wav', options, worker) == 0
+    assert capsys.readouterr().out.splitlines().count('__ST_ASR_READY__') == 1
     stages = [monitor.stage for monitor in monitors]
     assert stages == ['audio getter -> slicer', 'slicer -> ASR', 'ASR -> segmenter',
                       'segmenter -> translation' if translate else 'segmenter -> exporter'] + (
@@ -159,9 +162,6 @@ def test_normal_main_path_reports_backlogs(monkeypatch, capsys, translate):
         def stop(self):
             self.stopped = True
 
-    class Client(Worker):
-        LLM_TYPE = engine_main.LLMClient.LLM_TYPE
-
     class Workers:
         def start(self, *args, **kwargs):
             # No real capture/model threads: simulate each producer's backlog.
@@ -175,13 +175,19 @@ def test_normal_main_path_reports_backlogs(monkeypatch, capsys, translate):
             pass
 
     getter = Worker()
-    monkeypatch.setattr(engine_main, 'LocalFileAudioGetter', lambda **_: getter)
-    for constructor in ('AudioSlicer', 'OpenaiWhisper',
-                        'ResultExporter', 'SubtitleSegmenter', 'ParallelTranslator'):
-        monkeypatch.setattr(engine_main, constructor, Worker)
-    monkeypatch.setattr(engine_main, 'LLMClient', Client)
-    monkeypatch.setattr(engine_main, 'PipelineWorkers', Workers)
-    monkeypatch.setattr(engine_main.ApiKeyPool, 'init', lambda **_: None)
+    from stream_translator_gpt import pipeline_runner
+    monkeypatch.setattr(engine_main, '_load_asr', lambda _: Worker())
+    monkeypatch.setattr(engine_main, '_install_stop_handler', lambda _: None)
+    monkeypatch.setattr(pipeline_runner, 'create_audio_getter', lambda *_: getter)
+    for factory in ('create_slicer', 'create_exporter', 'create_subtitle_segmenter'):
+        monkeypatch.setattr(pipeline_runner, factory, Worker)
+    translator = Worker()
+    translator.llm_client = SimpleNamespace(reset_context=lambda: None)
+    monkeypatch.setattr(pipeline_runner, 'create_translator', lambda _: translator if translate else None)
+    monkeypatch.setattr(pipeline_runner, 'PipelineWorkers', Workers)
+    monkeypatch.setattr(pipeline_runner, 'report_startup', lambda *_: None)
+    monkeypatch.setattr(pipeline_runner.ApiKeyPool, 'init', lambda **_: None)
+    monkeypatch.setattr(pipeline_runner, 'configure_utf8_stdio', lambda: None)
     monkeypatch.setattr(engine_main, 'configure_utf8_stdio', lambda: None)
     monkeypatch.setattr(engine_main.time, 'sleep', lambda _: None)
     engine_main.main('test.wav', translation_prompt='translate' if translate else '')

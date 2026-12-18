@@ -6,28 +6,24 @@ import numpy as np
 import pytest
 
 from stream_translator_gpt.audio_getter import _LoopbackDecimator
-from stream_translator_gpt.common import ApiKeyPool, ClientPool
 
 
-@pytest.mark.parametrize('proxy', [None, 'http://proxy.example:8080'])
-@pytest.mark.parametrize('base_url', [None, 'https://google.example'])
-def test_clients_keep_tls_defaults(monkeypatch, proxy, base_url):
-    class Pool(ClientPool):
-        pass
-
-    openai, transport, google = Mock(), Mock(), Mock()
-    monkeypatch.setattr(ApiKeyPool, 'init', Mock())
+def test_pipeline_does_not_construct_sdk_clients_without_translation(monkeypatch):
+    from stream_translator_gpt import pipeline_runner
+    openai, google = Mock(), Mock()
     monkeypatch.setitem(sys.modules, 'openai', SimpleNamespace(OpenAI=openai))
-    monkeypatch.setitem(sys.modules, 'httpx', SimpleNamespace(Client=transport))
     monkeypatch.setitem(sys.modules, 'google', SimpleNamespace(genai=SimpleNamespace(Client=google)))
-
-    Pool.init('openai-key', 'google-key', proxy, base_url)
-    transport.assert_called_once_with(proxy=proxy)
-    openai.assert_called_once_with(api_key='openai-key', http_client=transport.return_value)
-    options = {'client_args': {'proxy': proxy}} if proxy else {}
-    if base_url:
-        options['base_url'] = base_url
-    google.assert_called_once_with(api_key='google-key', http_options=options)
+    monkeypatch.setattr(pipeline_runner, 'configure_utf8_stdio', lambda: None)
+    monkeypatch.setenv('OPENAI_API_KEY', '')
+    monkeypatch.setenv('GOOGLE_API_KEY', '')
+    monkeypatch.setattr(pipeline_runner, 'ApiKeyPool', type('Keys', (pipeline_runner.ApiKeyPool,), {}))
+    monkeypatch.setattr(pipeline_runner, 'create_slicer', Mock(side_effect=RuntimeError('stop')))
+    with pytest.raises(RuntimeError, match='stop'):
+        pipeline_runner.run_inprocess_pipeline('test.wav', {
+            'openai_api_key': 'openai-key', 'google_api_key': 'google-key'
+        }, object())
+    openai.assert_not_called()
+    google.assert_not_called()
 
 
 def test_hf_proxy_preserves_session_verification(monkeypatch):

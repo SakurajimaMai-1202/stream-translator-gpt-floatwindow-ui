@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import queue
 import signal
 import sys
 import time
@@ -10,7 +9,6 @@ import subprocess
 import shutil
 import platform
 import threading
-from concurrent.futures import ThreadPoolExecutor
 
 if __name__ == '__main__':
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -18,29 +16,15 @@ if __name__ == '__main__':
 
 # The CPU sidecar benchmark must start without the audio and model stacks.
 if sys.argv[1:] != ['--cpu_asr_benchmark']:
-    from .common import AudioSourceQueue, ApiKeyPool, configure_utf8_stdio, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, is_url, WARNING, ERROR, INFO
-    from .audio_getter import (
-        StreamAudioGetter,
-        LocalFileAudioGetter,
-        DeviceAudioGetter,
-        _append_site_specific_ytdlp_args,
-        _resolve_ytdlp_command,
-        _resolve_cookie_file,
-    )
-    from .audio_slicer import AudioSlicer
-    from .audio_preprocessor import build_audio_preprocessor
-    from .audio_transcriber import OpenaiWhisper, RemoteOpenaiTranscriber, GeminiTranscriber, Qwen3ASRTranscriber, HFTranscriber, NemoASRTranscriber, SenseVoiceTranscriber
-    from .llm_translator import LLMClient, ParallelTranslator
-    from .translation_policy import get_capabilities, resolve_model_family
-    from .result_exporter import ResultExporter
-    from .subtitle_segmenter import SubtitleSegmenter
+    from .common import configure_utf8_stdio, WARNING, ERROR, INFO
+    from .audio_getter import _append_site_specific_ytdlp_args, _resolve_ytdlp_command, _resolve_cookie_file
+    from .audio_transcriber import RemoteOpenaiTranscriber, GeminiTranscriber, NemoASRTranscriber
+    from .asr_preload import PreloadedTranscriberManager, build_asr_config, create_transcriber, resolve_preload_config
+    from .startup import configure_logging
     from .subtitle_sharing import DEFAULT_PUBLIC_HOST, DEFAULT_PUBLIC_PORT, SubtitleShareServer, create_task_id
-    from .asr_preload import PreloadedTranscriberManager, build_asr_config
-    from .pipeline_runner import PipelineController, create_subtitle_segmenter, native_short_segment_target, run_inprocess_pipeline
-    from .process_audio_capture import ProcessAudioGetter, capture_capabilities
+    from .pipeline_runner import PIPELINE_DEFAULTS, PipelineController, run_inprocess_pipeline
+    from .process_audio_capture import capture_capabilities
     from .process_audio_targets import validate_process_target
-    from .runtime_accelerator import resolve_qwen3_device_map
-    from .sherpa_onnx_transcriber import SherpaOnnxTranscriber
     from . import __version__
 
 
@@ -87,9 +71,55 @@ def _watch_backend_stop(stop):
     threading.Thread(target=watch, daemon=True, name="backend-stop").start()
 
 
+def _asr_config(options):
+    values = dict(options)
+    values.setdefault("model", "turbo")
+    values.setdefault("sensevoice_model", "iic/SenseVoiceSmall")
+    values.setdefault("qwen3_dtype", "bfloat16")
+    values.setdefault("qwen3_asr_device_map", "auto")
+    values.setdefault("qwen3_asr_max_new_tokens", 128)
+    values.setdefault("qwen3_asr_bnb_4bit_quant_type", "nf4")
+    if values.get("transcription_filters") is None:
+        values["transcription_filters"] = values.get("whisper_filters")
+    if str(values.get("runtime_profile")).lower() == "cpu":
+        values["asr_compute_backend"] = "cpu"
+    return build_asr_config(values)
+
+
+def _load_asr(options):
+    if not (options.get("use_openai_transcription_api") or options.get("use_gemini_transcription_api")):
+        return create_transcriber(resolve_preload_config(_asr_config(options)))
+
+    common = {key: options[key] for key in (
+        "output_timestamps", "disable_transcription_context", "transcription_initial_prompt",
+        "asr_corrections_enabled", "asr_correction_log_enabled", "asr_correction_learning_enabled",
+        "asr_correction_rules", "asr_corrections_case_sensitive",
+    ) if key in options}
+    filters = options.get("transcription_filters")
+    common.update(language=options.get("language"), asr_output_language=options.get("language"),
+                  proxy=options.get("processing_proxy"), print_result=False,
+                  whisper_filters=filters if filters is not None else options.get(
+                      "whisper_filters", "emoji_filter,repetition_filter"))
+    if options.get("use_openai_transcription_api"):
+        return RemoteOpenaiTranscriber(
+            model=options.get("openai_transcription_model", "gpt-4o-mini-transcribe"),
+            api_key=options.get("openai_transcription_api_key") or options.get("openai_api_key"), **common)
+    return GeminiTranscriber(
+        model=options.get("gemini_transcription_model", "gemini-transcribe-1"),
+        api_key=options.get("gemini_transcription_api_key") or options.get("google_api_key"),
+        vocabulary=options.get("gemini_transcription_vocabulary"),
+        base_url=options.get("gemini_transcription_base_url"), **common)
+
+
+def _install_stop_handler(getter):
+    if hasattr(getter, "_exit_handler") and threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGINT, getter._exit_handler)
+    _watch_backend_stop(getattr(getter, "stop", lambda: None))
+
+
 def main(url, **kwargs):
     configure_utf8_stdio()
-    # Extract args
+    configure_logging()
     loopback = kwargs.get('loopback', False)
     process_id = kwargs.get('process_id')
     process_start_time = kwargs.get('process_start_time')
@@ -100,175 +130,6 @@ def main(url, **kwargs):
             raise RuntimeError(capabilities['message'])
         if loopback:
             raise ValueError('指定應用程式音訊不可與系統音訊同時啟用。')
-    device_index = kwargs.get('device_index')
-    device_recording_interval = kwargs.get('device_recording_interval', 0.1)
-    format = kwargs.get('format', 'ba/wa*')
-    cookies = kwargs.get('cookies')
-    input_proxy = kwargs.get('input_proxy')
-    realtime_processing = kwargs.get('realtime_processing', False)
-    min_audio_length = kwargs.get('min_audio_length', 0.7)
-    max_audio_length = kwargs.get('max_audio_length', 6.0)
-    target_audio_length = kwargs.get('target_audio_length', 3.0)
-    continuous_no_speech_threshold = kwargs.get('continuous_no_speech_threshold', 0.5)
-    disable_dynamic_no_speech_threshold = kwargs.get('disable_dynamic_no_speech_threshold', False)
-    prefix_retention_length = kwargs.get('prefix_retention_length', 0.25)
-    vad_threshold = kwargs.get('vad_threshold', 0.35)
-    disable_dynamic_vad_threshold = kwargs.get('disable_dynamic_vad_threshold', False)
-    vad_every_n_frames = kwargs.get('vad_every_n_frames', 1)
-    disable_vad = kwargs.get('disable_vad', False)
-    vad_backend = kwargs.get('vad_backend', 'firered')
-    firered_vad_model_path = kwargs.get('firered_vad_model_path')
-    slicing_mode = kwargs.get('slicing_mode', 'omnivad_native')
-    omnivad_smooth_window_size = kwargs.get('omnivad_smooth_window_size', 5)
-    omnivad_pad_start_frame = kwargs.get('omnivad_pad_start_frame', 5)
-    omnivad_min_speech_frame = kwargs.get('omnivad_min_speech_frame', 8)
-    omnivad_max_speech_frame = kwargs.get('omnivad_max_speech_frame', 2000)
-    omnivad_min_silence_frame = kwargs.get('omnivad_min_silence_frame', 20)
-    omnivad_threshold = kwargs.get('omnivad_threshold', 0.35)
-    audio_preprocess = kwargs.get('audio_preprocess', False)
-    disable_audio_agc = kwargs.get('disable_audio_agc', False)
-    audio_agc_max_gain_db = kwargs.get('audio_agc_max_gain_db', 30.0)
-    audio_highpass = kwargs.get('audio_highpass', False)
-
-    whisper_filters = kwargs.get('whisper_filters', 'emoji_filter,repetition_filter')
-    transcription_filters = kwargs.get('transcription_filters')
-    if transcription_filters is not None:
-        whisper_filters = transcription_filters
-    hide_transcribe_result = kwargs.get('hide_transcribe_result', False)
-    output_timestamps = kwargs.get('output_timestamps', False)
-    show_latency_log = kwargs.get('show_latency_log', False)
-    emit_json_events = kwargs.get('emit_json_events', False)
-    disable_transcription_context = kwargs.get('disable_transcription_context', False)
-    transcription_initial_prompt = kwargs.get('transcription_initial_prompt')
-    asr_corrections_enabled = kwargs.get('asr_corrections_enabled', False)
-    asr_correction_log_enabled = kwargs.get('asr_correction_log_enabled', False)
-    asr_correction_learning_enabled = kwargs.get('asr_correction_learning_enabled', False)
-    asr_correction_rules = kwargs.get('asr_correction_rules')
-    asr_corrections_case_sensitive = kwargs.get('asr_corrections_case_sensitive', False)
-    runtime_profile = kwargs.get('runtime_profile', 'cuda')
-    asr_compute_backend = kwargs.get('asr_compute_backend', 'auto')
-    if str(runtime_profile).lower() == 'cpu':
-        asr_compute_backend = 'cpu'
-    runtime_device_policy = kwargs.get('runtime_device_policy', 'auto_discrete')
-    runtime_allow_integrated_gpu = kwargs.get('runtime_allow_integrated_gpu', False)
-
-    use_qwen3_asr = kwargs.get('use_qwen3_asr', False)
-    qwen3_asr_model = kwargs.get('qwen3_asr_model')
-    qwen3_asr_dtype = kwargs.get('qwen3_asr_dtype', 'bfloat16')
-    qwen3_asr_device_map = kwargs.get('qwen3_asr_device_map', 'auto')
-    qwen3_asr_max_new_tokens = kwargs.get('qwen3_asr_max_new_tokens', 128)
-    qwen3_asr_quantization = kwargs.get('qwen3_asr_quantization')
-    qwen3_asr_bnb_4bit_quant_type = kwargs.get('qwen3_asr_bnb_4bit_quant_type', 'nf4')
-    qwen3_asr_bnb_4bit_use_double_quant = kwargs.get('qwen3_asr_bnb_4bit_use_double_quant', False)
-
-    qwen3_context = kwargs.get('qwen3_context')
-    qwen3_dtype = kwargs.get('qwen3_dtype', 'bfloat16')
-    qwen3_load_in_4bit = kwargs.get('qwen3_load_in_4bit', False)
-    qwen3_rms_threshold = kwargs.get('qwen3_rms_threshold')
-    if qwen3_rms_threshold is None:
-        qwen3_rms_threshold = 0.005
-
-    use_hf_asr = kwargs.get('use_hf_asr', False)
-    use_nemo_asr = kwargs.get('use_nemo_asr', False)
-    nemo_asr_model = kwargs.get('nemo_asr_model')
-    nemo_asr_device = kwargs.get('nemo_asr_device')
-    nemo_asr_decoding = kwargs.get('nemo_asr_decoding')
-    nemo_asr_dtype = kwargs.get('nemo_asr_dtype', 'bfloat16')
-    use_sensevoice_asr = kwargs.get('use_sensevoice_asr', False)
-    sensevoice_model = kwargs.get('sensevoice_model') or 'iic/SenseVoiceSmall'
-    sensevoice_device = kwargs.get('sensevoice_device') or 'auto'
-
-    model = kwargs.get('model', 'turbo')
-    language = kwargs.get('language')
-    use_openai_transcription_api = kwargs.get('use_openai_transcription_api', False)
-    openai_transcription_model = kwargs.get('openai_transcription_model', 'gpt-4o-mini-transcribe')
-    processing_proxy = kwargs.get('processing_proxy')
-    openai_api_key = kwargs.get('openai_api_key')
-    openai_transcription_api_key = kwargs.get('openai_transcription_api_key') or openai_api_key
-    google_api_key = kwargs.get('google_api_key')
-    use_gemini_transcription_api = kwargs.get('use_gemini_transcription_api', False)
-    gemini_transcription_model = kwargs.get('gemini_transcription_model', 'gemini-transcribe-1')
-
-    if use_qwen3_asr:
-        asr_engine = 'qwen3-asr'
-        asr_model = qwen3_asr_model or model
-    elif use_sensevoice_asr:
-        asr_engine = 'sensevoice'
-        asr_model = sensevoice_model
-    elif use_hf_asr:
-        asr_engine = 'hf-asr'
-        asr_model = model
-    elif use_nemo_asr:
-        asr_engine = 'parakeet-ctc-ja'
-        asr_model = nemo_asr_model or model
-    elif use_openai_transcription_api:
-        asr_engine = 'openai-api'
-        asr_model = openai_transcription_model
-    elif use_gemini_transcription_api:
-        asr_engine = 'gemini-api'
-        asr_model = gemini_transcription_model
-    else:
-        asr_engine = 'whisper'
-        asr_model = model
-
-    translation_prompt = kwargs.get('translation_prompt')
-    gemini_model = kwargs.get('gemini_model', 'gemini-2.5-flash-lite')
-    gpt_model = kwargs.get('gpt_model', 'gpt-5-nano')
-    translation_history_size = kwargs.get('translation_history_size', 0)
-    use_json_result = kwargs.get('use_json_result', False)
-    gemini_base_url = kwargs.get('gemini_base_url')
-    gpt_base_url = kwargs.get('gpt_base_url')
-    openai_base_url = kwargs.get('openai_base_url')
-    google_base_url = kwargs.get('google_base_url')
-    if openai_base_url and not gpt_base_url:
-        gpt_base_url = openai_base_url
-    if google_base_url and not gemini_base_url:
-        gemini_base_url = google_base_url
-
-    translation_glossary = kwargs.get('translation_glossary')
-    translation_glossary_audit_enabled = kwargs.get('translation_glossary_audit_enabled', False)
-    translation_timeout = kwargs.get('translation_timeout', 10)
-    retry_if_translation_fails = kwargs.get('retry_if_translation_fails', False)
-    translation_model_family = kwargs.get('translation_model_family', 'auto')
-    translation_output_format = kwargs.get('translation_output_format', 'auto')
-    translation_max_concurrency = kwargs.get('translation_max_concurrency', 0)
-    translation_max_output_tokens = kwargs.get('translation_max_output_tokens', 128)
-    hy_mt2_optimizer_enabled = kwargs.get('hy_mt2_optimizer_enabled', False)
-    hy_mt2_context_window = kwargs.get('hy_mt2_context_window', 3)
-    hy_mt2_max_context_chars = kwargs.get('hy_mt2_max_context_chars', 1000)
-    hy_mt2_max_terms = kwargs.get('hy_mt2_max_terms', 10)
-    hy_mt2_style = kwargs.get('hy_mt2_style', True)
-    hy_mt2_style_text = kwargs.get('hy_mt2_style_text', '')
-    hy_mt2_preferences = kwargs.get('hy_mt2_preferences', '')
-    hy_mt2_debug = kwargs.get('hy_mt2_debug', False)
-    hy_mt2_aliases = kwargs.get('hy_mt2_aliases')
-    hy_mt2_glossary_folder = kwargs.get('hy_mt2_glossary_folder')
-    index_translate_optimizer_enabled = kwargs.get('index_translate_optimizer_enabled', False)
-    index_translate_context_window = kwargs.get('index_translate_context_window', 3)
-    index_translate_max_context_chars = kwargs.get('index_translate_max_context_chars', 1000)
-    index_translate_max_terms = kwargs.get('index_translate_max_terms', 10)
-    index_translate_style = kwargs.get('index_translate_style', True)
-    index_translate_style_text = kwargs.get('index_translate_style_text', '')
-    index_translate_preferences = kwargs.get('index_translate_preferences', '')
-    index_translate_debug = kwargs.get('index_translate_debug', False)
-    index_translate_aliases = kwargs.get('index_translate_aliases')
-    index_translate_glossary_folder = kwargs.get('index_translate_glossary_folder')
-    paired_subtitle_mode = not kwargs.get('disable_paired_subtitle_mode', False)
-    translation_provider = kwargs.get('translation_provider', 'auto')
-
-    output_file_path = kwargs.get('output_file_path')
-    output_proxy = kwargs.get('output_proxy')
-    cqhttp_url = kwargs.get('cqhttp_url')
-    cqhttp_token = kwargs.get('cqhttp_token')
-    discord_webhook_url = kwargs.get('discord_webhook_url')
-    telegram_token = kwargs.get('telegram_token')
-    telegram_chat_id = kwargs.get('telegram_chat_id')
-
-    if gpt_base_url:
-        os.environ['OPENAI_BASE_URL'] = gpt_base_url
-
-    ApiKeyPool.init(openai_api_key=openai_api_key, google_api_key=google_api_key)
-
     # Init Subtitle Sharing Server if enabled
     managed_subtitle_share_server = None
     managed_subtitle_share_task_id = None
@@ -284,387 +145,17 @@ def main(url, **kwargs):
         subtitle_share_push_url = f'http://127.0.0.1:{managed_subtitle_share_server.port}/api/translation/push/{managed_subtitle_share_task_id}'
         subtitle_share_token = managed_subtitle_share_server.push_token
 
-    # Init queues
-    getter_to_slicer_queue = AudioSourceQueue()
-    slicer_to_transcriber_queue = ObservableTaskQueue(audio_source=getter_to_slicer_queue)
-    transcriber_to_segmenter_queue = queue.SimpleQueue()
-    segmenter_to_translator_queue = queue.SimpleQueue()
-    translator_to_exporter_queue = queue.SimpleQueue() if translation_prompt else segmenter_to_translator_queue
-
-    backlog_monitors = create_pipeline_backlog_monitors(
-        getter_to_slicer_queue, slicer_to_transcriber_queue,
-        transcriber_to_segmenter_queue, segmenter_to_translator_queue,
-        translator_to_exporter_queue)
-
-    # Init workers
-    with ThreadPoolExecutor() as executor:
-
-        def init_audio_getter():
-            if url.lower() == 'process_audio':
-                return ProcessAudioGetter(process_id, process_start_time)
-            # 自動模式
-            if loopback or url.lower() == 'loopback':
-                import sys
-                if sys.platform == 'win32':
-                    print(f'{INFO}自動捕獲模式：使用 WASAPI Loopback 捕獲系統預設播放設備音頻。')
-                    return DeviceAudioGetter(
-                        device_index=device_index,
-                        recording_interval=device_recording_interval,
-                        use_loopback=True,
-                    )
-                else:
-                    print(f'{ERROR}WASAPI Loopback 僅支援 Windows 平台。')
-                    print(f'{INFO}請提供 URL、檔案路徑或使用 "device" 參數。')
-                    sys.exit(1)
-            elif url.lower() == 'device':
-                return DeviceAudioGetter(
-                    device_index=device_index,
-                    recording_interval=device_recording_interval,
-                    use_loopback=False,
-                )
-            elif is_url(url):
-                return StreamAudioGetter(
-                    url=url,
-                    format=format,
-                    cookies=cookies,
-                    proxy=input_proxy,
-                    realtime_throttle=realtime_processing,
-                )
-            else:
-                return LocalFileAudioGetter(file_path=url, realtime_throttle=realtime_processing)
-
-        audio_getter_future = executor.submit(init_audio_getter)
-        slicer_future = executor.submit(
-            AudioSlicer,
-            min_audio_length=min_audio_length,
-            max_audio_length=max_audio_length,
-            target_audio_length=target_audio_length,
-            continuous_no_speech_threshold=continuous_no_speech_threshold,
-            dynamic_no_speech_threshold=not disable_dynamic_no_speech_threshold,
-            prefix_retention_length=prefix_retention_length,
-            vad_threshold=vad_threshold,
-            dynamic_vad_threshold=not disable_dynamic_vad_threshold,
-            vad_every_n_frames=vad_every_n_frames,
-            disable_vad=disable_vad,
-            vad_backend=vad_backend,
-            firered_vad_model_path=firered_vad_model_path,
-            slicing_mode=slicing_mode,
-            omnivad_smooth_window_size=omnivad_smooth_window_size,
-            omnivad_pad_start_frame=omnivad_pad_start_frame,
-            omnivad_min_speech_frame=omnivad_min_speech_frame,
-            omnivad_max_speech_frame=omnivad_max_speech_frame,
-            omnivad_min_silence_frame=omnivad_min_silence_frame,
-            omnivad_threshold=omnivad_threshold,
-            omnivad_adaptive_cut_enabled=kwargs.get('omnivad_adaptive_cut_enabled', False),
-            omnivad_adaptive_cut_max_audio_length=kwargs.get('omnivad_adaptive_cut_max_audio_length', 14),
-            omnivad_adaptive_cut_depth_db=kwargs.get('omnivad_adaptive_cut_depth_db', 12),
-            native_short_segment_target=native_short_segment_target(use_qwen3_asr, language),
-            preprocessor=build_audio_preprocessor(
-                enabled=bool(audio_preprocess),
-                agc_enabled=not bool(disable_audio_agc),
-                agc_max_gain_db=audio_agc_max_gain_db,
-                highpass_enabled=bool(audio_highpass),
-            ),
-        )
-
-        def init_transcriber():
-            common_args = {
-                'whisper_filters': whisper_filters,
-                'print_result': False,
-                'output_timestamps': output_timestamps,
-                'disable_transcription_context': disable_transcription_context,
-                'transcription_initial_prompt': transcription_initial_prompt,
-                'asr_corrections_enabled': asr_corrections_enabled,
-                'asr_correction_log_enabled': asr_correction_log_enabled,
-                'asr_correction_learning_enabled': asr_correction_learning_enabled,
-                'asr_correction_rules': asr_correction_rules,
-                'asr_corrections_case_sensitive': asr_corrections_case_sensitive,
-                'asr_output_language': language,
-            }
-            if str(asr_compute_backend).lower() == 'cpu':
-                sherpa_model = None
-                if use_qwen3_asr:
-                    sherpa_model = qwen3_asr_model or model
-                elif use_sensevoice_asr:
-                    sherpa_model = sensevoice_model
-                elif use_nemo_asr:
-                    sherpa_model = nemo_asr_model or model
-                if sherpa_model:
-                    return SherpaOnnxTranscriber(model=sherpa_model, language=language, **common_args)
-            if use_qwen3_asr:
-                import torch
-                qwen_model = qwen3_asr_model or model
-                qwen_dtype = qwen3_asr_dtype or qwen3_dtype
-                qwen_quant = qwen3_asr_quantization or ('4bit' if qwen3_load_in_4bit else 'none')
-                qwen_device_map = resolve_qwen3_device_map(
-                    torch_module=torch,
-                    requested_device_map=qwen3_asr_device_map,
-                    runtime_profile=runtime_profile,
-                    device_policy=runtime_device_policy,
-                    allow_integrated_gpu=runtime_allow_integrated_gpu,
-                )
-                if qwen_device_map == 'cpu' and str(qwen_dtype).lower() in {'bfloat16', 'float16'}:
-                    qwen_dtype = 'float32'
-                    print(f'{INFO}Qwen3-ASR fell back to CPU; using float32 dtype for compatibility')
-                print(f'{INFO}Qwen3-ASR device map resolved: {qwen_device_map} '
-                      f'(profile={runtime_profile}, policy={runtime_device_policy})')
-                return Qwen3ASRTranscriber(model=qwen_model, language=language,
-                                          dtype=qwen_dtype, device_map=qwen_device_map,
-                                          quantization=qwen_quant,
-                                          rms_threshold=qwen3_rms_threshold, **common_args)
-            elif use_sensevoice_asr:
-                import torch
-                resolved_device = resolve_qwen3_device_map(
-                    torch_module=torch,
-                    requested_device_map=sensevoice_device,
-                    runtime_profile=runtime_profile,
-                    device_policy=runtime_device_policy,
-                    allow_integrated_gpu=runtime_allow_integrated_gpu,
-                )
-                print(f'{INFO}SenseVoice device resolved: {resolved_device} '
-                      f'(profile={runtime_profile}, policy={runtime_device_policy})')
-                return SenseVoiceTranscriber(model=sensevoice_model, language=language,
-                                             device=resolved_device, **common_args)
-            elif use_hf_asr:
-                return HFTranscriber(model=model, language=language, proxy=processing_proxy, **common_args)
-            elif use_nemo_asr:
-                import torch
-                resolved_device = resolve_qwen3_device_map(
-                    torch_module=torch,
-                    requested_device_map=nemo_asr_device,
-                    runtime_profile=runtime_profile,
-                    device_policy=runtime_device_policy,
-                    allow_integrated_gpu=runtime_allow_integrated_gpu,
-                )
-                print(f'{INFO}NVIDIA Parakeet device resolved: {resolved_device} '
-                      f'(profile={runtime_profile}, policy={runtime_device_policy})')
-                return NemoASRTranscriber(model=nemo_asr_model or model,
-                                          language=language,
-                                          proxy=processing_proxy,
-                                          device=resolved_device,
-                                          decoding=nemo_asr_decoding or 'tdt',
-                                          dtype=nemo_asr_dtype or 'bfloat16',
-                                          runtime_profile=runtime_profile,
-                                          **common_args)
-            elif use_openai_transcription_api:
-                return RemoteOpenaiTranscriber(model=openai_transcription_model,
-                                               language=language,
-                                               proxy=processing_proxy,
-                                               api_key=openai_transcription_api_key,
-                                               **common_args)
-            elif use_gemini_transcription_api:
-                return GeminiTranscriber(
-                    model=gemini_transcription_model, language=language, proxy=processing_proxy,
-                    api_key=kwargs.get('gemini_transcription_api_key') or google_api_key,
-                    vocabulary=kwargs.get('gemini_transcription_vocabulary'),
-                    base_url=kwargs.get('gemini_transcription_base_url'), **common_args)
-            else:
-                return OpenaiWhisper(model=model, language=language, **common_args)
-
-        transcriber_future = executor.submit(init_transcriber)
-
-        def init_translator():
-            if not translation_prompt:
-                return None
-            import json as _json
-            glossary = {}
-            if translation_glossary:
-                try:
-                    glossary = _json.loads(translation_glossary)
-                    if not isinstance(glossary, dict):
-                        glossary = {}
-                except (ValueError, TypeError):
-                    pass
-            provider = translation_provider
-            if provider == "auto":
-                provider = "gemini" if google_api_key else (
-                    "openai_compatible" if gpt_base_url else "openai"
-                )
-            translation_model = gemini_model if provider == "gemini" else gpt_model
-            model_family = resolve_model_family(
-                translation_model_family,
-                translation_model,
-                provider,
-            )
-            capabilities = get_capabilities(model_family)
-            optimizer_active = hy_mt2_optimizer_enabled and model_family == 'hy_mt2'
-            index_active = index_translate_optimizer_enabled and model_family == 'index_translate'
-            effective_history_size = max(translation_history_size, max(0, min(5, hy_mt2_context_window if optimizer_active else index_translate_context_window))) if optimizer_active or index_active else translation_history_size
-            max_concurrency = int(translation_max_concurrency or 0)
-            max_concurrency = max_concurrency or capabilities.default_max_concurrency
-            if provider == "gemini":
-                llm_client = LLMClient(
-                    llm_type=LLMClient.LLM_TYPE.GEMINI,
-                    model=gemini_model,
-                    prompt=translation_prompt,
-                    translation_target_language=kwargs.get("translation_target_language"),
-                    history_size=effective_history_size,
-                    proxy=processing_proxy,
-                    use_json_result=use_json_result,
-                    gemini_base_url=gemini_base_url,
-                    glossary=glossary,
-                    model_family=model_family,
-                    output_format=translation_output_format,
-                    max_output_tokens=translation_max_output_tokens,
-                    provider=provider,
-                    glossary_audit_enabled=translation_glossary_audit_enabled,
-                    hy_mt2_optimizer_enabled=optimizer_active,
-                    hy_mt2_context_window=hy_mt2_context_window,
-                    hy_mt2_max_context_chars=hy_mt2_max_context_chars,
-                    hy_mt2_max_terms=hy_mt2_max_terms,
-                    hy_mt2_style=hy_mt2_style,
-                    hy_mt2_style_text=hy_mt2_style_text,
-                    hy_mt2_preferences=hy_mt2_preferences,
-                    hy_mt2_debug=hy_mt2_debug,
-                    hy_mt2_aliases=hy_mt2_aliases,
-                    hy_mt2_glossary_folder=hy_mt2_glossary_folder,
-                    index_translate_optimizer_enabled=index_translate_optimizer_enabled,
-                    index_translate_context_window=index_translate_context_window,
-                    index_translate_max_context_chars=index_translate_max_context_chars,
-                    index_translate_max_terms=index_translate_max_terms,
-                    index_translate_style=index_translate_style,
-                    index_translate_style_text=index_translate_style_text,
-                    index_translate_preferences=index_translate_preferences,
-                    index_translate_debug=index_translate_debug,
-                    index_translate_aliases=index_translate_aliases,
-                    index_translate_glossary_folder=index_translate_glossary_folder,
-                )
-            else:
-                llm_client = LLMClient(
-                    llm_type=LLMClient.LLM_TYPE.GPT,
-                    api_key=openai_api_key,
-                    base_url=gpt_base_url,
-                    request_timeout=max(1.0, float(translation_timeout or 30)),
-                    model=gpt_model,
-                    prompt=translation_prompt,
-                    translation_target_language=kwargs.get("translation_target_language"),
-                    history_size=effective_history_size,
-                    proxy=processing_proxy,
-                    use_json_result=use_json_result,
-                    glossary=glossary,
-                    model_family=model_family,
-                    output_format=translation_output_format,
-                    max_output_tokens=translation_max_output_tokens,
-                    provider=provider,
-                    glossary_audit_enabled=translation_glossary_audit_enabled,
-                    hy_mt2_optimizer_enabled=optimizer_active,
-                    hy_mt2_context_window=hy_mt2_context_window,
-                    hy_mt2_max_context_chars=hy_mt2_max_context_chars,
-                    hy_mt2_max_terms=hy_mt2_max_terms,
-                    hy_mt2_style=hy_mt2_style,
-                    hy_mt2_style_text=hy_mt2_style_text,
-                    hy_mt2_preferences=hy_mt2_preferences,
-                    hy_mt2_debug=hy_mt2_debug,
-                    hy_mt2_aliases=hy_mt2_aliases,
-                    hy_mt2_glossary_folder=hy_mt2_glossary_folder,
-                    index_translate_optimizer_enabled=index_translate_optimizer_enabled,
-                    index_translate_context_window=index_translate_context_window,
-                    index_translate_max_context_chars=index_translate_max_context_chars,
-                    index_translate_max_terms=index_translate_max_terms,
-                    index_translate_style=index_translate_style,
-                    index_translate_style_text=index_translate_style_text,
-                    index_translate_preferences=index_translate_preferences,
-                    index_translate_debug=index_translate_debug,
-                    index_translate_aliases=index_translate_aliases,
-                    index_translate_glossary_folder=index_translate_glossary_folder,
-                )
-            return ParallelTranslator(
-                llm_client=llm_client,
-                timeout=translation_timeout,
-                retry_if_translation_fails=retry_if_translation_fails,
-                max_concurrency=max_concurrency,
-            )
-
-        translator_future = executor.submit(init_translator)
-        exporter_future = executor.submit(
-            ResultExporter,
-            cqhttp_url=cqhttp_url,
-            cqhttp_token=cqhttp_token,
-            discord_webhook_url=discord_webhook_url,
-            telegram_token=telegram_token,
-            telegram_chat_id=telegram_chat_id,
-            output_file_path=output_file_path,
-            proxy=output_proxy,
-            output_whisper_result=not hide_transcribe_result,
-            output_timestamps=output_timestamps,
-            subtitle_share_push_url=subtitle_share_push_url,
-            subtitle_share_token=subtitle_share_token,
-            show_latency_log=show_latency_log,
-            require_translation=bool(translation_prompt and paired_subtitle_mode),
-            emit_json_events=emit_json_events,
-        )
-
-        audio_getter = audio_getter_future.result()
-        try:
-            slicer = slicer_future.result()
-            transcriber = transcriber_future.result()
-            translator = translator_future.result()
-            exporter = exporter_future.result()
-        except BaseException:
-            if isinstance(audio_getter, ProcessAudioGetter):
-                audio_getter.close()
-            raise
-        segmenter = create_subtitle_segmenter(dict(kwargs, url=url), segmenter_cls=SubtitleSegmenter)
-        if hasattr(segmenter, "activity"):
-            segmenter.activity = slicer_to_transcriber_queue
-
-    if hasattr(audio_getter, '_exit_handler'):
-        signal.signal(signal.SIGINT, audio_getter._exit_handler)
-
-    workers = PipelineWorkers()
-    # Start working
-    workers.start(audio_getter.loop, output_queue=getter_to_slicer_queue)
-    workers.start(
-        slicer.loop,
-        input_queue=getter_to_slicer_queue,
-        output_queue=slicer_to_transcriber_queue,
-    )
-    workers.start(
-        transcriber.loop,
-        input_queue=slicer_to_transcriber_queue,
-        output_queue=transcriber_to_segmenter_queue,
-    )
-    workers.start(
-        segmenter.loop,
-        input_queue=transcriber_to_segmenter_queue,
-        output_queue=segmenter_to_translator_queue,
-    )
-    if translator:
-        workers.start(
-            translator.loop,
-            input_queue=segmenter_to_translator_queue,
-            output_queue=translator_to_exporter_queue,
-        )
-    exporter_thread = workers.start(
-        exporter.loop,
-        input_queue=translator_to_exporter_queue,
-    )
-    # The ASR constructor has completed and the audio/ASR workers are running.
-    # Keep this machine-readable signal separate from human-readable log text.
-    print('__ST_ASR_READY__', flush=True)
-    print(f'{INFO}Initialization complete, starting up...', flush=True)
-
-    _watch_backend_stop(getattr(audio_getter, "stop", lambda: None))
-    pipeline_exit_code = 0
+    pipeline_exit_code = 1
     try:
-        while exporter_thread.is_alive():
-            workers.raise_if_failed()
-            for monitor in backlog_monitors:
-                monitor.check()
-            time.sleep(0.2)
-        workers.raise_if_failed()
-    except BaseException:
-        pipeline_exit_code = 1
-        raise
+        pipeline_exit_code = run_inprocess_pipeline(
+            url, kwargs, None, load_asr=_load_asr, on_start=_install_stop_handler,
+            subtitle_share_push_url=subtitle_share_push_url, subtitle_share_token=subtitle_share_token)
     finally:
-        if hasattr(audio_getter, "stop"):
-            audio_getter.stop()
         if managed_subtitle_share_server:
             if managed_subtitle_share_task_id:
                 managed_subtitle_share_server.finish_task(managed_subtitle_share_task_id, pipeline_exit_code)
                 time.sleep(0.2)
             managed_subtitle_share_server.stop()
-    print(f'{INFO}All processing completed, program exits.')
 
 
 def _start_subtitle_share_server(host: str, port: int):
@@ -678,7 +169,7 @@ def _start_subtitle_share_server(host: str, port: int):
 
 def _run_preloaded_task(url: str, args: dict, manager: PreloadedTranscriberManager,
                         share_server: SubtitleShareServer | None = None) -> int:
-    config = build_asr_config(args)
+    config = _asr_config(args)
     transcriber = manager.get_for_run(config)
     controller = PipelineController()
     _watch_backend_stop(controller.request_stop)
@@ -738,9 +229,14 @@ def _run_preloaded_task(url: str, args: dict, manager: PreloadedTranscriberManag
 
 
 def run_preloaded_cli(url: str, args: dict) -> None:
+    configure_utf8_stdio()
+    configure_logging()
     manager = PreloadedTranscriberManager()
-    config = build_asr_config(args)
-    print(f"{INFO}{manager.preload(config)}")
+    config = _asr_config(args)
+    start = time.perf_counter()
+    status = manager.preload(config)
+    args = dict(args, _model_load_ms=(time.perf_counter() - start) * 1000)
+    print(f"{INFO}{status}")
 
     keep_loaded = bool(args.get("keep_asr_loaded")) and os.environ.get("STREAM_TRANSLATOR_STOP_ON_EOF") != "1"
     share_server = None
@@ -752,6 +248,7 @@ def run_preloaded_cli(url: str, args: dict) -> None:
         next_url = url
         while next_url:
             _run_preloaded_task(next_url, args, manager, share_server=share_server)
+            args.pop("_model_load_ms", None)
             if not keep_loaded:
                 break
             try:
@@ -767,11 +264,79 @@ def run_preloaded_cli(url: str, args: dict) -> None:
         print(f"{INFO}{manager.unload()}")
 
 
+def _add_audio_arguments(parser, **kwargs):
+    parser.add_argument(
+        '--device_recording_interval',
+        type=float,
+        default=kwargs.get('device_recording_interval', 0.1),
+        help=
+        'The shorter the recording interval, the lower the latency, but it will increase CPU usage. It is recommended to set it between 0.1 and 1.0.'
+    )
+    parser.add_argument('--list_devices', action='store_true', help='Print all audio devices info then exit.')
+    parser.add_argument('--mic', action='store_true', help='Use microphone instead of system audio (loopback).')
+    parser.add_argument('--loopback', action='store_true', help='Directly capture system audio output (Windows WASAPI loopback).')
+    parser.add_argument('--process_id', type=int, default=None, help='Target PID for process_audio source (Windows process tree).')
+    parser.add_argument('--process_start_time', type=str, default=None, help='Target process creation FILETIME; prevents PID reuse.')
+
+    parser.add_argument('--min_audio_length', type=float, default=kwargs.get('min_audio_length', 0.7), help='Minimum slice audio length in seconds.')
+    parser.add_argument('--max_audio_length', type=float, default=kwargs.get('max_audio_length', 6.0), help='Maximum slice audio length in seconds.')
+    parser.add_argument(
+        '--target_audio_length',
+        type=float,
+        default=kwargs.get('target_audio_length', 3.0),
+        help=
+        'When dynamic no speech threshold is enabled (enabled by default), the program will slice the audio as close to this length as possible.'
+    )
+    parser.add_argument(
+        '--continuous_no_speech_threshold',
+        type=float,
+        default=kwargs.get('continuous_no_speech_threshold', 0.5),
+        help=
+        'Slice if there is no speech during this number of seconds. If the dynamic no speech threshold is enabled (enabled by default), the actual threshold will be dynamically adjusted based on this value.'
+    )
+    parser.add_argument('--disable_dynamic_no_speech_threshold',
+                        action='store_true',
+                        help='Set this flag to disable dynamic no speech threshold.')
+    parser.add_argument('--prefix_retention_length',
+                        type=float,
+                        default=kwargs.get('prefix_retention_length', 0.25),
+                        help='The length of the retention prefix audio during slicing.')
+    parser.add_argument(
+        '--vad_threshold',
+        type=float,
+        default=kwargs.get('vad_threshold', 0.35),
+        help=
+        'Range 0~1. the higher this value, the stricter the speech judgment. If dynamic VAD threshold is enabled (enabled by default), this threshold will be adjusted dynamically based on this value.'
+    )
+    parser.add_argument('--disable_dynamic_vad_threshold',
+                        action='store_true',
+                        help='Set this flag to disable dynamic VAD threshold.')
+    parser.add_argument('--disable_vad',
+                        action='store_true',
+                        help='Disable voice activity detection and slice audio by length only.')
+    parser.add_argument('--vad_every_n_frames',
+                        type=int,
+                        help='Run VAD once every N audio frames while a segment is active.')
+    parser.add_argument('--vad_backend',
+                        type=str,
+                        choices=['silero', 'firered'],
+                        default=kwargs.get('vad_backend', 'firered'),
+                        help='VAD backend used for audio slicing. FireRedVAD requires the omnivad library.')
+    parser.add_argument('--firered_vad_model_path',
+                        type=str,
+                        default=None,
+                        help='Optional OmniVAD FireRedVAD .omnivad model path. If omitted, the bundled OmniVAD model is used.')
+    disable_vad = kwargs.get('disable_vad', False)
+    vad_every_n_frames = kwargs.get('vad_every_n_frames', 1)
+    parser.set_defaults(disable_vad=disable_vad, vad_every_n_frames=vad_every_n_frames)
+
+
 def cli():
     if sys.argv[1:] == ['--cpu_asr_benchmark']:
         from .cpu_asr_benchmark import main as benchmark
         return benchmark()
     configure_utf8_stdio()
+    configure_logging(standalone=True)
     print(f'{INFO}Version: {__version__}')
     parser = argparse.ArgumentParser(description='Parameters for translator.py')
     parser.add_argument('--cpu_asr_benchmark', action='store_true', help='Measure CPU INT8 performance and exit.')
@@ -839,68 +404,7 @@ def cli():
         help=
         'The index of the device that needs to be recorded. If not set, the system default recording device will be used.'
     )
-    parser.add_argument(
-        '--device_recording_interval',
-        type=float,
-        default=0.1,
-        help=
-        'The shorter the recording interval, the lower the latency, but it will increase CPU usage. It is recommended to set it between 0.1 and 1.0.'
-    )
-    parser.add_argument('--list_devices', action='store_true', help='Print all audio devices info then exit.')
-    parser.add_argument('--mic', action='store_true', help='Use microphone instead of system audio (loopback).')
-    parser.add_argument('--loopback', action='store_true', help='Directly capture system audio output (Windows WASAPI loopback).')
-    parser.add_argument('--process_id', type=int, default=None, help='Target PID for process_audio source (Windows process tree).')
-    parser.add_argument('--process_start_time', type=str, default=None, help='Target process creation FILETIME; prevents PID reuse.')
-
-    parser.add_argument('--min_audio_length', type=float, default=0.7, help='Minimum slice audio length in seconds.')
-    parser.add_argument('--max_audio_length', type=float, default=6.0, help='Maximum slice audio length in seconds.')
-    parser.add_argument(
-        '--target_audio_length',
-        type=float,
-        default=3.0,
-        help=
-        'When dynamic no speech threshold is enabled (enabled by default), the program will slice the audio as close to this length as possible.'
-    )
-    parser.add_argument(
-        '--continuous_no_speech_threshold',
-        type=float,
-        default=0.5,
-        help=
-        'Slice if there is no speech during this number of seconds. If the dynamic no speech threshold is enabled (enabled by default), the actual threshold will be dynamically adjusted based on this value.'
-    )
-    parser.add_argument('--disable_dynamic_no_speech_threshold',
-                        action='store_true',
-                        help='Set this flag to disable dynamic no speech threshold.')
-    parser.add_argument('--prefix_retention_length',
-                        type=float,
-                        default=0.25,
-                        help='The length of the retention prefix audio during slicing.')
-    parser.add_argument(
-        '--vad_threshold',
-        type=float,
-        default=0.35,
-        help=
-        'Range 0~1. the higher this value, the stricter the speech judgment. If dynamic VAD threshold is enabled (enabled by default), this threshold will be adjusted dynamically based on this value.'
-    )
-    parser.add_argument('--disable_dynamic_vad_threshold',
-                        action='store_true',
-                        help='Set this flag to disable dynamic VAD threshold.')
-    parser.add_argument('--disable_vad',
-                        action='store_true',
-                        help='Disable voice activity detection and slice audio by length only.')
-    parser.add_argument('--vad_every_n_frames',
-                        type=int,
-                        default=1,
-                        help='Run VAD once every N audio frames while a segment is active.')
-    parser.add_argument('--vad_backend',
-                        type=str,
-                        choices=['silero', 'firered'],
-                        default='firered',
-                        help='VAD backend used for audio slicing. FireRedVAD requires the omnivad library.')
-    parser.add_argument('--firered_vad_model_path',
-                        type=str,
-                        default=None,
-                        help='Optional OmniVAD FireRedVAD .omnivad model path. If omitted, the bundled OmniVAD model is used.')
+    _add_audio_arguments(parser, **PIPELINE_DEFAULTS)
     parser.add_argument('--slicing_mode', choices=['legacy', 'omnivad_native'], default='omnivad_native',
                         help='Use legacy probability slicing or OmniStreamVAD native START/END events.')
     parser.add_argument('--omnivad_smooth_window_size', type=int, default=5)

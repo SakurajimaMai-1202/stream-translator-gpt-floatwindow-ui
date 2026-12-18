@@ -4,14 +4,24 @@ import sys
 import threading
 import time
 
+from .startup import configure_logging, report_startup
 from .audio_getter import StreamAudioGetter, LocalFileAudioGetter, DeviceAudioGetter
 from .process_audio_capture import ProcessAudioGetter
 from .audio_slicer import AudioSlicer
 from .audio_preprocessor import build_audio_preprocessor
-from .common import AudioSourceQueue, ClientPool, FRAME_DURATION, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, configure_utf8_stdio
+from .common import AudioSourceQueue, ApiKeyPool, FRAME_DURATION, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, configure_utf8_stdio
 from .result_exporter import ResultExporter
 from .ja_punctuator import JA_PUNCT_ENV_VAR, JapanesePunctuator, resolve_ja_punct_model_dir, should_preload_ja_punct
 from .subtitle_segmenter import SubtitleSegmenter, model_emits_punctuation
+
+
+PIPELINE_DEFAULTS = {
+    "format": "ba/wa*", "min_audio_length": 0.7, "max_audio_length": 6.0,
+    "target_audio_length": 3.0, "continuous_no_speech_threshold": 0.5,
+    "prefix_retention_length": 0.25, "vad_threshold": 0.35, "vad_backend": "firered",
+    "slicing_mode": "omnivad_native", "gemini_model": "gemini-2.5-flash-lite",
+    "gpt_model": "gpt-5-nano", "translation_model_family": "auto", "use_json_result": False,
+}
 
 
 class PipelineController:
@@ -118,11 +128,12 @@ def create_translator(options: dict):
 
     from .llm_translator import LLMClient, ParallelTranslator
     from .translation_policy import get_capabilities, resolve_model_family
-    provider = options.get("translation_provider") or (
-        "gemini" if options.get("google_api_key") else (
-            "openai_compatible" if options.get("openai_base_url") else "openai"
+    provider = options.get("translation_provider")
+    if not provider or provider == "auto":
+        provider = (
+            "gemini" if options.get("google_api_key") else
+            "openai_compatible" if options.get("gpt_base_url") or options.get("openai_base_url") else "openai"
         )
-    )
     model = options.get("gemini_model") if provider == "gemini" else options.get("gpt_model")
     model_family = resolve_model_family(
         options.get("translation_model_family"),
@@ -249,7 +260,7 @@ def create_exporter(options: dict, subtitle_share_push_url: str | None, subtitle
     )
 
 
-def create_subtitle_segmenter(options: dict, *, segmenter_cls=SubtitleSegmenter):
+def create_subtitle_segmenter(options: dict, *, segmenter_cls=None):
     model_id = options.get("model")
     for backend in ("nemo_asr", "sensevoice_asr", "qwen3_asr"):
         if options.get(f"use_{backend}"):
@@ -289,7 +300,7 @@ def create_subtitle_segmenter(options: dict, *, segmenter_cls=SubtitleSegmenter)
         vad_ms = (options.get("omnivad_min_speech_frame", 8) + options.get("omnivad_min_silence_frame", 20)) * 10
         # A capture chunk and a slicer frame may already be in progress.
         bound_ms = max(new_ms, vad_ms) - chunk * 1000 - FRAME_DURATION * 1000
-    segmenter = segmenter_cls(
+    segmenter = (segmenter_cls or SubtitleSegmenter)(
         emits_punctuation=emits,
         filler_guard_enabled=not emits and not options.get("disable_ja_filler_guard", False),
         punctuator=punctuator,
@@ -313,21 +324,32 @@ def run_inprocess_pipeline(url: str,
                            transcriber,
                            controller: PipelineController | None = None,
                            subtitle_share_push_url: str | None = None,
-                           subtitle_share_token: str | None = None) -> int:
+                           subtitle_share_token: str | None = None,
+                           *, load_asr=None, on_start=None) -> int:
     configure_utf8_stdio()
+    configure_logging()
+    options = {**PIPELINE_DEFAULTS, **options}
     if options.get("proxy"):
-        proxy = options.get("proxy")
-        os.environ["http_proxy"] = proxy
-        os.environ["https_proxy"] = proxy
-        os.environ["HTTP_PROXY"] = proxy
-        os.environ["HTTPS_PROXY"] = proxy
-    if options.get("openai_base_url"):
-        os.environ["OPENAI_BASE_URL"] = options.get("openai_base_url")
+        for key in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+            os.environ[key] = options["proxy"]
+    for current, alias in (("openai_base_url", "gpt_base_url"), ("google_base_url", "gemini_base_url")):
+        options[alias] = options.get(current) or options.get(alias)
+    if options["gpt_base_url"]:
+        os.environ["OPENAI_BASE_URL"] = options["gpt_base_url"]
+    ApiKeyPool.init(openai_api_key=options.get("openai_api_key"), google_api_key=options.get("google_api_key"))
 
-    ClientPool.init(openai_api_key=options.get("openai_api_key"),
-                    google_api_key=options.get("google_api_key"),
-                    proxy=options.get("processing_proxy"),
-                    google_base_url=options.get("google_base_url"))
+    timings = {"model": options.get("_model_load_ms")}
+
+    def timed(name, factory, *args):
+        start = time.perf_counter()
+        result = factory(*args)
+        timings[name] = (time.perf_counter() - start) * 1000
+        return result
+
+    if transcriber is None:
+        if load_asr is None:
+            raise ValueError("A transcriber or ASR loader is required")
+        transcriber = timed("model", load_asr, options)
 
     getter_to_slicer_queue = AudioSourceQueue()
     slicer_to_transcriber_queue = ObservableTaskQueue(audio_source=getter_to_slicer_queue)
@@ -340,8 +362,8 @@ def run_inprocess_pipeline(url: str,
         transcriber_to_segmenter_queue, segmenter_to_translator_queue,
         translator_to_exporter_queue)
 
-    slicer = create_slicer(options)
-    translator = create_translator(options)
+    slicer = timed("slicer", create_slicer, options)
+    translator = timed("translator", create_translator, options)
     # Each invocation owns one source/session; reset before any worker starts.
     if translator is not None:
         translator.llm_client.reset_context()
@@ -354,27 +376,31 @@ def run_inprocess_pipeline(url: str,
     exporter = create_exporter(options, subtitle_share_push_url, subtitle_share_token)
 
     # Open native capture only after the other stages initialize successfully.
-    audio_getter = create_audio_getter(url, options)
+    audio_getter = timed("source", create_audio_getter, url, options)
     if controller is not None:
         controller.set_audio_getter(audio_getter)
 
     workers = PipelineWorkers()
-    print(f"{INFO}Initialization complete, starting up...")
-    workers.start(audio_getter.loop, output_queue=getter_to_slicer_queue)
-    workers.start(slicer.loop, input_queue=getter_to_slicer_queue, output_queue=slicer_to_transcriber_queue)
-    workers.start(transcriber.loop,
-                        input_queue=slicer_to_transcriber_queue,
-                        output_queue=transcriber_to_segmenter_queue)
-    workers.start(segmenter.loop,
-                        input_queue=transcriber_to_segmenter_queue,
-                        output_queue=segmenter_to_translator_queue)
-    if translator:
-        workers.start(translator.loop,
-                            input_queue=segmenter_to_translator_queue,
-                            output_queue=translator_to_exporter_queue)
-    exporter_thread = workers.start(exporter.loop, input_queue=translator_to_exporter_queue)
-
     try:
+        report_startup(options, transcriber, slicer, segmenter, translator, exporter, timings)
+        workers.start(audio_getter.loop, output_queue=getter_to_slicer_queue)
+        workers.start(slicer.loop, input_queue=getter_to_slicer_queue, output_queue=slicer_to_transcriber_queue)
+        workers.start(transcriber.loop,
+                            input_queue=slicer_to_transcriber_queue,
+                            output_queue=transcriber_to_segmenter_queue)
+        workers.start(segmenter.loop,
+                            input_queue=transcriber_to_segmenter_queue,
+                            output_queue=segmenter_to_translator_queue)
+        if translator:
+            workers.start(translator.loop,
+                                input_queue=segmenter_to_translator_queue,
+                                output_queue=translator_to_exporter_queue)
+        exporter_thread = workers.start(exporter.loop, input_queue=translator_to_exporter_queue)
+
+        print("__ST_ASR_READY__", flush=True)
+        print(f"{INFO}Initialization complete, starting up...", flush=True)
+        if on_start:
+            on_start(audio_getter)
         while exporter_thread.is_alive():
             if controller is not None and controller.stop_event.is_set():
                 if hasattr(audio_getter, "stop"):

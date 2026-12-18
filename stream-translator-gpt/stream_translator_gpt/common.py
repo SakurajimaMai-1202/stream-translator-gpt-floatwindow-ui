@@ -37,12 +37,16 @@ class AudioSourceQueue(queue.SimpleQueue):
     """
 
     def put(self, item, block=True, timeout=None, *, timeline_advance=0.0):
-        super().put((item, timeline_advance), block, timeout)
+        super().put((item, timeline_advance, time.perf_counter()), block, timeout)
 
     def put_nowait(self, item):
         self.put(item)
 
     def get_with_timeline(self, block=True, timeout=None):
+        item, advance, _ = self.get_with_arrival(block, timeout)
+        return item, advance
+
+    def get_with_arrival(self, block=True, timeout=None):
         return super().get(block, timeout)
 
     def get(self, block=True, timeout=None):

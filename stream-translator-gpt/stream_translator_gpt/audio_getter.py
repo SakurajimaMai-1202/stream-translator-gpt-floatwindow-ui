@@ -21,9 +21,27 @@ from .common import AudioSourceQueue, AUDIO_STREAM_GAP, SAMPLE_RATE, SAMPLES_PER
 
 
 # Definite configuration failures; ambiguous extractor/decoder failures need repetition.
-_HTTP_DENIED = '來源拒絕存取或不存在（403／404）'
+_HTTP_DENIED = 'HTTP 403 來源拒絕存取'
+_HTTP_MISSING = 'HTTP 404 找不到來源'
 _SPACE_NOT_FOUND = '找不到這個 X Space（網址錯誤、已刪除、尚未開始，或需要登入 Cookie）'
+_AUTH_ERRORS = (
+    (r"sign in to confirm you(?:['’]re| are) not a bot", '防機器人驗證：請更新登入 Cookies', True),
+    (r'\bmembers?[- ]only\b|join this channel|only available to (?:channel )?members|subscribers?[- ]only',
+     '需要會員權限，請使用有權限帳號的 Cookies', True),
+    (r'cookies?[^\n]*(?:invalid|expired|no longer valid|netscape format)|(?:expired|invalid) cookies?',
+     'Cookies 無效或已過期，請重新匯出', True),
+    (r'private video|this video is private|sign in to confirm|(?:login|log in|sign in|authentication) (?:is )?required'
+     r'|requires? (?:a )?login|(?:please |must |to )(?:log in|login|sign in)|(?:sign|log) in to (?:view|watch|access)',
+     '來源需要登入，請設定有效的 Cookies', True),
+)
+_TRANSIENT_ERRORS = (
+    (r'\b429\b.*too many requests|(?:http(?: error)?|server returned)\s*429\b', 'HTTP 429 請求過於頻繁', False),
+    (r'network (?:error|is unreachable|unavailable)|connection (?:reset|refused|aborted|timed out|error)'
+     r'|timed? out|timeout|name resolution|getaddrinfo|unable to resolve|remote end closed|no route to host',
+     '網路連線失敗', False),
+)
 _STREAM_CONFIG_ERRORS = (
+    *_AUTH_ERRORS,
     # Also seen for scheduled Spaces and transient guest-token failures: repeat first.
     (r'twitter space not found', _SPACE_NOT_FOUND, False),
     (r'space ended and replay is disabled', 'X Space 已結束，且主持人沒有開放重播', True),
@@ -34,11 +52,13 @@ _STREAM_CONFIG_ERRORS = (
     # Found" / "Server returned 403" can be a live playlist that is not ready
     # yet, so it must repeat before the stream is given up; it sits below the
     # definite rules so a login or cookies message in the same tail wins.
-    (r'http error\s*(?:403|404):', _HTTP_DENIED, True),
-    (r'this video is private|private video|members.only|sign in to confirm', '來源需要登入或會員權限', True),
+    (r'http error\s*403:', _HTTP_DENIED, True),
+    (r'http error\s*404:', _HTTP_MISSING, True),
     (r'cookies?.*(?:no such file|not found)', 'Cookies 檔案不存在', True),
-    (r'(?:http(?: error)?|server returned)\s*(?:403|404)\b', _HTTP_DENIED, False),
+    (r'(?:http(?: error)?|server returned)\s*403\b', _HTTP_DENIED, False),
+    (r'(?:http(?: error)?|server returned)\s*404\b', _HTTP_MISSING, False),
     (r'unable to extract|invalid data found when processing input', '無法解析來源音訊', False),
+    *_TRANSIENT_ERRORS,
 )
 
 
@@ -106,17 +126,54 @@ def _resolve_cookie_file(url: str, cookies: str | None) -> str | None:
         return None
 
     if not os.path.isfile(cookie_path):
-        print(f'{WARNING}Cookies 檔案不存在，已忽略：{cookie_path}')
+        print(f'{WARNING}Cookies 檔案不存在，已忽略。')
         return None
 
-    if _is_twitter_url(url):
-        file_name = os.path.basename(cookie_path).lower()
-        if any(marker in file_name for marker in ('youtube', 'youtu')):
-            print(
-                f'{WARNING}偵測到 X/Twitter URL 搭配 YouTube cookies，'
-                '已自動忽略 cookies 以降低 guest token / API 錯誤。'
-            )
-            return None
+    if _is_twitter_url(url) and 'youtu' in os.path.basename(cookie_path).lower():
+        print(f'{WARNING}X/Twitter 網址已忽略 YouTube Cookies。')
+        return None
+
+    try:
+        host = (urlparse(url).hostname or '').lower()
+        sites = (host,)
+        # Keep aliases aligned with backend.core.cookie_manager.COOKIE_PLATFORMS.
+        for aliases in (
+            ('youtube.com', 'youtu.be', 'googlevideo.com'),
+            ('x.com', 'twitter.com', 'twimg.com'),
+            ('twitch.tv',),
+            ('tiktok.com', 'tiktokv.com', 'tiktokcdn.com'),
+            ('bilibili.com', 'biliapi.com'),
+        ):
+            if any(host == site or host.endswith('.' + site) for site in aliases):
+                sites = aliases
+                break
+        found = usable = False
+        now = time.time()
+        with open(cookie_path, encoding='utf-8') as jar:
+            if not re.match(r'^# (?:Netscape )?HTTP Cookie File\b', jar.readline()):
+                raise ValueError
+            for line in jar:
+                line = line.removeprefix('#HttpOnly_').rstrip('\r\n')
+                if not line.strip() or line.startswith('#'):
+                    continue
+                try:
+                    domain, subdomains, _, _, expiry, _, _ = line.split('\t')
+                    expires = float(expiry or 0)
+                except ValueError:
+                    continue
+                domain = domain.lower().lstrip('.')
+                if any(domain == site or domain.endswith('.' + site) or
+                       (subdomains == 'TRUE' and site.endswith('.' + domain)) for site in sites):
+                    found = True
+                    usable |= expires == 0 or expires > now
+    except (OSError, ValueError):
+        print(f'{WARNING}Cookies 檔案無法讀取或不符合 Netscape 格式，已忽略，請重新匯出。')
+        return None
+    if found and not usable:
+        print(f'{WARNING}本站 Cookies 已全部過期，已忽略，請重新匯出。')
+        return None
+    if not found:
+        print(f'{WARNING}找不到本站的 Cookies，仍會傳給 yt-dlp 供轉址或嵌入播放器使用。')
 
     return cookie_path
 
@@ -307,35 +364,22 @@ def _resolve_js_runtime_arg() -> str | None:
     return None
 
 
-def _transport(ytdlp_proc, ffmpeg_proc):
-    while ffmpeg_proc.poll() is None:
-        try:
-            chunk = ytdlp_proc.stdout.read(1024)
-            if not chunk:
-                break
-            ffmpeg_proc.stdin.write(chunk)
-        except (BrokenPipeError, OSError):
-            break
-
-    # 優雅結束：先關閉 ffmpeg stdin 讓其自行 flush/退出，再回收 ytdlp
+def _snapshot_children(process):
+    if not getattr(process, 'pid', None) or process.poll() is not None:
+        return
     try:
-        if ffmpeg_proc.stdin and not ffmpeg_proc.stdin.closed:
-            ffmpeg_proc.stdin.close()
-    except Exception:
+        import psutil
+    except ImportError:
+        return
+    try:
+        parent = psutil.Process(process.pid)
+        if process.poll() is None:
+            # Keep identity-aware handles even if a downloader becomes orphaned.
+            known = getattr(process, '_capture_children', set())
+            process._capture_children = {c for c in known if c.is_running()}.union(
+                parent.children(recursive=True))
+    except psutil.Error:
         pass
-
-    if ytdlp_proc.poll() is None:
-        ytdlp_proc.terminate()
-        try:
-            ytdlp_proc.wait(timeout=2)
-        except Exception:
-            ytdlp_proc.kill()
-
-    if ffmpeg_proc.poll() is None:
-        try:
-            ffmpeg_proc.wait(timeout=2)
-        except Exception:
-            ffmpeg_proc.kill()
 
 
 def _open_stream(url: str, format: str, cookies: str, proxy: str, cwd: str):
@@ -368,31 +412,23 @@ def _open_stream(url: str, format: str, cookies: str, proxy: str, cwd: str):
 
     try:
         ffmpeg_cmd = os.path.join(ffmpeg_dir, 'ffmpeg.exe') if ffmpeg_dir else 'ffmpeg'
-        ffmpeg_process = (ffmpeg.input('pipe:', loglevel='error').output('pipe:',
-                                                                         format='f32le',
-                                                                         acodec='pcm_f32le',
-                                                                         ac=1,
-                                                                         ar=SAMPLE_RATE).run_async(pipe_stdin=True,
-                                                                                                  pipe_stdout=True,
-                                                                                                  pipe_stderr=True,
-                                                                                                  cmd=ffmpeg_cmd))
+        graph = ffmpeg.input('pipe:', loglevel='error').output(
+            'pipe:', format='f32le', acodec='pcm_f32le', ac=1, ar=SAMPLE_RATE)
+        # Let the OS forward bytes and EOF, without a writer thread to cancel.
+        ffmpeg_process = subprocess.Popen(
+            ffmpeg.compile(graph, cmd=ffmpeg_cmd), stdin=ytdlp_process.stdout,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except ffmpeg.Error as exc:
-        StreamAudioGetter._stop_process(ytdlp_process)
+        StreamAudioGetter._stop_process(ytdlp_process, tree=True)
         raise RuntimeError('ffmpeg 無法啟動') from exc
     except OSError:
-        StreamAudioGetter._stop_process(ytdlp_process)
+        StreamAudioGetter._stop_process(ytdlp_process, tree=True)
         raise
 
-    _capture_stream_stderr(ffmpeg_process)
+    finally:
+        ytdlp_process.stdout.close()
 
-    thread = threading.Thread(
-        target=_transport,
-        args=(ytdlp_process, ffmpeg_process),
-        daemon=True,
-        name='stream-transport',
-    )
-    thread.start()
-    ffmpeg_process._transport_thread = thread
+    _capture_stream_stderr(ffmpeg_process)
     return ffmpeg_process, ytdlp_process
 
 
@@ -404,6 +440,60 @@ class StreamAudioGetter(LoopWorkerBase):
     MAX_UNKNOWN_EOF_CHECKS = 3
     MAX_UNKNOWN_EOF_SECONDS = 10 * 60.0
 
+    STOP_TIMEOUT_SECONDS = 5.0
+    MAX_RECONNECT_DELAY_SECONDS = 15.0
+
+    def _transition(self, state, reason):
+        if self._state != state:
+            print(f'{INFO}串流狀態 {self._state or "初始"} → {state}：{reason}', flush=True)
+            self._state = state
+
+    def _retry_wait(self, reason):
+        self._transition('reconnecting', reason)
+        delay = min(self.MAX_RECONNECT_DELAY_SECONDS,
+                    self.YOUTUBE_RECONNECT_DELAY_SECONDS * 2 ** self._retry_step)
+        self._retry_step = min(4, self._retry_step + 1)
+        return self._stop_event.wait(delay)
+
+    def _probe(self, cmd, **kwargs):
+        with self._probe_lock:
+            if not self.running or self._stop_event.is_set():
+                return None
+            deadline = time.monotonic() + 15
+            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+            self._probe_process = process
+            if not self.running or self._stop_event.is_set():
+                self._stop_process(process, self._stop_deadline, tree=True)
+        drained = False
+        try:
+            # communicate drains both pipes even when metadata exceeds pipe capacity.
+            while self.running and not self._stop_event.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd, 15)
+                try:
+                    stdout, stderr = process.communicate(timeout=min(0.1, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                drained = True
+                return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
+        finally:
+            with self._probe_lock:
+                self._stop_process(process, self._stop_deadline, tree=True)
+                self._probe_process = None
+            if not drained:
+                try:
+                    remaining = 0.5 if self._stop_deadline is None else self._stop_deadline - time.monotonic()
+                    process.communicate(timeout=max(0, min(0.5, remaining)))
+                except (subprocess.TimeoutExpired, OSError, ValueError):
+                    # Windows communicate readers close their own handles. Closing
+                    # a buffered pipe while read() holds its lock can block stop.
+                    for name in ('stdout', 'stderr'):
+                        reader = getattr(process, name + '_thread', None)
+                        pipe = getattr(process, name, None)
+                        if pipe and not (reader and reader.is_alive()):
+                            pipe.close()
+
     def _source_status(self):
         """Return live, finite, ended, or unknown; transport EOF is not proof."""
         self._metadata_answered = False
@@ -413,16 +503,21 @@ class StreamAudioGetter(LoopWorkerBase):
                 ffmpeg_dir=_resolve_ffmpeg_dir(), js_runtime_arg=_resolve_js_runtime_arg(),
                 metadata=True)
             # Metadata is bounded and must not inherit infinite fragment retries.
-            result = subprocess.run(cmd, capture_output=True, text=True,
-                                    encoding='utf-8', errors='replace', timeout=15)
+            result = self._probe(cmd, text=True, encoding='utf-8', errors='replace')
+            if result is None or not self.running:
+                return 'unknown'
             if result.returncode:
-                self._check_stream_error(getattr(result, 'stderr', ''))
+                self._check_stream_error(getattr(result, 'stderr', ''), failed_probe=True)
                 return 'unknown'
             info = json.loads(result.stdout)
         except FileNotFoundError as exc:
             self._check_stream_error('', exc)
             raise
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            if self.running:
+                self._check_stream_error('network timeout')
+            return 'unknown'
+        except (OSError, ValueError):
             self._check_stream_error('')
             return 'unknown'
         if not isinstance(info, dict):
@@ -448,6 +543,11 @@ class StreamAudioGetter(LoopWorkerBase):
         self.ytdlp_process = None
         self._reader_thread = None
         self._stop_event = threading.Event()
+        self._probe_lock = threading.RLock()
+        self._stop_deadline = None
+        self._probe_process = None
+        self._state = None
+        self._retry_step = 0
         self.byte_size = round(SAMPLES_PER_FRAME * 4)  # Factor 4 comes from float32 (4 bytes per sample)
         self.running = True
         self._received_audio = False
@@ -457,62 +557,102 @@ class StreamAudioGetter(LoopWorkerBase):
         self._startup_error = None
         self._startup_failures = 0
 
-    def _check_stream_error(self, text, exc=None):
+    def _check_stream_error(self, text, exc=None, *, failed_probe=False):
+        text = '\n'.join(line for line in text.splitlines() if not line.startswith('WARNING:'))
+        errors = '\n'.join(re.sub(r'https?://\S+', '', line) for line in text.splitlines()
+                           if line.startswith('ERROR:'))
+        rule = None
         reason = None
         permanent = False
         if isinstance(exc, FileNotFoundError):
             reason, permanent = '缺少 yt-dlp 或 ffmpeg 執行檔', True
         else:
-            for pattern, label, definite in _STREAM_CONFIG_ERRORS:
-                if re.search(pattern, text, re.IGNORECASE):
+            for candidate in _STREAM_CONFIG_ERRORS:
+                pattern, label, definite = candidate
+                if re.search(pattern, errors if candidate in _AUTH_ERRORS else text, re.IGNORECASE):
+                    rule = candidate
                     reason, permanent = label, definite
                     break
+        if reason:
+            self._reconnect_notice(f'串流來源錯誤：{reason}')
+        if rule in _TRANSIENT_ERRORS:
+            self._startup_error = None
+            self._startup_failures = 0
+            return
         if reason and not permanent and not self._received_audio:
             # ffmpeg lines carry a per-process pointer ("[https @ 0x…]") and often
             # a signed URL, so the same denial never repeats as identical text.
             # Space lookups may add varying warning lines around the same error.
-            signature = reason if reason in (_HTTP_DENIED, _SPACE_NOT_FOUND) else text.strip()
+            signature = reason if reason == _SPACE_NOT_FOUND else text.strip()
+            if reason in (_HTTP_DENIED, _HTTP_MISSING):
+                signature = 'HTTP 403/404'
             self._startup_failures = self._startup_failures + 1 if signature == self._startup_error else 1
             self._startup_error = signature
             permanent = self._startup_failures >= 5
         elif not reason:
             self._startup_error = None
             self._startup_failures = 0
-        # A live source that already delivered audio keeps reconnecting until
-        # the user stops it; expired fragment URLs (403) are routine there.
-        if permanent and not self._received_audio:
+        # Download tails may refer to stale fragments long after playback starts.
+        if permanent and (not self._received_audio or (failed_probe and rule in _AUTH_ERRORS)):
             # Never echo raw stderr: URLs, cookies and headers can contain credentials.
             message = f'串流設定錯誤，無法開啟來源：{reason}'
+            self._transition('given_up', reason)
             print(f'{ERROR}{message}', flush=True)
             raise RuntimeError(message) from exc
 
     @staticmethod
-    def _stop_process(process) -> None:
-        if not process or process.poll() is not None:
+    def _stop_process(process, deadline=None, *, tree=False) -> None:
+        if not process or (process.poll() is not None and not getattr(process, '_capture_children', None)):
+            return
+        if deadline is None:
+            deadline = time.monotonic() + StreamAudioGetter.STOP_TIMEOUT_SECONDS
+        if tree:
+            _snapshot_children(process)
+        if tree and os.name == 'nt' and getattr(process, 'pid', None) and process.poll() is None:
+            try:
+                subprocess.run(['taskkill.exe', '/PID', str(process.pid), '/T', '/F'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW,
+                               timeout=max(0, min(2, deadline - time.monotonic())))
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if tree and getattr(process, '_capture_children', None):
+            import psutil
+            for child in process._capture_children:
+                try:
+                    child.kill()
+                except psutil.Error:
+                    pass
+        if process.poll() is not None:
             return
         try:
             process.terminate()
-            process.wait(timeout=2)
+            process.wait(timeout=max(0, min(0.5, deadline - time.monotonic())))
         except Exception:
             try:
                 process.kill()
-                process.wait(timeout=2)
+                process.wait(timeout=max(0, deadline - time.monotonic()))
             except Exception:
                 pass
 
     def _close_stream(self) -> None:
+        deadline = self._stop_deadline or time.monotonic() + self.STOP_TIMEOUT_SECONDS
+        if self._probe_lock.acquire(timeout=max(0, deadline - time.monotonic())):
+            try:
+                self._stop_process(self._probe_process, deadline, tree=True)
+            finally:
+                self._probe_lock.release()
         ffmpeg_process = self.ffmpeg_process
         ytdlp_process = self.ytdlp_process
         reader_thread = self._reader_thread
-        transport_thread = getattr(ffmpeg_process, '_transport_thread', None) if ffmpeg_process else None
-        self._stop_process(ffmpeg_process)
-        self._stop_process(ytdlp_process)
+        self._stop_process(ytdlp_process, deadline, tree=True)
+        self._stop_process(ffmpeg_process, deadline)
         current_thread = threading.current_thread()
-        for thread in (reader_thread, transport_thread,
+        for thread in (reader_thread,
                        getattr(ffmpeg_process, '_stderr_thread', None),
                        getattr(ytdlp_process, '_stderr_thread', None)):
             if thread and thread is not current_thread and thread.is_alive():
-                thread.join(timeout=2)
+                thread.join(timeout=max(0, deadline - time.monotonic()))
         self.ffmpeg_process = None
         self.ytdlp_process = None
         self._reader_thread = None
@@ -561,20 +701,30 @@ class StreamAudioGetter(LoopWorkerBase):
 
         self._reader_thread = threading.Thread(target=reader, daemon=True, name='stream-audio-reader')
         self._reader_thread.start()
+        expires = time.monotonic() + self.STREAM_READ_TIMEOUT_SECONDS
+        next_snapshot = 0
         while self.running:
+            if time.monotonic() >= next_snapshot:
+                _snapshot_children(self.ytdlp_process)
+                next_snapshot = time.monotonic() + 1
             try:
-                chunk = read_queue.get(timeout=self.STREAM_READ_TIMEOUT_SECONDS)
+                chunk = read_queue.get(timeout=0.1)
             except queue.Empty as exc:
+                if time.monotonic() < expires:
+                    continue
                 raise TimeoutError(
                     f'串流已連續 {self.STREAM_READ_TIMEOUT_SECONDS:g} 秒沒有音訊資料'
                 ) from exc
             backlog.check()
+            expires = time.monotonic() + self.STREAM_READ_TIMEOUT_SECONDS
             if chunk is finished:
                 return
             if len(chunk) == self.byte_size:
                 yield chunk
 
     def stop(self) -> None:
+        if self._stop_deadline is None:
+            self._stop_deadline = time.monotonic() + self.STOP_TIMEOUT_SECONDS
         self.running = False
         self._stop_event.set()
         self._close_stream()
@@ -584,15 +734,13 @@ class StreamAudioGetter(LoopWorkerBase):
             shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def _exit_handler(self, signum, frame):
-        if self.ffmpeg_process:
-            self.ffmpeg_process.kill()
-        if self.ytdlp_process:
-            self.ytdlp_process.kill()
+        self.stop()
         if hasattr(self, 'temp_dir') and os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir, ignore_errors=True)
         sys.exit(0)
 
     def loop(self, output_queue: queue.SimpleQueue[np.array]):
+        self._transition('connecting', '檢查來源狀態')
         frame_count = 0
         start_time = time.monotonic()
         source_status = self._source_status()
@@ -600,18 +748,22 @@ class StreamAudioGetter(LoopWorkerBase):
         gap_started_at = None
         last_frame_received_at = None
         while self.running:
-            print(f'{INFO}Opening stream: {self.url}')
-            stalled = False
+            self._transition('connecting', '重新開啟來源')
+            healthy_since = None
             stream_failed = False
-            pass_received_audio = False
-            pass_attempt_counted = False
             failure = None
             processes = ()
             try:
-                self.ffmpeg_process, self.ytdlp_process = _open_stream(
-                    self.url, self.format, self.cookies, self.proxy, self.temp_dir
-                )
-                processes = (self.ffmpeg_process, self.ytdlp_process)
+                with self._probe_lock:
+                    if not self.running:
+                        break
+                    processes = _open_stream(
+                        self.url, self.format, self.cookies, self.proxy, self.temp_dir
+                    )
+                    self.ffmpeg_process, self.ytdlp_process = processes
+                    if not self.running:
+                        # Even if stop exhausted its lock timeout, finally owns cleanup.
+                        break
                 for in_bytes in self._read_stream_frames():
                     if not self.running:
                         break
@@ -622,9 +774,14 @@ class StreamAudioGetter(LoopWorkerBase):
                         elapsed = time.monotonic() - start_time
                         sleep_time = expected_time - elapsed
                         if sleep_time > 0:
-                            time.sleep(sleep_time)
+                            if self._stop_event.wait(sleep_time):
+                                break
                     frame_count += 1
-                    pass_received_audio = True
+                    if self._state != 'streaming':
+                        self._transition('streaming', '收到音訊')
+                        healthy_since = frame_received_at
+                    elif frame_received_at - healthy_since >= 30:
+                        self._retry_step = 0
                     self._received_audio = True
                     self._startup_error = None
                     self._startup_failures = 0
@@ -649,14 +806,19 @@ class StreamAudioGetter(LoopWorkerBase):
                         gap_started_at = (last_frame_received_at if last_frame_received_at is not None
                                           else time.monotonic())
                     output_queue.put(AUDIO_STREAM_GAP)
+                    producer = processes[1]
+                    if producer and producer.poll() is None:
+                        try:
+                            producer.wait(timeout=0.5)
+                        except subprocess.TimeoutExpired:
+                            pass
                 stream_failed = any(
                     process and process.poll() not in (None, 0)
-                    for process in (self.ffmpeg_process, self.ytdlp_process)
+                    for process in processes
                 )
             except TimeoutError as exc:
-                stalled = True
-                self._record_tiktok_attempt(pass_received_audio)
-                pass_attempt_counted = True
+                self._transition('stalled', '音訊讀取逾時')
+                self._record_tiktok_attempt(healthy_since is not None)
                 self._reconnect_notice(str(exc))
                 # Flush speech collected before the transport gap now. Without
                 # this marker AudioSlicer can only discover the boundary when
@@ -679,14 +841,24 @@ class StreamAudioGetter(LoopWorkerBase):
                 stderr = '\n'.join(getattr(process, '_stderr_tail', b'').decode('utf-8', errors='replace')
                                    for process in processes)
                 self._check_stream_error((str(failure) if failure else '') + '\n' + stderr, failure)
-                if not pass_attempt_counted:
-                    self._record_tiktok_attempt(pass_received_audio)
+                if self._state != 'stalled':
+                    self._record_tiktok_attempt(healthy_since is not None)
                 if failure is not None:
                     if source_status in ('finite', 'ended'):
+                        self._transition('given_up', '有限音訊來源連線失敗')
                         raise failure
-                    self._reconnect_notice(f'串流連線失敗，稍後重試：{failure}')
+                    reason = '網路或音訊讀取失敗'
+                    if str(failure).startswith(('串流已連續', 'ffmpeg 無法啟動', '無法啟動 yt-dlp')):
+                        reason = str(failure)
+                    elif isinstance(failure, TimeoutError):
+                        reason = '連線逾時'
+                    elif isinstance(failure, ConnectionError):
+                        reason = '網路連線中斷'
+                    self._reconnect_notice(f'串流連線失敗，稍後重試：{reason}')
 
+            stalled = self._state == 'stalled'
             if self.running and source_status in ('finite', 'ended') and (stalled or stream_failed):
+                self._transition('given_up', '有限音訊來源讀取失敗')
                 raise RuntimeError('有限音訊來源讀取失敗；未確認正常結束，無法安全從頭重播。')
             if not self.running or source_status in ('finite', 'ended'):
                 break
@@ -696,6 +868,7 @@ class StreamAudioGetter(LoopWorkerBase):
             unknown_checks = 0
             unknown_started_at = None
             while self.running:
+                self._transition('connecting', '重新確認來源狀態')
                 source_status = self._source_status()
                 confirmed_live = confirmed_live or source_status == 'live'
                 if source_status != 'unknown' or confirmed_live:
@@ -705,11 +878,11 @@ class StreamAudioGetter(LoopWorkerBase):
                 if unknown_started_at is None:
                     unknown_started_at = now
                 if now - unknown_started_at >= self.MAX_UNKNOWN_EOF_SECONDS:
+                    self._transition('given_up', '來源狀態確認逾時')
                     if stalled or stream_failed:
                         # A mid-session stall is a failure, not a normal end of stream.
                         raise RuntimeError('音訊串流中斷且無法確認來源狀態；已達等待上限，停止轉譯。')
-                    print(f'{ERROR}Source status could not be confirmed after EOF/stall; '
-                          'stopping after the metadata wait limit (source was never confirmed live).',
+                    print(f'{ERROR}無法確認來源狀態，等待逾時且未曾確認為直播，停止轉譯。',
                           flush=True)
                     source_status = 'ended'
                     break
@@ -718,25 +891,26 @@ class StreamAudioGetter(LoopWorkerBase):
                 else:
                     unknown_checks = 0
                 if unknown_checks >= self.MAX_UNKNOWN_EOF_CHECKS:
-                    print(f'{WARNING}Ending source after EOF/stall: '
-                          f'{unknown_checks} successful metadata checks returned no live flag; '
-                          'source was never confirmed live.', flush=True)
+                    self._transition('given_up', '多次查詢仍無直播標記')
+                    print(f'{WARNING}停止讀取來源：連續 {unknown_checks} 次查詢成功但沒有直播標記，未曾確認為直播。', flush=True)
                     source_status = 'ended'
                     break
                 # Each failed TikTok status check is another failed attempt: the
                 # bot challenge keeps this inner loop spinning for minutes.
                 self._record_tiktok_attempt(False)
                 self._reconnect_notice('無法確認來源狀態，等待後重新確認…')
-                if self._stop_event.wait(self.YOUTUBE_RECONNECT_DELAY_SECONDS):
+                if self._retry_wait('無法確認來源狀態'):
                     break
             if not self.running:
                 break
             if source_status in ('finite', 'ended'):
                 break
             self._reconnect_notice('來源尚未確認結束，正在重新連線…')
-            if self._stop_event.wait(self.YOUTUBE_RECONNECT_DELAY_SECONDS):
+            if self._retry_wait('讀取逾時' if stalled else '連線中斷或音訊結束'):
                 break
 
+        if self.running and self._state != 'given_up' and source_status in ('finite', 'ended'):
+            self._transition('ended', '音訊來源已結束')
         if hasattr(self, 'temp_dir') and os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir, ignore_errors=True)
         output_queue.put(None)

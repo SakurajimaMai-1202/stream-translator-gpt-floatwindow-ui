@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -112,7 +113,7 @@ def _resolve_url_command() -> list[str] | None:
 _URL_QUERY = re.compile(r"(https?://[^\s?#'\"]+)\?[^\s'\"]*")
 
 
-def check_url(url: str) -> SourceCheckResult:
+def check_url(url: str, *, cookies: str = "", proxy: str = "") -> SourceCheckResult:
     started = time.perf_counter()
     parsed = urlparse(url.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -121,12 +122,18 @@ def check_url(url: str) -> SourceCheckResult:
     command = _resolve_url_command()
     if not command:
         return _result("url", started, "unknown", "resolver", "尚未能解析網址：找不到 yt-dlp",
-                       "在進階設定檢查執行環境，或直接啟動後查看取得串流的錯誤。", host=parsed.netloc)
+                       "在進階設定檢查執行環境，或直接啟動後查看取得串流的錯誤。", host=parsed.hostname)
     command.extend(["--no-playlist", "--skip-download", "--dump-single-json"])
     # Keep this hostname rule in sync with audio_getter._is_twitter_url.
     hostname = (parsed.hostname or "").lower()
     if hostname in {"x.com", "twitter.com"} or hostname.endswith((".x.com", ".twitter.com")):
         command.extend(["--extractor-args", "twitter:api=syndication"])
+    if cookies:
+        cookies = os.path.expandvars(os.path.expanduser(cookies.strip()))
+        if os.path.isfile(cookies):
+            command.extend(["--cookies", cookies])
+    if proxy:
+        command.extend(["--proxy", proxy])
     command.append(url.strip())
     try:
         completed = run_external(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -134,10 +141,16 @@ def check_url(url: str) -> SourceCheckResult:
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         return _result("url", started, "error", "resolve", "網址解析逾時",
-                       "檢查網路、直播狀態或稍後重試。", host=parsed.netloc)
+                       "檢查網路、直播狀態或稍後重試。", host=parsed.hostname)
     if completed.returncode:
         # Shown in the UI: hide query strings, which can carry signed tokens.
         stderr = completed.stderr or ""
+        # Authenticated diagnostics may echo proxy credentials or cookie contents.
+        for secret in (cookies, proxy):
+            if secret:
+                stderr = stderr.replace(secret, '[已遮蔽]')
+        stderr = re.sub(r'(?i)(://)[^/\s@]+@', r'\1***@', stderr)
+        stderr = re.sub(r'(?im)((?:cookie|authorization):|skipping cookie file entry).*$', r'\1 ***', stderr)
         detail = _URL_QUERY.sub(r"\1?…", stderr.strip())[-1200:]
         for pattern, message, recovery in (
             ('twitter space not found', '找不到這個 X Space（網址錯誤、已刪除、尚未開始，或需要登入 Cookie）',
@@ -147,9 +160,9 @@ def check_url(url: str) -> SourceCheckResult:
         ):
             if pattern in stderr.lower():
                 return _result("url", started, "error", "resolve", message, recovery,
-                               host=parsed.netloc, technical_detail=detail)
+                               host=parsed.hostname, technical_detail=detail)
         return _result("url", started, "error", "resolve", "無法解析或存取直播網址",
-                       "確認網址、直播是否已開始、Cookie 與網路狀態後重試。", host=parsed.netloc,
+                       "確認網址、直播是否已開始、Cookie 與網路狀態後重試。", host=parsed.hostname,
                        technical_detail=detail)
     payload = json.loads(completed.stdout or "{}")
     formats = payload.get("formats") or []

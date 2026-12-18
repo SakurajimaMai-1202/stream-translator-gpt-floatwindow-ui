@@ -9,7 +9,7 @@ from stream_translator_gpt.audio_getter import _build_ytdlp_command, _resolve_co
 
 def test_twitter_url_uses_syndication_workaround(tmp_path):
     cookie_file = tmp_path / 'twitter_cookies.txt'
-    cookie_file.write_text('# Netscape HTTP Cookie File\n', encoding='utf-8')
+    cookie_file.write_text('# Netscape HTTP Cookie File\n.x.com\tTRUE\t/\tTRUE\t0\tid\tx\n', encoding='utf-8')
 
     cmd = _build_ytdlp_command(
         'https://x.com/i/spaces/1qJVmQDVQEXGB',
@@ -46,7 +46,7 @@ def test_youtube_cookies_are_ignored_for_twitter_url(tmp_path):
 
 def test_non_twitter_url_keeps_regular_cookie_file(tmp_path):
     cookie_file = tmp_path / 'member-cookies.txt'
-    cookie_file.write_text('# Netscape HTTP Cookie File\n', encoding='utf-8')
+    cookie_file.write_text('# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tid\tx\n', encoding='utf-8')
 
     resolved = _resolve_cookie_file('https://www.youtube.com/watch?v=test', str(cookie_file))
 

@@ -2,6 +2,10 @@ import io
 import json
 import queue
 import re
+import subprocess
+import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -134,7 +138,7 @@ def test_tiktok_audio_rearms_hint_and_reconnect_warnings(monkeypatch, capsys):
         monkeypatch, 'https://www.tiktok.com/@creator/live', 7, audio_passes=(4,))
     out, err = _output(capsys)
     assert out.count(_TIKTOK_HINT) == 2
-    audio_pass = [i for i, line in enumerate(out) if 'Opening stream:' in line][3]
+    audio_pass = [i for i, line in enumerate(out) if '→ streaming' in line][0]
     before, after = out[:audio_pass], out[audio_pass:]
     assert before.count(_TIKTOK_HINT) == 1 and after.count(_TIKTOK_HINT) == 1
     # After audio the count restarts: status check (1), reconnect, failed open
@@ -146,7 +150,7 @@ def test_tiktok_audio_rearms_hint_and_reconnect_warnings(monkeypatch, capsys):
 
 def test_metadata_ytdlp_command_omits_download_options_and_keeps_shared_options(monkeypatch, tmp_path):
     cookies = tmp_path / 'cookies.txt'
-    cookies.write_text('cookie data')
+    cookies.write_text('# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\ttest\n')
     monkeypatch.setattr(audio_getter, '_resolve_ytdlp_command', lambda: ['yt-dlp'])
 
     cmd = audio_getter._build_ytdlp_command(
@@ -195,7 +199,7 @@ def test_source_status_reads_live_metadata_from_stdout_without_output_option(mon
         assert kwargs['errors'] == 'replace'
         return SimpleNamespace(returncode=0, stdout=json.dumps({'live_status': 'is_live'}), stderr='')
 
-    monkeypatch.setattr(audio_getter.subprocess, 'run', run)
+    monkeypatch.setattr(getter, '_probe', run)
     assert getter._source_status() == 'live'
 
 
@@ -209,7 +213,7 @@ def test_source_status_reads_live_metadata_from_stdout_without_output_option(mon
 def test_source_metadata_classification(monkeypatch, metadata, expected):
     getter = audio_getter.StreamAudioGetter('https://example.com/live', 'ba', '', '')
     monkeypatch.setattr(audio_getter, '_build_ytdlp_command', lambda *a, **kw: ['yt-dlp'])
-    monkeypatch.setattr(audio_getter.subprocess, 'run', lambda *a, **kw:
+    monkeypatch.setattr(getter, '_probe', lambda *a, **kw:
                         SimpleNamespace(returncode=0, stdout=json.dumps(metadata)))
     assert getter._source_status() == expected
 
@@ -353,7 +357,7 @@ def test_repeated_ambiguous_error_cap_only_before_first_audio(monkeypatch, deliv
 def test_metadata_permanent_error_is_fatal(monkeypatch):
     getter = audio_getter.StreamAudioGetter('https://example.com/live', 'ba', '', '')
     monkeypatch.setattr(audio_getter, '_build_ytdlp_command', lambda *a, **kw: ['yt-dlp'])
-    monkeypatch.setattr(audio_getter.subprocess, 'run', lambda *a, **kw:
+    monkeypatch.setattr(getter, '_probe', lambda *a, **kw:
                         SimpleNamespace(returncode=1, stdout='', stderr='HTTP Error 403: Forbidden'))
     with pytest.raises(RuntimeError, match='串流設定錯誤'):
         getter.loop(queue.SimpleQueue())
@@ -376,7 +380,7 @@ def test_stderr_is_drained_with_bounded_tail():
 def test_explicit_permanent_error_patterns(message):
     getter = audio_getter.StreamAudioGetter('https://example.com/live', 'ba', '', '')
     with pytest.raises(RuntimeError, match='串流設定錯誤'):
-        getter._check_stream_error(message)
+        getter._check_stream_error('ERROR: ' + message)
 
 
 def test_missing_cookies_is_ignored_with_warning(tmp_path, capsys):
@@ -471,3 +475,254 @@ def test_login_message_beats_an_ffmpeg_403_in_the_same_tail():
     getter = audio_getter.StreamAudioGetter('https://example.com/live', 'ba', '', '')
     with pytest.raises(RuntimeError, match='登入'):
         getter._check_stream_error('Server returned 403 Forbidden\nERROR: Sign in to confirm your age')
+
+
+@pytest.mark.parametrize('body,warning', [
+    ('not a jar', 'Netscape'),
+    ('# Netscape HTTP Cookie File\nbroken', '找不到本站'),
+    ('# Netscape HTTP Cookie File\n.notyoutube.com\tTRUE\t/\tTRUE\t0\tid\tsecret', '找不到本站'),
+    ('# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1\tid\tsecret\n'
+     '.twitch.tv\tTRUE\t/\tTRUE\t0\tid\tsecret', '全部過期'),
+])
+def test_local_cookie_validation(tmp_path, capsys, body, warning):
+    jar = tmp_path / 'jar.txt'
+    jar.write_text(body)
+    assert audio_getter._resolve_cookie_file('https://youtu.be/abc', str(jar)) == (str(jar) if warning == '找不到本站' else None)
+    output = capsys.readouterr().out
+    assert warning in output and '[WARNING]' in output and 'secret' not in output
+
+
+def test_session_cookie_keeps_site_usable(tmp_path):
+    jar = tmp_path / 'jar.txt'
+    jar.write_text('# Netscape HTTP Cookie File\n.twitter.com\tTRUE\t/\tTRUE\t1\ta\tb\n'
+                   '#HttpOnly_.twitter.com\tTRUE\t/\tTRUE\t0\tid\tsecret')
+    assert audio_getter._resolve_cookie_file('https://x.com/live', str(jar)) == str(jar)
+
+
+@pytest.mark.parametrize('message,label,terminal', [
+    ("Sign in to confirm you're not a bot", '防機器人', True),
+    ('HTTP Error 403: Forbidden\nJoin this channel to get access', '會員', True),
+    ('Login required', '登入', True),
+    ('The provided YouTube account cookies are no longer valid', '已過期', True),
+    ('invalid cookies', '無效', True),
+    ('HTTP Error 403: Forbidden', '403', False),
+    ('HTTP Error 429: Too Many Requests', '429', False),
+    ('connection reset by peer', '網路', False),
+])
+def test_error_after_stream_started(message, label, terminal, capsys):
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    getter._received_audio = True
+    message = 'ERROR: ' + message.replace('\n', '\nERROR: ')
+    getter._check_stream_error(message)
+    if terminal:
+        with pytest.raises(RuntimeError, match=label):
+            getter._check_stream_error(message + ' https://secret', failed_probe=True)
+        assert getter._state == 'given_up'
+    else:
+        getter._check_stream_error(message)
+    output = capsys.readouterr().out
+    assert '[WARNING]' in output and label in output and 'secret' not in output
+
+
+def test_stop_interrupts_hung_status_probe(monkeypatch):
+    started = threading.Event()
+    terminated = threading.Event()
+
+    class Probe:
+        returncode = None
+
+        def communicate(self, timeout):
+            started.set()
+            if not terminated.wait(timeout):
+                raise audio_getter.subprocess.TimeoutExpired('fake', timeout)
+            return '', 'Login required'
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.returncode = -1
+            terminated.set()
+
+        def wait(self, timeout):
+            assert terminated.wait(timeout)
+
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    monkeypatch.setattr(audio_getter, '_build_ytdlp_command', lambda *a, **kw: ['fake'])
+    monkeypatch.setattr(audio_getter, '_resolve_js_runtime_arg', lambda: None)
+    monkeypatch.setattr(audio_getter.subprocess, 'Popen', lambda *a, **kw: Probe())
+    results = []
+    worker = threading.Thread(target=lambda: results.append(getter._source_status()), daemon=True)
+    worker.start()
+    assert started.wait(2)
+    start = time.monotonic()
+    getter.stop()
+    worker.join(1)
+    assert time.monotonic() - start < getter.STOP_TIMEOUT_SECONDS
+    assert terminated.is_set() and results == ['unknown']
+
+
+def test_cleanup_workers_share_one_deadline(monkeypatch):
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    clock = SimpleNamespace(now=10.)
+    monkeypatch.setattr(audio_getter.time, 'monotonic', lambda: clock.now)
+    waits = []
+
+    def join(timeout):
+        waits.append(timeout)
+        clock.now += min(timeout, 2.)
+
+    worker = SimpleNamespace(is_alive=lambda: True, join=join)
+    getter._reader_thread = worker
+    getter.ffmpeg_process = SimpleNamespace(poll=lambda: 0, _stderr_thread=worker)
+    getter.ytdlp_process = SimpleNamespace(poll=lambda: 0, _stderr_thread=worker)
+    getter.stop()
+    assert waits == [5., 3., 1.]
+    assert clock.now == 10. + getter.STOP_TIMEOUT_SECONDS
+
+
+def test_warning_never_gives_up():
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    for getter._received_audio in (False, True):
+        for _ in range(6):
+            getter._check_stream_error('WARNING: account cookies are no longer valid\n'
+                                       'WARNING: skipping cookie file entry due to invalid format\n'
+                                       'ERROR: fetching https://example.org/members-only')
+        assert getter._state != 'given_up'
+
+
+def test_mixed_http_failures_beat_timeout():
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    for code in (403, 404, 403, 404):
+        getter._check_stream_error(f'timeout\nServer returned {code}')
+    with pytest.raises(RuntimeError, match='403'):
+        getter._check_stream_error('timeout\nServer returned 403')
+
+
+def test_mixed_cookie_rows(tmp_path):
+    jar = tmp_path / 'jar.txt'
+    jar.write_text('# Netscape HTTP Cookie File\nbroken\n.youtube.com\tTRUE\t/\tTRUE\t1\ta\tb\n'
+                   '.youtube.com\tTRUE\tany\tTRUE\t4999999999.5\tid\tx\n'
+                   '.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tvalid\n')
+    assert audio_getter._resolve_cookie_file('https://youtu.be/abc', str(jar)) == str(jar)
+
+
+def test_probe_timeout_drains_after_termination(monkeypatch):
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    calls = []
+
+    def communicate(timeout):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise audio_getter.subprocess.TimeoutExpired('fake', timeout)
+        return '', ''
+
+    probe = SimpleNamespace(communicate=communicate, poll=lambda: 0)
+    monkeypatch.setattr(audio_getter.subprocess, 'Popen', lambda *a, **kw: probe)
+    ticks = iter((0, 0, 16))
+    monkeypatch.setattr(audio_getter.time, 'monotonic', lambda: next(ticks))
+    with pytest.raises(audio_getter.subprocess.TimeoutExpired):
+        getter._probe(['fake'])
+    assert len(calls) == 2
+    assert getter._probe_process is None
+
+
+def test_stop_during_probe_spawn(monkeypatch):
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    killed = threading.Event()
+
+    def spawn(*args, **kwargs):
+        getter.stop()
+        return SimpleNamespace(poll=lambda: -1 if killed.is_set() else None, terminate=killed.set, wait=lambda timeout: None,
+                               communicate=lambda timeout: ('', ''))
+
+    monkeypatch.setattr(subprocess, 'Popen', spawn)
+    assert getter._probe(['fake']) is None
+    assert killed.is_set() and getter._probe_process is None
+    monkeypatch.setattr(subprocess, 'Popen', lambda *a, **kw: pytest.fail('spawn after stop'))
+    assert getter._probe(['fake']) is None
+
+
+def test_warning_after_playback_rechecks_until_ended(monkeypatch, capsys):
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    getter.YOUTUBE_RECONNECT_DELAY_SECONDS = 0
+    statuses = iter(['unknown', 'unknown', 'finite'])
+    monkeypatch.setattr(getter, '_source_status', lambda: next(statuses))
+    proc = SimpleNamespace(poll=lambda: 0, _stderr_tail=b'WARNING: account cookies are no longer valid')
+    monkeypatch.setattr(audio_getter, '_open_stream', lambda *args: (None, proc))
+    monkeypatch.setattr(getter, '_read_stream_frames', lambda: iter([bytes(getter.byte_size)]))
+    getter.loop(queue.SimpleQueue())
+    assert getter._received_audio and getter._state == 'ended'
+    assert 'reconnecting → connecting' in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows taskkill')
+@pytest.mark.parametrize('probe,orphan', [(True, False), (False, False), (False, True)])
+def test_stop_real_process_tree(tmp_path, probe, orphan):
+    import psutil
+
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    ready = tmp_path / 'pid'
+    script = ("import subprocess,sys,time,pathlib; "
+              "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+              "pathlib.Path(sys.argv[1]).write_text(str(p.pid)); time.sleep(60)")
+    cmd = [sys._base_executable, '-c', script, str(ready)]
+    worker = threading.Thread(target=getter._probe, args=(cmd,), daemon=True)
+    child = None
+    try:
+        if probe:
+            worker.start()
+        else:
+            getter.ytdlp_process = subprocess.Popen(cmd)
+        limit = time.monotonic() + 5
+        while not ready.exists() or not ready.stat().st_size:
+            assert time.monotonic() < limit
+            time.sleep(0.01)
+        parent = getter._probe_process if probe else getter.ytdlp_process
+        child = psutil.Process(int(ready.read_text()))
+        assert child.ppid() == parent.pid
+        if orphan:
+            audio_getter._snapshot_children(parent)
+            parent.kill()
+            parent.wait(timeout=2)
+            assert child.is_running()
+        deadline = time.monotonic() + getter.STOP_TIMEOUT_SECONDS
+        getter.stop()
+        if probe:
+            worker.join(max(0, deadline - time.monotonic()))
+            assert not worker.is_alive()
+            assert parent.stdout.closed and parent.stderr.closed
+        child.wait(timeout=max(0, deadline - time.monotonic()))
+        assert parent.poll() is not None and not child.is_running()
+        assert time.monotonic() <= deadline
+    finally:
+        if child and child.is_running():
+            child.kill()
+        getter.stop()
+
+
+def test_signal_exit_stops_probe():
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    killed = threading.Event()
+    getter._probe_process = SimpleNamespace(poll=lambda: None, terminate=killed.set, wait=lambda timeout: None)
+    with pytest.raises(SystemExit):
+        getter._exit_handler(None, None)
+    assert killed.is_set() and getter._stop_event.is_set()
+
+
+def test_stop_during_stream_spawn(monkeypatch):
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    monkeypatch.setattr(getter, '_source_status', lambda: 'finite')
+    killed = [threading.Event(), threading.Event()]
+
+    def spawn(*args):
+        # A signal handler can re-enter the spawn lock on the same thread.
+        getter.stop()
+        return tuple(SimpleNamespace(poll=lambda e=e: -1 if e.is_set() else None,
+                                     terminate=e.set, wait=lambda timeout: None)
+                     for e in killed)
+
+    monkeypatch.setattr(audio_getter, '_open_stream', spawn)
+    monkeypatch.setattr(getter, '_read_stream_frames', lambda: pytest.fail('read after stop'))
+    getter.loop(audio_getter.queue.SimpleQueue())
+    assert all(event.is_set() for event in killed)

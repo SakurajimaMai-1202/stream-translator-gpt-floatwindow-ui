@@ -24,9 +24,7 @@ def capture(monkeypatch, source, reconnects, queue_factory=AudioSourceQueue, met
     monkeypatch.setattr(audio_getter.time, 'monotonic', clock.monotonic)
     process = SimpleNamespace(poll=lambda: 0)
     monkeypatch.setattr(audio_getter, '_open_stream', lambda *args: (process, process))
-    getter = audio_getter.StreamAudioGetter.__new__(audio_getter.StreamAudioGetter)
-    getter.url = 'fake://offline'
-    getter.format = getter.cookies = getter.proxy = getter.temp_dir = ''
+    getter = audio_getter.StreamAudioGetter('fake://offline', '', '', '')
     getter.running = True
     getter.realtime_throttle = False
     getter._check_stream_error = lambda *args: None
@@ -176,3 +174,15 @@ def test_stalled_read_time_is_included_in_reconnect_gap(monkeypatch, mode):
         start = index * (13.0 + FRAME_DURATION)
         assert task.time_range == pytest.approx((start, start + FRAME_DURATION))
     assert slicer.last_slice_second == pytest.approx(26.0 + 3 * FRAME_DURATION)
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'omnivad_native'])
+def test_arrival_precedes_slicer_backlog(monkeypatch, mode):
+    ticks = iter([10., 11., 12.])
+    monkeypatch.setattr(audio_slicer.time, 'perf_counter', lambda: next(ticks, 50.))
+    frame = np.ones(SAMPLES_PER_FRAME, dtype=np.float32)
+    _, tasks = slice_items(monkeypatch, mode, [frame, frame, None])
+    trace = tasks[0].latency_trace
+    assert trace.capture_started_at == trace.first_speech_at == 10.
+    assert trace.last_speech_at == 11.
+    assert trace.slice_emitted_at == 50.

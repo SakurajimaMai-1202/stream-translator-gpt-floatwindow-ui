@@ -185,3 +185,22 @@ def test_url_failure_detail_hides_query_strings(monkeypatch):
     result = source_checks.check_url('https://example.com/live')
     detail = result.details['technical_detail']
     assert detail == f"ERROR: HTTP Error 403 for {url}?…\n{padding}"[-1200:]
+
+
+def test_authenticated_url_check_passes_options_without_echoing_them(monkeypatch, tmp_path):
+    jar = tmp_path / 'cookies.txt'
+    jar.write_text('# Netscape HTTP Cookie File\n')
+    proxy = 'http://user:secret@localhost:8080'
+    monkeypatch.setattr(source_checks, '_resolve_url_command', lambda: ['yt-dlp'])
+
+    def run(command, **kwargs):
+        assert command[command.index('--cookies') + 1] == str(jar)
+        assert command[command.index('--proxy') + 1] == proxy
+        return SimpleNamespace(returncode=1, stderr=f'connection reset {proxy} {jar} Cookie: sid=secret')
+
+    monkeypatch.setattr(source_checks, 'run_external', run)
+    result = source_checks.check_url('https://youtube.com/live', cookies=str(jar), proxy=proxy)
+    assert result.status == 'error'
+    assert 'secret' not in str(result.to_dict())
+    assert str(jar) not in str(result.to_dict())
+    assert 'connection reset' in result.details['technical_detail']

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.config import get_config_manager
 from backend.core.asr_model_capabilities import list_asr_model_capabilities
+from backend.core.cookie_manager import resolve_cookie_path
 from backend.core.runtime_status import build_runtime_status
 from backend.core.source_checks import check_device, check_file, check_url, check_process_audio
 
@@ -52,7 +53,11 @@ async def readiness():
 async def source_check(request: SourceCheckRequest):
     try:
         if request.source == "url":
-            result = await asyncio.to_thread(check_url, request.value)
+            options = get_config_manager().get_config().get("input", {})
+            result = await asyncio.to_thread(
+                check_url, request.value, cookies=resolve_cookie_path(request.value.strip(), options),
+                proxy=options.get("proxy", ""),
+            )
         elif request.source == "file":
             result = await asyncio.to_thread(check_file, request.value)
         elif request.source == "process_audio":

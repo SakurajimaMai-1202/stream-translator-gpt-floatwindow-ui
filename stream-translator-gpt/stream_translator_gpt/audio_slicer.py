@@ -260,8 +260,9 @@ class AudioSlicer(LoopWorkerBase):
         self._speech_sq_sum += np.square(frame, dtype=np.float64).sum()
         self._speech_sample_count += frame.size
 
-    def put(self, audio: np.array):
-        frame_received_at = time.perf_counter()
+    def put(self, audio: np.array, frame_received_at: float | None = None):
+        if frame_received_at is None:
+            frame_received_at = time.perf_counter()
         if self.capture_started_at is None:
             self.capture_started_at = frame_received_at
         self.counter += 1
@@ -518,11 +519,12 @@ class AudioSlicer(LoopWorkerBase):
 
         while True:
             if isinstance(input_queue, AudioSourceQueue):
-                audio, advance = input_queue.get_with_timeline()
+                audio, advance, arrived_at = input_queue.get_with_arrival()
                 self._timeline_offset += advance
                 self.last_slice_second += advance
             else:
                 audio = input_queue.get()
+                arrived_at = None
             if audio is None:
                 flush_buffer(eof=True)
                 output_queue.put(None)
@@ -551,7 +553,7 @@ class AudioSlicer(LoopWorkerBase):
                 continue
             if self.preprocessor is not None:
                 audio = self.preprocessor.process(audio)
-            self.put(audio)
+            self.put(audio, arrived_at)
             if activity is not None:
                 activity.set_speech_pending(bool(self.speech_count))
             if self.should_slice():

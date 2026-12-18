@@ -495,6 +495,8 @@ export const useTranslationStore = defineStore('translation', () => {
         if (['completed', 'error', 'stopped'].includes(data.status)) {
           isRunning.value = false;
           asrReady.value = false;
+          currentTaskId.value = '';
+          currentUrl.value = '';
           if (data.status === 'error' && !errorMessage.value) {
             errorMessage.value = data.message || '未知錯誤';
           }
@@ -516,6 +518,8 @@ export const useTranslationStore = defineStore('translation', () => {
       }
       isRunning.value = false;
       asrReady.value = false;
+      currentTaskId.value = '';
+      currentUrl.value = '';
       disconnectEventSource();
     });
 
@@ -529,6 +533,7 @@ export const useTranslationStore = defineStore('translation', () => {
         isRunning.value = false;
         asrReady.value = false;
       }
+      void syncRunningState();
     };
   }
 

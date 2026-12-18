@@ -29,6 +29,7 @@ import { sameLanguage } from '../utils/languageIdentity';
 import { usesExternalFamilyEndpoint } from '../utils/translationFamily';
 import { useModelDownloadStore } from '../stores/modelDownload';
 import { translationApi, configApi, readinessApi, restoreAudioSource, runtimeApi, serverApi, systemApi, type AppUpdateStatus, type AudioSource, type AudioDevice, type ProcessAudioTarget, type Config, type FfmpegCheckResult, type ModelComputeBackend, type ModelEngine, type CpuAsrBenchmarkResult, type SourceCheckResult } from '../services/api';
+import { acquireSyncEventSource, releaseSyncEventSource } from '../composables/sharedSyncSource';
 import { useAppSyncEvents } from '../composables/useAppSyncEvents';
 import type { JaPunctAddonStatus } from '../services/api';
 import {
@@ -502,8 +503,9 @@ function coerceRuntimeLimitedSelections() {
 }
 
 let _homeAutoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-let _homeConfigSyncTimer: ReturnType<typeof setInterval> | null = null;
-let _homeRunningSyncTimer: ReturnType<typeof setInterval> | null = null;
+let homeSyncSource: EventSource | null = null;
+let homePollingTimer: ReturnType<typeof setInterval> | null = null;
+let homeSyncInterrupted = false;
 const isApplyingExternalConfig = ref(false);
 const lastAppliedHomeConfigSnapshot = ref('');
 
@@ -981,39 +983,54 @@ watch(
 );
 
 function stopHomePolling() {
-  if (_homeConfigSyncTimer !== null) {
-    clearInterval(_homeConfigSyncTimer);
-    _homeConfigSyncTimer = null;
-  }
-  if (_homeRunningSyncTimer !== null) {
-    clearInterval(_homeRunningSyncTimer);
-    _homeRunningSyncTimer = null;
+  if (homePollingTimer !== null) {
+    clearInterval(homePollingTimer);
+    homePollingTimer = null;
   }
 }
 
-function startHomePolling() {
-  if (document.hidden) return;
-  if (_homeConfigSyncTimer === null) {
-    _homeConfigSyncTimer = setInterval(() => {
-      void syncHomeStateFromBackend();
-    }, 2000);
-  }
-  if (_homeRunningSyncTimer === null) {
-    _homeRunningSyncTimer = setInterval(() => {
+function refreshHomeState() {
+  void syncHomeStateFromBackend();
+  void store.syncRunningState();
+}
+
+function updateHomePolling() {
+  if (document.hidden) {
+    stopHomePolling();
+  } else if (homePollingTimer === null) {
+    homePollingTimer = setInterval(() => {
+      if (document.hidden) return;
       void store.syncRunningState();
-    }, 1500);
+      if (homeSyncSource?.readyState !== EventSource.OPEN) {
+        void syncHomeStateFromBackend();
+      }
+    }, 10_000);
   }
+}
+
+function handleHomeSyncError(event: Event) {
+  if ('data' in event) return;
+  homeSyncInterrupted = true;
+}
+
+function handleHomeSyncOpen() {
+  if (homeSyncInterrupted) refreshHomeState();
+  homeSyncInterrupted = false;
 }
 
 function handleHomeVisibilityChange() {
-  if (document.hidden) {
-    stopHomePolling();
-    return;
-  }
-  void syncHomeStateFromBackend();
-  void store.syncRunningState();
-  startHomePolling();
+  if (!document.hidden) refreshHomeState();
+  updateHomePolling();
 }
+
+onMounted(() => {
+  homeSyncSource = acquireSyncEventSource();
+  homeSyncInterrupted = homeSyncSource.readyState !== EventSource.OPEN;
+  homeSyncSource.addEventListener('open', handleHomeSyncOpen);
+  homeSyncSource.addEventListener('error', handleHomeSyncError);
+  document.addEventListener('visibilitychange', handleHomeVisibilityChange);
+  updateHomePolling();
+});
 
 onMounted(async () => {
   // Check once per application/browser session. Never download or apply here.
@@ -1078,8 +1095,6 @@ onMounted(async () => {
     { flush: 'post' }
   );
 
-  document.addEventListener('visibilitychange', handleHomeVisibilityChange);
-  startHomePolling();
 });
 
 onBeforeUnmount(() => {
@@ -1091,6 +1106,12 @@ onBeforeUnmount(() => {
   }
   document.removeEventListener('visibilitychange', handleHomeVisibilityChange);
   stopHomePolling();
+  if (homeSyncSource) {
+    homeSyncSource.removeEventListener('open', handleHomeSyncOpen);
+    homeSyncSource.removeEventListener('error', handleHomeSyncError);
+    releaseSyncEventSource();
+    homeSyncSource = null;
+  }
   // 離開首頁前儲存目前輸入狀態，以便返回時還原
   store.saveHomeInput({
     urlInput: urlInput.value,

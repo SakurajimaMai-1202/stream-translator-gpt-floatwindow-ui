@@ -9,6 +9,7 @@ is felt as lag in Home and Settings.
 from __future__ import annotations
 
 import logging
+from math import ceil
 import os
 
 from PyQt6.QtCore import QElapsedTimer, QEvent, QObject, QTimer, Qt
@@ -97,6 +98,29 @@ class MainThreadStallMonitor(QObject):
             seconds = self._report_clock.restart() / 1000
             logger.info("[UI perf] %.1fs: %s", seconds, self.summary())
             self._reset_window()
+
+
+class SubtitlePaintMonitor(QObject):
+    def __init__(self, parent: QObject) -> None:
+        super().__init__(parent)
+        self._samples_ms: list[float] = []
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._report)
+        self._timer.start(60_000)
+
+    def record(self, elapsed_ns: int) -> None:
+        self._samples_ms.append(elapsed_ns / 1_000_000)
+
+    def _report(self) -> None:
+        if not self._samples_ms:
+            return
+        samples = sorted(self._samples_ms)
+        self._samples_ms.clear()
+        count = len(samples)
+        logger.info(
+            "[UI perf] native subtitle paint count=%d p50=%.3fms p95=%.3fms",
+            count, samples[ceil(0.50 * count) - 1], samples[ceil(0.95 * count) - 1],
+        )
 
 
 _monitor: MainThreadStallMonitor | None = None

@@ -11,6 +11,7 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPai
 from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
 
 from subtitle_history import entries_fitting_height, find_subtitle_index
+from ui_perf import SubtitlePaintMonitor, perf_enabled
 
 
 logger = logging.getLogger(__name__)
@@ -167,6 +168,9 @@ class NativeSubtitleWindow(QWidget):
         self.on_open_settings = on_open_settings
         self.on_stop_translation = on_stop_translation
         self._lines: list[dict[str, Any]] = []
+        self._layout_key = None
+        self._layout_cache: list[dict[str, Any]] = []
+        self._paint_monitor = SubtitlePaintMonitor(self) if perf_enabled() else None
         self._task_id: str | None = None
         self._history_offset = 0
         self._is_recording = False
@@ -424,6 +428,16 @@ class NativeSubtitleWindow(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:
+        monitor = self._paint_monitor
+        if monitor is None:
+            self._paint_subtitles()
+            return
+        clock = QElapsedTimer()
+        clock.start()
+        self._paint_subtitles()
+        monitor.record(clock.nsecsElapsed())
+
+    def _paint_subtitles(self) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
@@ -601,10 +615,23 @@ class NativeSubtitleWindow(QWidget):
         limit = max(1, int(self.settings.get("maxDisplayCount", 5)))
         end = max(0, len(self._lines) - self._history_offset)
         start = max(0, end - limit)
-        return [
-            self._layout_line(line, text_font, metadata_font, width, line_index)
-            for line_index, line in enumerate(self._lines[start:end], start=start)
-        ]
+        lines = self._lines[start:end]
+        # Typing updates the display text in place, so snapshot each visible row.
+        key = (
+            QFont(text_font), QFont(metadata_font), width, self.size(), self.devicePixelRatioF(), start,
+            tuple(self.settings.get(name) for name in (
+                "showTimestamp", "showLatency", "showOriginal", "showTranslated",
+                "textColor", "translatedColor",
+            )),
+            [line.copy() for line in lines],
+        )
+        if key != self._layout_key:
+            self._layout_cache = [
+                self._layout_line(line, text_font, metadata_font, width, line_index)
+                for line_index, line in enumerate(lines, start=start)
+            ]
+            self._layout_key = key
+        return self._layout_cache
 
     def _metadata_text(self, line: dict[str, Any]) -> str:
         timestamp, latency = self._metadata_parts(line)

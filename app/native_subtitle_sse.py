@@ -6,7 +6,8 @@ import json
 import logging
 from typing import Any
 
-from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QElapsedTimer, QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import Qt
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from sse_parser import SseEventParser
@@ -16,6 +17,10 @@ TOKEN_HEADER = "X-FloatWindow-Token"
 
 
 logger = logging.getLogger(__name__)
+
+STREAM_IDLE_MS = 12_000
+STREAM_HEALTHY_MS = 3_000
+STATUS_TRANSFER_TIMEOUT_MS = 10_000
 
 
 class NativeSubtitleSseClient(QObject):
@@ -41,6 +46,13 @@ class NativeSubtitleSseClient(QObject):
         self._poll_timer.timeout.connect(self._request_active_task)
         self._readiness_timer = QTimer(self)
         self._readiness_timer.setInterval(2000)
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setSingleShot(True)
+        self._idle_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._idle_timer.setInterval(STREAM_IDLE_MS)
+        self._idle_timer.timeout.connect(self._stream_timed_out)
+        self._stream_activity = QElapsedTimer()
+        self._has_sse_readiness = False
         self._readiness_timer.timeout.connect(self._request_readiness)
         self._running = False
         self._request_in_flight = False
@@ -63,6 +75,7 @@ class NativeSubtitleSseClient(QObject):
         self._running = False
         self._poll_timer.stop()
         self._readiness_timer.stop()
+        self._idle_timer.stop()
         self._request_in_flight = False
         for reply in (self._active_reply, self._stream_reply, self._readiness_reply):
             if reply is not None and reply.isRunning():
@@ -79,12 +92,14 @@ class NativeSubtitleSseClient(QObject):
         if self._running:
             self._poll_timer.start(max(0, delay_ms))
 
-    def _request(self, path: str) -> QNetworkRequest:
+    def _request(self, path: str, *, transfer_timeout_ms: int = 0) -> QNetworkRequest:
         request = QNetworkRequest(QUrl(f"{self.base_url}{path}"))
         request.setRawHeader(b"Accept", b"application/json, text/event-stream")
         request.setRawHeader(b"Cache-Control", b"no-cache")
         if self._token:
             request.setRawHeader(self._token_header.encode("ascii"), self._token.encode("utf-8"))
+        if transfer_timeout_ms:
+            request.setTransferTimeout(transfer_timeout_ms)
         return request
 
     def _request_active_task(self) -> None:
@@ -92,7 +107,9 @@ class NativeSubtitleSseClient(QObject):
             return
         self._request_in_flight = True
         self.connectionStateChanged.emit("discovering")
-        reply = self._manager.get(self._request("/api/translation/active-task"))
+        reply = self._manager.get(self._request(
+            "/api/translation/active-task", transfer_timeout_ms=STATUS_TRANSFER_TIMEOUT_MS,
+        ))
         self._active_reply = reply
         reply.finished.connect(lambda current=reply: self._active_task_finished(current))
 
@@ -133,9 +150,11 @@ class NativeSubtitleSseClient(QObject):
 
     def _request_readiness(self) -> None:
         task_id = self._current_task_id
-        if not self._running or not task_id or self._readiness_reply is not None:
+        if not self._running or not task_id or self._has_sse_readiness or self._readiness_reply is not None:
             return
-        reply = self._manager.get(self._request(f"/api/translation/status/{task_id}"))
+        reply = self._manager.get(self._request(
+            f"/api/translation/status/{task_id}", transfer_timeout_ms=STATUS_TRANSFER_TIMEOUT_MS,
+        ))
         self._readiness_reply = reply
         reply.finished.connect(lambda current=reply, expected=task_id: self._readiness_finished(current, expected))
 
@@ -147,7 +166,10 @@ class NativeSubtitleSseClient(QObject):
         payload = bytes(reply.readAll())
         error = reply.error()
         reply.deleteLater()
-        if not self._running or task_id != self._current_task_id or error != QNetworkReply.NetworkError.NoError:
+        if (
+            not self._running or self._has_sse_readiness
+            or task_id != self._current_task_id or error != QNetworkReply.NetworkError.NoError
+        ):
             return
         try:
             status = json.loads(payload.decode("utf-8"))
@@ -164,12 +186,21 @@ class NativeSubtitleSseClient(QObject):
             self._current_task_id = task_id
             self.asrReadyChanged.emit(False)
             self.taskStarted.emit(task_id)
+        self._has_sse_readiness = False
+        self._readiness_timer.start()
+        self._stream_activity.invalidate()
         self._parser = SseEventParser()
         reply = self._manager.get(self._request(f"/api/translation/stream/{task_id}"))
         self._stream_reply = reply
+        self._idle_timer.start()
         reply.readyRead.connect(lambda current=reply: self._stream_ready_read(current))
         reply.finished.connect(lambda current=reply: self._stream_finished(current))
         logger.info("原生字幕直接訂閱 SSE task=%s", task_id)
+
+    def _stream_timed_out(self) -> None:
+        if self._running and self._stream_reply is not None:
+            logger.warning("字幕 SSE 閒置 %s 毫秒，關閉連線", STREAM_IDLE_MS)
+            self._stream_reply.abort()
 
     def _stream_ready_read(self, reply: QNetworkReply) -> None:
         if reply is not self._stream_reply or self._parser is None:
@@ -177,8 +208,10 @@ class NativeSubtitleSseClient(QObject):
         chunk = bytes(reply.readAll())
         if not chunk:
             return
-        self.connectionStateChanged.emit("connected")
-        self._reconnect_attempt = 0
+        self._idle_timer.start()
+        if not self._stream_activity.isValid():
+            self._stream_activity.start()
+            self.connectionStateChanged.emit("connected")
         for event_type, payload in self._parser.feed(chunk):
             if event_type == "subtitle":
                 try:
@@ -196,18 +229,21 @@ class NativeSubtitleSseClient(QObject):
                     continue
                 if not isinstance(status, dict):
                     continue
-                if "asr_ready" in status:
-                    self.asrReadyChanged.emit(bool(status["asr_ready"]))
-                elif status.get("status") in ("completed", "error", "stopped"):
-                    self.asrReadyChanged.emit(False)
+                terminal = status.get("status") in ("completed", "error", "stopped")
+                if terminal or "asr_ready" in status:
+                    self._has_sse_readiness = True
+                    self._readiness_timer.stop()
+                    self.asrReadyChanged.emit(not terminal and bool(status.get("asr_ready")))
             elif event_type in ("error", "completed"):
                 self.asrReadyChanged.emit(False)
                 reply.abort()
+                return
 
     def _stream_finished(self, reply: QNetworkReply) -> None:
         if reply is not self._stream_reply:
             reply.deleteLater()
             return
+        self._idle_timer.stop()
         error = reply.error()
         self._stream_reply = None
         self._parser = None
@@ -219,11 +255,15 @@ class NativeSubtitleSseClient(QObject):
             QNetworkReply.NetworkError.OperationCanceledError,
         ):
             logger.warning("原生字幕 SSE 中斷: %s", error.name)
+        # Require sustained activity so a stream that sends one frame and closes still backs off.
+        if self._stream_activity.isValid() and self._stream_activity.hasExpired(STREAM_HEALTHY_MS):
+            self._reconnect_attempt = 0
         self._schedule_reconnect()
 
     def _schedule_reconnect(self) -> None:
         self.connectionStateChanged.emit("reconnecting")
-        delays = (1000, 2000, 5000, 10000)
+        delays = (1000, 2000, 4000, 8000, 10000)
         delay = delays[min(self._reconnect_attempt, len(delays) - 1)]
         self._reconnect_attempt += 1
+        logger.info("字幕 SSE 將於 %s 毫秒後重新連線", delay)
         self._schedule_poll(delay)

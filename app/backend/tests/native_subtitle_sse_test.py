@@ -406,3 +406,178 @@ def test_segment_id_still_wins_when_timestamp_is_reformatted():
     lines = [{"segment_id": 12, "timestamp": "old timestamp"}]
 
     assert find_subtitle_index(lines, {"segment_id": "12", "timestamp": "new timestamp"}) == 0
+
+
+
+def test_native_sse_idle_timer_reconnects_and_ping_rearms_it(monkeypatch):
+    from PyQt6.QtNetwork import QNetworkReply
+    from native_subtitle_sse import NativeSubtitleSseClient
+
+    app = QApplication.instance() or QApplication([])
+    client = NativeSubtitleSseClient("http://127.0.0.1", token="test")
+    reconnects = []
+    monkeypatch.setattr(client, "_schedule_poll", reconnects.append)
+
+    class FakeTimer:
+        deadline = None
+        now = 0
+
+        def start(self):
+            self.deadline = self.now + 12000
+
+        def stop(self):
+            self.deadline = None
+
+        def advance(self, ms):
+            self.now += ms
+            if self.deadline is not None and self.now >= self.deadline:
+                client._stream_timed_out()
+
+    class FakeElapsedTimer:
+        started_at = None
+
+        def invalidate(self):
+            self.started_at = None
+
+        def isValid(self):
+            return self.started_at is not None
+
+        def start(self):
+            self.started_at = timer.now
+
+        def hasExpired(self, ms):
+            return timer.now - self.started_at >= ms
+
+    class FakeStream:
+        data = b": ping\n\n"
+
+        def readAll(self):
+            return self.data
+
+        def abort(self):
+            client._stream_finished(self)
+
+        def error(self):
+            return QNetworkReply.NetworkError.OperationCanceledError
+
+        def deleteLater(self):
+            pass
+
+    timer = FakeTimer()
+    monkeypatch.setattr(client, "_idle_timer", timer)
+    monkeypatch.setattr(client, "_stream_activity", FakeElapsedTimer())
+    client.start()
+    try:
+        for delay in (1000, 2000, 4000, 8000, 10000, 10000):
+            reply = FakeStream()
+            client._stream_reply = reply
+            client._parser = SseEventParser()
+            client._stream_activity.invalidate()
+            timer.start()
+            client._stream_ready_read(reply)
+            timer.advance(100)
+            reply.abort()
+            assert reconnects[-1] == delay
+
+        reply = FakeStream()
+        client._stream_reply = reply
+        client._parser = SseEventParser()
+        client._stream_activity.invalidate()
+        timer.start()
+        timer.advance(11999)
+        client._stream_ready_read(reply)
+        timer.advance(11999)
+        assert client._stream_reply is reply
+        timer.advance(1)
+        assert client._stream_reply is None
+        assert reconnects[-1] == 1000
+
+        reply = FakeStream()
+        client._stream_reply = reply
+        client._parser = SseEventParser()
+        client._stream_activity.invalidate()
+        timer.start()
+        timer.advance(12000)
+        assert client._stream_reply is None
+        assert reconnects[-1] == 2000
+    finally:
+        client.stop()
+
+
+def test_native_sse_transfer_timeout_applies_only_to_status_requests(monkeypatch):
+    from unittest.mock import Mock
+
+    from native_subtitle_sse import NativeSubtitleSseClient
+
+    app = QApplication.instance() or QApplication([])
+    client = NativeSubtitleSseClient("http://127.0.0.1", token="test")
+    manager = Mock()
+    manager.get.return_value.isRunning.return_value = False
+    monkeypatch.setattr(client, "_manager", manager)
+    client.start()
+    try:
+        client._request_active_task()
+        client._open_stream("task-id")
+        client._request_readiness()
+        requests = {
+            call.args[0].url().path(): call.args[0].transferTimeout()
+            for call in manager.get.call_args_list
+        }
+        assert requests == {
+            "/api/translation/active-task": 10_000,
+            "/api/translation/stream/task-id": 0,
+            "/api/translation/status/task-id": 10_000,
+        }
+    finally:
+        client.stop()
+
+
+def test_native_sse_status_stops_readiness_polling():
+    from native_subtitle_sse import NativeSubtitleSseClient
+
+    app = QApplication.instance() or QApplication([])
+    client = NativeSubtitleSseClient("http://127.0.0.1", token="test")
+    ready = []
+    client.asrReadyChanged.connect(ready.append)
+
+    class FakeStream:
+        def readAll(self):
+            return b'event: status\ndata: {"asr_ready": true}\n\n'
+
+        def isRunning(self):
+            return False
+
+    client.start()
+    try:
+        reply = FakeStream()
+        client._stream_reply = reply
+        client._parser = SseEventParser()
+        assert client._readiness_timer.isActive()
+        client._stream_ready_read(reply)
+        assert ready == [True]
+        assert not client._readiness_timer.isActive()
+    finally:
+        client.stop()
+
+
+def test_subtitle_layout_cache_invalidates_on_text_and_size():
+    app = QApplication.instance() or QApplication([])
+    window = NativeSubtitleWindow(_LegacySubtitleConfig())
+    try:
+        window.update_subtitle_json('{"segment_id": 1, "original": "first"}')
+        font = QFont("Microsoft JhengHei UI")
+        first = window._layout_entries(font, font, 726)
+        assert window._layout_entries(font, font, 726) is first
+
+        window._lines[-1]["_display_original"] = "changed"
+        updated = window._layout_entries(font, font, 726)
+        assert updated is not first
+        assert updated[-1]["rows"][0][0] == "changed"
+
+        window.resize(window.width(), window.height() + 20)
+        resized = window._layout_entries(font, font, 726)
+        assert resized is not updated
+        assert window._layout_entries(font, font, 726) is resized
+    finally:
+        window.close()
+        app.processEvents()

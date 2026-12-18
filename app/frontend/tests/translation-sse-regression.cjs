@@ -31,6 +31,7 @@ class MockEventSource {
 function createStore() {
   const sources = [];
   const starts = [];
+  const statusRequests = [];
   const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/stores/translation.ts'), 'utf8'), {
     compilerOptions,
   }).outputText;
@@ -46,6 +47,10 @@ function createStore() {
           starts.push(request);
           return { task_id: 'started' };
         },
+        async getStatus() {
+          statusRequests.push(true);
+          return { tasks: [] };
+        },
         createEventSource() {
           const source = new MockEventSource(); sources.push(source); return source;
         },
@@ -60,8 +65,10 @@ function createStore() {
   const store = exports.useTranslationStore();
   store.isRunning.value = true;
   store.asrReady.value = true;
+  store.currentTaskId.value = 'first';
+  store.currentUrl.value = 'https://example.test/live';
   store.connectEventSource('first');
-  return { store, sources, starts };
+  return { store, sources, starts, statusRequests };
 }
 
 {
@@ -71,6 +78,8 @@ function createStore() {
   assert.equal(store.errorMessage.value, '目標程序已退出，請重新選擇。');
   assert.equal(store.isRunning.value, false);
   assert.equal(store.asrReady.value, false);
+  assert.equal(store.currentTaskId.value, '');
+  assert.equal(store.currentUrl.value, '');
   assert.equal(source.readyState, 2);
 }
 
@@ -81,6 +90,8 @@ for (const status of ['completed', 'stopped', 'error']) {
   source.transportError();
   assert.equal(store.isRunning.value, false);
   assert.equal(store.asrReady.value, false);
+  assert.equal(store.currentTaskId.value, '');
+  assert.equal(store.currentUrl.value, '');
   assert.equal(store.subtitles.value.length, 1);
   assert.equal(store.subtitles.value[0].translated, '最後一句翻譯');
   assert.equal(store.errorMessage.value, status === 'error' ? '任務已結束' : '');
@@ -88,8 +99,9 @@ for (const status of ['completed', 'stopped', 'error']) {
 }
 
 {
-  const { store, sources: [source] } = createStore();
+  const { store, sources: [source], statusRequests } = createStore();
   source.transportError();
+  assert.equal(statusRequests.length, 1);
   assert.equal(store.errorMessage.value, 'SSE 連接中斷');
   assert.equal(store.isRunning.value, false);
 }

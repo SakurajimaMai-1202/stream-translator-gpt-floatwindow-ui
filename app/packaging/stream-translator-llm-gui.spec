@@ -71,6 +71,8 @@ a = Analysis(
         # /api/asr/gemini-test imports the REST helper lazily.
         'stream_translator_gpt.gemini_asr',
         'stream_translator_gpt.request_log',
+        # The admin and public SSE endpoints import the cursor parser lazily.
+        'stream_translator_gpt.subtitle_cursor',
         # Lightweight ctypes discovery only; capture runs in external runtime.
         'stream_translator_gpt.process_audio_targets',
         # FastAPI / uvicorn

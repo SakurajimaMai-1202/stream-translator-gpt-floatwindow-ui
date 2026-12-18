@@ -149,9 +149,8 @@ def _resolve_cookie_file(url: str, cookies: str | None) -> str | None:
                 break
         found = usable = False
         now = time.time()
-        with open(cookie_path, encoding='utf-8') as jar:
-            if not re.match(r'^# (?:Netscape )?HTTP Cookie File\b', jar.readline()):
-                raise ValueError
+        with open(cookie_path, encoding='utf-8-sig', errors='replace') as jar:
+            # yt-dlp also loads files without the Netscape header line.
             for line in jar:
                 line = line.removeprefix('#HttpOnly_').rstrip('\r\n')
                 if not line.strip() or line.startswith('#'):
@@ -592,6 +591,13 @@ class StreamAudioGetter(LoopWorkerBase):
         elif not reason:
             self._startup_error = None
             self._startup_failures = 0
+        # YouTube's bot check is often temporary (IP reputation), so once audio has
+        # flowed it only ends the session after repeated failed status probes.
+        if permanent and self._received_audio and failed_probe and rule is _AUTH_ERRORS[0]:
+            self._bot_check_failures = getattr(self, '_bot_check_failures', 0) + 1
+            permanent = self._bot_check_failures >= 3
+        elif failed_probe:
+            self._bot_check_failures = 0
         # Download tails may refer to stale fragments long after playback starts.
         if permanent and (not self._received_audio or (failed_probe and rule in _AUTH_ERRORS)):
             # Never echo raw stderr: URLs, cookies and headers can contain credentials.

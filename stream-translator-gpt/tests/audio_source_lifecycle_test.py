@@ -478,7 +478,8 @@ def test_login_message_beats_an_ffmpeg_403_in_the_same_tail():
 
 
 @pytest.mark.parametrize('body,warning', [
-    ('not a jar', 'Netscape'),
+    ('not a jar', '找不到本站'),
+    ('\ufeff.youtube.com\tTRUE\t/\tTRUE\t0\tid\tsecret', None),
     ('# Netscape HTTP Cookie File\nbroken', '找不到本站'),
     ('# Netscape HTTP Cookie File\n.notyoutube.com\tTRUE\t/\tTRUE\t0\tid\tsecret', '找不到本站'),
     ('# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1\tid\tsecret\n'
@@ -486,10 +487,13 @@ def test_login_message_beats_an_ffmpeg_403_in_the_same_tail():
 ])
 def test_local_cookie_validation(tmp_path, capsys, body, warning):
     jar = tmp_path / 'jar.txt'
-    jar.write_text(body)
-    assert audio_getter._resolve_cookie_file('https://youtu.be/abc', str(jar)) == (str(jar) if warning == '找不到本站' else None)
+    jar.write_text(body, encoding='utf-8')
+    kept = warning in ('找不到本站', None)
+    assert audio_getter._resolve_cookie_file('https://youtu.be/abc', str(jar)) == (str(jar) if kept else None)
     output = capsys.readouterr().out
-    assert warning in output and '[WARNING]' in output and 'secret' not in output
+    assert 'secret' not in output
+    if warning:
+        assert warning in output and '[WARNING]' in output
 
 
 def test_session_cookie_keeps_site_usable(tmp_path):
@@ -515,6 +519,11 @@ def test_error_after_stream_started(message, label, terminal, capsys):
     message = 'ERROR: ' + message.replace('\n', '\nERROR: ')
     getter._check_stream_error(message)
     if terminal:
+        if label == '防機器人':
+            # A temporary bot check only ends a running stream after three failed probes.
+            for _ in range(2):
+                getter._check_stream_error(message + ' https://secret', failed_probe=True)
+            assert getter._state != 'given_up'
         with pytest.raises(RuntimeError, match=label):
             getter._check_stream_error(message + ' https://secret', failed_probe=True)
         assert getter._state == 'given_up'

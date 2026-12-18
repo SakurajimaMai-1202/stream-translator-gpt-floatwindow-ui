@@ -449,8 +449,6 @@ def main(url, **kwargs):
             effective_history_size = max(translation_history_size, max(0, min(5, hy_mt2_context_window if optimizer_active else index_translate_context_window))) if optimizer_active or index_active else translation_history_size
             max_concurrency = int(translation_max_concurrency or 0)
             max_concurrency = max_concurrency or capabilities.default_max_concurrency
-            if effective_history_size:
-                max_concurrency = 1
             if provider == "gemini":
                 llm_client = LLMClient(
                     llm_type=LLMClient.LLM_TYPE.GEMINI,

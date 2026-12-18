@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+import time
+from datetime import datetime, timezone
 
 import numpy as np
 import pytest
@@ -291,7 +292,8 @@ def test_fixed_term_candidate(repost_translation_client, second_reply, unavailab
     task.translation_failed = False
     task.translation_error = None
     if unavailable == "timeout":
-        task.start_time = datetime.now(timezone.utc) - timedelta(seconds=10)
+        task.start_time = datetime.now(timezone.utc)
+        task.translation_queued_at = time.perf_counter() - 10
         task._translation_timeout = 1
     elif unavailable == "expired":
         task._translation_expired = True

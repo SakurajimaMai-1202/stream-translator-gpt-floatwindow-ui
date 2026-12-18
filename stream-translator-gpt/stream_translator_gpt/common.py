@@ -289,6 +289,8 @@ class LatencyTrace:
             "assembler_wait_ms": _elapsed_ms(self.assembler_received_at, self.assembler_emitted_at),
             "translation_queue_ms": _elapsed_ms(self.translation_queued_at, self.translation_started_at),
             "translation_inference_ms": _elapsed_ms(self.translation_started_at, self.translation_finished_at),
+            "retirement_wait_ms": _elapsed_ms(self.translation_finished_at, getattr(self, "translation_retired_at", None)),
+            "exporter_queue_ms": _elapsed_ms(getattr(self, "translation_retired_at", None), self.subtitle_delivered_at),
             "delivery_ms": _elapsed_ms(self.translation_finished_at, self.subtitle_delivered_at),
             "end_to_end_ms": _elapsed_ms(self.last_speech_at, self.subtitle_delivered_at),
             "first_speech_to_delivery_ms": _elapsed_ms(self.first_speech_at, self.subtitle_delivered_at),

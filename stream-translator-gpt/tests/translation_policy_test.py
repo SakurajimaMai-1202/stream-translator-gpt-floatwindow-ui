@@ -179,6 +179,7 @@ def test_timed_out_worker_keeps_concurrency_slot_until_provider_returns():
     translator = ParallelTranslator(
         llm_client=_HangingClient(),
         timeout=0.05,
+        deadline_floor=0,
         retry_if_translation_fails=False,
         max_concurrency=1,
     )
@@ -194,12 +195,17 @@ def test_timed_out_worker_keeps_concurrency_slot_until_provider_returns():
     assert first_result.segment_id == 1
     assert not second_started.wait(timeout=0.1)
 
+    expired = output_queue.get(timeout=1)
+    assert expired.segment_id == 2 and expired.translation_error == "translation_timeout"
     release_first.set()
+    input_queue.put(_task(3))
     assert second_started.wait(timeout=1)
     input_queue.put(None)
     worker.join(timeout=2)
     assert not worker.is_alive()
-    assert output_queue.get().segment_id == 2
+    assert first_result._translation_expired and not first_result.translation
+    assert expired._translation_expired
+    assert output_queue.get().segment_id == 3
     assert output_queue.get() is None
 
 
@@ -602,11 +608,15 @@ def test_shadow_summary_is_cumulative_and_precedes_end_of_stream(monkeypatch, ca
         task.translation = "Hello"
         task._attempt_shadow_events.append({"event": "finish_reason_length"})
 
-    def unexpected_close():
-        raise AssertionError("The live translator must leave the client open")
+    closed = []
+    close = client.close
+
+    def record_close():
+        closed.append(True)
+        close()
 
     monkeypatch.setattr(client, "provider_adapter", SimpleNamespace(translate=translate))
-    monkeypatch.setattr(client, "close", unexpected_close)
+    monkeypatch.setattr(client, "close", record_close)
     monkeypatch.setattr("stream_translator_gpt.llm_translator.request_log.log_attempt", lambda *args: None)
 
     for segment_id in range(1, 402):
@@ -628,6 +638,7 @@ def test_shadow_summary_is_cumulative_and_precedes_end_of_stream(monkeypatch, ca
     incoming.put(None)
     ParallelTranslator(client, timeout=0, retry_if_translation_fails=False).loop(incoming, outgoing)
     assert outgoing.get_nowait() is None
+    assert closed == [True]
 
 
 def test_long_repetition_ignores_units_without_letters():

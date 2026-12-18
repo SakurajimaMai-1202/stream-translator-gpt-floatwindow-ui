@@ -699,12 +699,12 @@ def test_preview_no_repair_after_total_deadline_and_close():
         def translate(self, client, task):
             self.count += 1
             client._prepare_prompt(task)
-            task.start_time = task.start_time.replace(year=2020)
+            task._preview_deadline = time.perf_counter() - 1
             task.translation = ""
             client._validate_hy_mt2_output(task)
     client.provider_adapter = Provider()
     result = client.translate_preview("テスト")
-    assert result["retry_count"] == 0 and result["error"] == "stale_result"
+    assert result["retry_count"] == 0 and result["error"] == "preview_deadline_expired"
     class Transport:
         closed = False
         def close(self):

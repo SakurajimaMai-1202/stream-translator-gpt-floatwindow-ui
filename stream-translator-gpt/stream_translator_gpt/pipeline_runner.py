@@ -138,8 +138,6 @@ def create_translator(options: dict):
         history_size = max(history_size, max(0, min(5, int(options.get(context_key, 3)))))
     requested_concurrency = int(options.get("translation_max_concurrency") or 0)
     max_concurrency = requested_concurrency or capabilities.default_max_concurrency
-    if history_size:
-        max_concurrency = 1
 
     if provider == "gemini":
         llm_client = LLMClient(
@@ -223,6 +221,9 @@ def create_translator(options: dict):
         timeout=options.get("translation_timeout", 10),
         retry_if_translation_fails=options.get("retry_if_translation_fails", True),
         max_concurrency=max_concurrency,
+        backlog_limit=options.get("translation_backlog_limit", 8),
+        backlog_max_age=options.get("translation_backlog_max_age", 20),
+        breaker_threshold=options.get("translation_breaker_threshold", 3),
     )
 
 

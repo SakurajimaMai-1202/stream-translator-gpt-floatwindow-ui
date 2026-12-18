@@ -604,11 +604,23 @@ def has_long_repetition(translation: str) -> bool:
     return any(pattern.search(translation) for pattern in _LONG_REPETITION_PATTERNS)
 
 
+def echoes_history(request, translation, history):
+    from .hy_mt2_output_validation import _comparable, repeats_previous_translation
+    if not history:
+        return False
+    if '\n' in translation and '\n' not in request.source_text:
+        lines = [_comparable(line) for line in translation.splitlines()]
+        for source, output in history[-3:]:
+            old = _comparable(output)
+            if len(old) >= 4 and old in lines and _comparable(source) != _comparable(request.source_text):
+                return True
+    return repeats_previous_translation(request.source_text, translation, history)
+
+
 def validate_translation(request: TranslationRequest, translation: str,
                          history: tuple[tuple[str, str], ...] = (),
                          normalize_output=None, raw_translation=None, *,
                          shadow_events=None) -> tuple[ValidationIssue, ...]:
-    from .hy_mt2_output_validation import repeats_previous_translation
     issues = []
     if not str(translation or "").strip():
         return (ValidationIssue("empty_output"),)
@@ -689,15 +701,7 @@ def validate_translation(request: TranslationRequest, translation: str,
             # A single live segment has no requested line layout. Multiple lines
             # in a contextual reply can be a translation of the context.
             issues.append(ValidationIssue('unexpected_multiline_output'))
-        from .hy_mt2_output_validation import _comparable
-        lines = [_comparable(line) for line in translation.splitlines()]
-        for previous_source, previous_output in history[-3:]:
-            old = _comparable(previous_output)
-            if len(old) >= 4 and old in lines and _comparable(previous_source) != _comparable(request.source_text):
-                if not any(issue.code == 'context_echo_rejected' for issue in issues):
-                    issues.append(ValidationIssue('context_echo_rejected'))
-                break
-    if repeats_previous_translation(request.source_text, translation, history):
+    if echoes_history(request, translation, history):
         issues.append(ValidationIssue("context_echo_rejected"))
     # A slash-joined reply to a contextual request is the context line echoed as
     # the answer; the source itself may legitimately contain the separator.

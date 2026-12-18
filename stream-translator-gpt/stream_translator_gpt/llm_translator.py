@@ -6,7 +6,9 @@ import threading
 import time
 
 from collections import Counter, deque
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from copy import copy
+from dataclasses import replace
 
 from .common import TranslationTask, LoopWorkerBase, ApiKeyPool, INFO
 from .translation_policy import (
@@ -18,6 +20,7 @@ from .translation_policy import (
     resolve_model_family,
     resolve_output_format,
     validate_translation,
+    echoes_history,
     has_long_repetition,
     residual_kana_runs,
     residual_kana_share,
@@ -37,10 +40,102 @@ def normalize_translation_output(text: str, target_language: str | None) -> str:
     return _normalize_translation_output(text, target_language, converter=normalize_translation_script)
 
 
+def _enqueue_time(task):
+    if hasattr(task, "_queued_monotonic"):
+        return task._queued_monotonic
+    if task.translation_queued_at is None:
+        task.translation_queued_at = task.latency_trace.translation_queued_at
+    if task.translation_queued_at is None:
+        task.translation_queued_at = time.perf_counter()
+    task.latency_trace.translation_queued_at = task.translation_queued_at
+    # Upstream traces use perf_counter, which may have a different epoch.
+    age = time.perf_counter() - task.translation_queued_at
+    task._queued_monotonic = time.monotonic() - max(0, age)
+    return task._queued_monotonic
+
+
 def _is_task_timeout(task: TranslationTask, timeout: float) -> bool:
-    if timeout == 0.0:
+    if hasattr(task, "_preview_deadline"):
+        return time.perf_counter() >= task._preview_deadline
+    return bool(timeout and time.monotonic() >= _enqueue_time(task) + timeout)
+
+
+def _remaining(task, default):
+    if hasattr(task, "_preview_deadline"):
+        remaining = task._preview_deadline - time.perf_counter()
+    elif getattr(task, "_translation_timeout", 0):
+        remaining = _enqueue_time(task) + task._translation_timeout - time.monotonic()
+    else:
+        return default
+    if remaining <= 0 or remaining < getattr(task, "_deadline_floor", 0):
+        task._deadline_short = True
+        raise TimeoutError("translation_deadline_expired")
+    task._shortened_timeout = remaining < default
+    return min(default, remaining)
+
+
+def _causes(exc):
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        yield exc
+        exc = exc.__cause__
+
+
+def _status(exc):
+    for error in _causes(exc):
+        status = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+        if isinstance(status, int):
+            return status
+    return None
+
+
+def _is_timeout_error(exc):
+    return any(isinstance(e, TimeoutError) or any(
+        cls.__name__ in {"TimeoutException", "APITimeoutError"} for cls in type(e).__mro__)
+        for e in _causes(exc))
+
+
+def _classify_failure(task, exc):
+    task._transport_failed = _transport_failure(exc)
+    task._request_timed_out = not task._transport_failed and _is_timeout_error(exc)
+    if task._request_timed_out and getattr(task, "_shortened_timeout", False):
+        task._deadline_short = True
+
+
+def _transport_failure(exc):
+    status = _status(exc)
+    if status is not None:
+        return 500 <= status < 600
+    causes = tuple(_causes(exc))
+    if _is_timeout_error(exc):
         return False
-    return datetime.now(timezone.utc) - task.start_time > timedelta(seconds=timeout)
+    return any(isinstance(e, ConnectionError) or type(e).__name__ in {
+        "ConnectError", "ReadError", "WriteError", "APIConnectionError"
+    } for e in causes)
+
+
+def _masked(message, key=None):
+    for secret in (key, os.getenv("OPENAI_API_KEY"), os.getenv("GOOGLE_API_KEY")):
+        if secret:
+            message = message.replace(secret, "***")
+    message = re.sub(r"(?i)(?:https?|socks[45]h?)://\S+|sk-[\w-]+|bearer\s+\S+", "***", message)
+    message = re.sub(r"""(?ix)(?:api[-_ ]?key|token|password|secret|authorization)["']?\s*[:=]\s*["']?[^\s,'"}]+""",
+                     "***", message)
+    return " ".join(message.split())[:500]
+
+
+def _log_failure(task, exc, key, level="ERROR", status=None):
+    if level == "ERROR":
+        provider = getattr(task, "_llm_type", "GPT")
+        code = _status(exc) or status
+        detail = f"HTTP {code}" if code and code >= 400 else type(exc).__name__
+        print(f"[ERROR] {provider} 翻譯錯誤: {detail}", flush=True)
+    chain = " <- ".join(f"{type(e).__name__}: {_masked(str(e), key)}" for e in _causes(exc))
+    started = task._llm_latency_started_at
+    elapsed = (time.perf_counter() - started) * 1000 if started is not None else 0
+    print(f"[{level}] 翻譯請求失敗 attempt={max(1, task._translation_attempts)} "
+          f"elapsed_ms={elapsed:.0f} status={_status(exc) or status} {chain}", file=sys.stderr, flush=True)
 
 
 def _mark_timeout_latency(task: TranslationTask):
@@ -243,8 +338,11 @@ class LLMClient():
         self._context_generation = 0
         self.max_output_tokens = max(16, int(max_output_tokens or 128))
         self.history_pairs = deque(maxlen=max(3 if self.family_optimizer_enabled else 0, history_size))
+        self._pending_sources = {}
+        self._sources = deque(maxlen=self.history_pairs.maxlen)
         self._history_lock = threading.Lock()
         self._openai_clients = {}
+        self._http_state = threading.local()
         self._gemini_clients = {}
         self._clients_lock = threading.Lock()
         self._shadow_counts = Counter()
@@ -267,6 +365,8 @@ class LLMClient():
         with self._history_lock:
             self._context_generation += 1
             self.history_pairs.clear()
+            self._sources.clear()
+            self._pending_sources.clear()
             if self.hy_mt2_context is not None:
                 self.hy_mt2_context.clear()
 
@@ -274,7 +374,6 @@ class LLMClient():
                                     candidates=None, preserve_elements=(), repair=False, residual_kana=()):
         source_text = strip_unknown_token(source_text)
         previous_sources = tuple(strip_unknown_token(source) for source in previous_sources)
-        from dataclasses import replace
         import re
         if self.family_optimizer_enabled and not preserve_elements:
             preserve_elements = tuple(dict.fromkeys(re.findall(r"https?://[^\s<>]+|(?<!\w)@[A-Za-z0-9_]+", source_text)))
@@ -296,13 +395,87 @@ class LLMClient():
                                                   style_text="", preferences="")
         return request, strategy.prepare(request)
 
+    def submit_source(self, task):
+        # Capture once, before starting a worker. Repairs reuse the same snapshot.
+        with self._history_lock:
+            task._source_generation = self._context_generation
+            # Concurrent prompts can see earlier in-flight sources. Only successes
+            # enter durable history. Backlog and breaker skips never submit a source.
+            context = self.hy_mt2_context
+            sources = context.snapshot() if context is not None else tuple(self._sources)
+            limit = context._sources.maxlen if context is not None else self._sources.maxlen
+            task._source_snapshot = (sources + tuple(self._pending_sources.values()))[-limit:] if limit else ()
+            if task.transcript:
+                self._pending_sources[task] = task.transcript
+
+    def finish_source(self, task):
+        with self._history_lock:
+            source = self._pending_sources.pop(task, None)
+            if (source and not getattr(task, "_translation_expired", False)
+                    and task.translation and not task.translation_failed):
+                if self.hy_mt2_context is not None:
+                    self.hy_mt2_context.append(source)
+                self._sources.append(source)
+                self.history_pairs.append((source, task.translation))
+
+    def retire_translation(self, task):
+        with self._history_lock:
+            reason = None
+            if task._source_generation != self._context_generation:
+                reason = "stale_result"
+            elif self.family_optimizer_enabled and echoes_history(
+                    getattr(task, "_family_request", None) or TranslationRequest(task.segment_id, task.transcript),
+                    task.translation, tuple(self.history_pairs)):
+                reason = "context_echo_rejected"
+            if reason:
+                task.translation = ""
+                task.translation_failed = True
+                task.translation_error = reason
+                task.translation_validation_reasons = (reason,)
+                task.translation_validation_rejected = reason == "stale_result" or task._translation_attempts >= 2
+                task._family_repair = reason != "stale_result"
+                task._attempt_validation = (reason,)
+                task._family_failure_reasons = getattr(task, "_family_failure_reasons", ()) + (reason,)
+                self._restore_family_term_candidate(task)
+                task.translation_kana_fallback = False
+                task.translation_result = replace(task.translation_result, translation=task.translation,
+                    error=task.translation_error, validation_reasons=task.translation_validation_reasons,
+                    translation_kana_fallback=False)
+        self._report_attempt(task, reason)
+
+    def _report_attempt(self, task, reason=None):
+        event = getattr(task, "_pending_replay", None)
+        if event is not None:
+            task._pending_replay = None
+            if reason:
+                event["output_validation_reason"] = reason
+            try:
+                self.replay_response_hook(task, event)
+            except Exception:
+                pass
+        try:
+            request_log.log_attempt(self, task, (task.latency_trace.translation_finished_at
+                                                - task._llm_latency_started_at) * 1000)
+        except Exception:
+            pass
+        if task.translation:
+            try:
+                self.glossary_auditor.audit(task)
+            except Exception as audit_error:
+                _log_failure(task, audit_error, self.api_key, "WARNING")
+
     def _prepare_prompt(self, task: TranslationTask):
-        previous_original, previous_translation = self._history_snapshot()
-        if self.hy_mt2_context is not None:
-            previous_sources = self.hy_mt2_context.snapshot()
+        if hasattr(task, "_source_snapshot"):
+            previous_sources = task._source_snapshot
+            previous_original = previous_sources[-1] if previous_sources else ""
+            previous_translation = ""
         else:
-            with self._history_lock:
-                previous_sources = tuple(source for source, _ in self.history_pairs)
+            previous_original, previous_translation = self._history_snapshot()
+            if self.hy_mt2_context is not None:
+                previous_sources = self.hy_mt2_context.snapshot()
+            else:
+                with self._history_lock:
+                    previous_sources = tuple(source for source, _ in self.history_pairs)
         request, prepared = self.prepare_translation_request(
             task.transcript or "", task.segment_id, previous_sources,
             getattr(task, "translation_candidates", None),
@@ -310,10 +483,11 @@ class LLMClient():
             getattr(task, "_family_repair", False),
             getattr(task, "_family_residual_kana", ()))
         if not self.family_optimizer_enabled and self.model_family != "index_translate":
-            from dataclasses import replace
             request = replace(request, previous_original=previous_original,
                               previous_translation=previous_translation)
             prepared = self.prompt_strategy.prepare(request)
+        if hasattr(task, "_source_generation"):
+            request = replace(request, session_id=task._source_generation)
         task._family_request = request
         # Compared against rejected output by the request log, never written.
         task._attempt_prompt_text = f"{prepared.system_instruction or ''}\n{prepared.user_content or ''}"
@@ -346,7 +520,6 @@ class LLMClient():
 
     def translate_preview(self, text: str, context=None, diagnostic_glossary=None):
         import re
-        from dataclasses import replace
         context = context or []
         history = tuple((str(item.get("source", "")), str(item.get("target", "")))
                         for item in context)
@@ -430,14 +603,16 @@ class LLMClient():
         if (not self.history_size and not self.family_optimizer_enabled) or not source_text or not assistant_content:
             return
         with self._history_lock:
+            self._sources.append(source_text)
             self.history_pairs.append((source_text, assistant_content))
 
-    def _record_translation_failure(self, task, exc):
+    def _record_translation_failure(self, task, exc, key=None):
         # Exception messages can contain transport URLs, headers or credentials.
         task._attempt_error = type(exc).__name__
         task.translation = ""
         task.translation_failed = True
-        task.translation_error = str(exc)
+        _classify_failure(task, exc)
+        task.translation_error = _masked(str(exc), key or self.api_key)
         code = (exc.code if isinstance(exc, TranslationOutputConversionError)
                 else "translation_request_failed")
         task.translation_validation_reasons = (code, "empty_output")
@@ -468,7 +643,7 @@ class LLMClient():
             reasons = ("stale_result",)
         else:
             with self._history_lock:
-                history = tuple(self.history_pairs)
+                history = () if hasattr(task, "_source_snapshot") else tuple(self.history_pairs)
             reasons = tuple(issue.code for issue in validate_translation(request, task.translation, history,
                 normalize_output=lambda text: normalize_translation_output(text, self.translation_target_language),
                 raw_translation=raw_translation, shadow_events=shadow_events))
@@ -482,7 +657,6 @@ class LLMClient():
             return None
         task._family_failure_reasons = getattr(task, "_family_failure_reasons", ()) + reasons
         kana_reasons = {"target_language_mismatch", "residual_kana"}
-        from dataclasses import replace
         normalized_request = replace(request, glossary={source: normalize_translation_output(target, self.translation_target_language) if target else target
             for source, target in (request.glossary or {}).items()})
         if kana_reasons.intersection(reasons):
@@ -560,17 +734,55 @@ class LLMClient():
             ApiKeyPool.use_openai_api()
         api_key = self.api_key if self.api_key is not None else os.environ.get("OPENAI_API_KEY")
         client_key = api_key or ""
+
+        def response_started(response):
+            # httpx calls this before reading the body. A later ReadError must
+            # not replay a request for which the server already sent headers.
+            self._http_state.status = response.status_code
+
+        def new_client():
+            return OpenAI(
+                api_key=api_key, max_retries=0, base_url=self.base_url,
+                timeout=self.request_timeout,
+                http_client=httpx.Client(
+                    proxy=self.proxy, limits=httpx.Limits(keepalive_expiry=4),
+                    event_hooks={"response": [response_started]},
+                ),
+            )
+
         with self._clients_lock:
             client = self._openai_clients.get(client_key)
+            reused = client is not None
             if client is None:
-                client = OpenAI(
-                    api_key=api_key,
-                    max_retries=0,
-                    base_url=self.base_url,
-                    timeout=self.request_timeout,
-                    http_client=httpx.Client(proxy=self.proxy),
-                )
-                self._openai_clients[client_key] = client
+                client = self._openai_clients[client_key] = new_client()
+
+        def send(connection, params):
+            self._http_state.status = None
+            timeout = _remaining(translation_task, self.request_timeout)
+            if timeout != self.request_timeout or hasattr(translation_task, "_preview_deadline"):
+                connection = connection.with_options(timeout=timeout, max_retries=0)
+            return connection.chat.completions.create(**params)
+
+        def complete(**params):
+            try:
+                return send(client, params)
+            except Exception as exc:
+                if (not reused or self._http_state.status is not None
+                        or getattr(translation_task, "keepalive_retry_count", 0)
+                        or getattr(translation_task, "_breaker_probe", False)
+                        or any(getattr(e, "response", None) is not None for e in _causes(exc))
+                        or _status(exc) is not None or not any(isinstance(e, httpx.ConnectError)
+                            for e in _causes(exc))):
+                    raise
+                _log_failure(translation_task, exc, api_key, "WARNING")
+            # Never close a shared transport underneath another active request.
+            translation_task.keepalive_retry_count = 1
+            fresh = new_client()
+            try:
+                return send(fresh, params)
+            finally:
+                fresh.close()
+
         prepared = self._prepare_prompt(translation_task)
         messages = []
         if prepared.system_instruction:
@@ -578,16 +790,10 @@ class LLMClient():
         messages.append({'role': 'user', 'content': prepared.user_content})
 
         try:
-            deadline = getattr(translation_task, "_preview_deadline", None)
-            if deadline is not None:
-                remaining = deadline - time.perf_counter()
-                if remaining <= 0:
-                    raise TimeoutError("preview_deadline_expired")
-                client = client.with_options(timeout=remaining, max_retries=0)
             is_official_openai = self.provider == "openai"
             is_reasoning_model = str(self.model).lower().startswith(("o1", "o3", "o4", "gpt-5"))
             if is_official_openai and is_reasoning_model:
-                completion = client.chat.completions.create(
+                completion = complete(
                     model=self.model,
                     messages=messages,
                     reasoning_effort='minimal',
@@ -620,7 +826,7 @@ class LLMClient():
                             "chat_template_kwargs": {"enable_thinking": False},
                         }
                 
-                completion = client.chat.completions.create(**create_params)
+                completion = complete(**create_params)
 
             raw_content = completion.choices[0].message.content
             finish_reason = getattr(completion.choices[0], 'finish_reason', None)
@@ -675,7 +881,7 @@ class LLMClient():
                     print('[DEBUG] [FAMILY OPTIMIZER] CONTENT_FIELD=reasoning_content_compat', file=sys.stderr, flush=True)
             if self.replay_response_hook is not None:
                 try:
-                    self.replay_response_hook(translation_task, {
+                    translation_task._pending_replay = {
                         "request_id": getattr(completion, "id", None),
                         "provider": self.provider,
                         "model": self.model,
@@ -689,7 +895,7 @@ class LLMClient():
                         "parsing_failure_reason": None if parsed_translation else "empty_parsed_translation",
                         "output_validation_reason": validation_reason,
                         "latency_ms": (time.perf_counter() - translation_task._llm_latency_started_at) * 1000,
-                    })
+                    }
                 except Exception:
                     pass  # Replay storage must never change translation outcome.
             usage = getattr(completion, "usage", None)
@@ -702,7 +908,7 @@ class LLMClient():
                 print(f'[DEBUG] GPT 響應: {translation_task.translation[:100] if translation_task.translation else "空"}', flush=True)
             
         except Exception as e:
-            self._record_translation_failure(translation_task, e)
+            self._record_translation_failure(translation_task, e, api_key)
             if self.replay_response_hook is not None:
                 try:
                     self.replay_response_hook(translation_task, {
@@ -718,9 +924,9 @@ class LLMClient():
                     })
                 except Exception:
                     pass
-            print(f'[ERROR] GPT 翻譯錯誤: {e}', flush=True)
+            _log_failure(translation_task, e, api_key, status=getattr(self._http_state, "status", None))
             return
-        if not getattr(translation_task, "_translation_expired", False):
+        if not hasattr(translation_task, "_source_snapshot") and not getattr(translation_task, "_translation_expired", False):
             self._append_history_message(translation_task.transcript, translation_task.translation)
 
     def _translate_by_gemini(self, translation_task: TranslationTask):
@@ -766,6 +972,10 @@ class LLMClient():
             ])
 
         try:
+            remaining = _remaining(translation_task, self.request_timeout)
+            # Per-request options avoid caching a new Gemini client for every deadline.
+            if remaining < self.request_timeout:
+                config.http_options = types.HttpOptions(timeout=max(1, int(remaining * 1000)))
             response = client.models.generate_content(model=self.model, contents=messages, config=config)
             candidates = getattr(response, "candidates", None)
             reason = getattr(candidates[0], "finish_reason", None) if candidates else None
@@ -781,10 +991,10 @@ class LLMClient():
                 translation_task.translation, self.translation_target_language,
             )
         except Exception as e:
-            self._record_translation_failure(translation_task, e)
-            print(f'[ERROR] Gemini 翻譯錯誤: {e}', flush=True)
+            self._record_translation_failure(translation_task, e, api_key)
+            _log_failure(translation_task, e, api_key)
             return
-        if not getattr(translation_task, "_translation_expired", False):
+        if not hasattr(translation_task, "_source_snapshot") and not getattr(translation_task, "_translation_expired", False):
             self._append_history_message(translation_task.transcript, translation_task.translation)
 
     @staticmethod
@@ -827,13 +1037,14 @@ class LLMClient():
             task, "_family_failure_reasons",
             ("fixed_term_missing",) + task.translation_validation_reasons,
         )))
-        if not getattr(task, "_translation_expired", False):
+        if not hasattr(task, "_source_snapshot") and not getattr(task, "_translation_expired", False):
             self._append_history_message(task.transcript, task.translation)
         if self.hy_mt2_debug:
             print(f'[DEBUG] [FAMILY OPTIMIZER] FIXED_TERM_CANDIDATE={task.translation}', file=sys.stderr, flush=True)
 
     def translate(self, translation_task: TranslationTask):
         llm_started_at = time.perf_counter()
+        translation_task._llm_type = self.llm_type
         first_attempt = translation_task._llm_first_started_at is None
         if first_attempt:
             translation_task._llm_first_started_at = llm_started_at
@@ -842,6 +1053,7 @@ class LLMClient():
             translation_task.translation_retry_count = max(0, translation_task._translation_attempts - 1)
             if getattr(translation_task, "_llm_retry_started_at", None) is None:
                 translation_task._llm_retry_started_at = llm_started_at
+        translation_task._transport_failed = False
         translation_task._attempt_validation = ()
         translation_task._attempt_shadow_events = []
         translation_task._attempt_raw_output = None
@@ -867,13 +1079,13 @@ class LLMClient():
                 self._record_translation_failure(translation_task, ValueError("empty_output"))
         except Exception as exc:
             self._record_translation_failure(translation_task, exc)
-            print(f'[ERROR] Translation pipeline: {exc}', flush=True)
+            _log_failure(translation_task, exc, self.api_key)
         finally:
             try:
                 self._restore_family_term_candidate(translation_task)
             except Exception as restore_error:
                 # The bookkeeping below must always run, or the task stays in flight.
-                print(f'[WARNING] Fixed-term candidate restore failed: {restore_error}', flush=True)
+                _log_failure(translation_task, restore_error, self.api_key, "WARNING")
             translation_task.latency_trace.translation_finished_at = time.perf_counter()
             translation_task.llm_latency_ms = (translation_task.latency_trace.translation_finished_at - translation_task._llm_first_started_at) * 1000
             retry_started_at = getattr(translation_task, "_llm_retry_started_at", None)
@@ -884,13 +1096,6 @@ class LLMClient():
                 self._shadow_attempts += 1
                 if self._shadow_attempts % 200 == 0:
                     self.print_shadow_summary()
-            try:
-                request_log.log_attempt(self, translation_task, (translation_task.latency_trace.translation_finished_at - llm_started_at) * 1000)
-            except Exception:
-                pass
-            translation_task.total_latency_ms = (
-                time.perf_counter() - translation_task.created_at_monotonic
-            ) * 1000
             translation_task.translation_result = TranslationResult(
                 segment_id=translation_task.segment_id,
                 translation=translation_task.translation or "",
@@ -908,11 +1113,8 @@ class LLMClient():
             )
             if self.hy_mt2_debug:
                 print(f'[DEBUG] [FAMILY OPTIMIZER] OUTPUT={translation_task.translation!r}', file=sys.stderr, flush=True)
-            if translation_task.translation:
-                try:
-                    self.glossary_auditor.audit(translation_task)
-                except Exception as audit_error:
-                    print(f'[WARNING] Translation glossary audit failed: {audit_error}', flush=True)
+            if not translation_task.translation or not hasattr(translation_task, "_source_snapshot"):
+                self._report_attempt(translation_task)
             translation_task._translation_inflight = False
 
 
@@ -923,214 +1125,279 @@ def _gemini_thinking_config(types, model):
     return types.ThinkingConfig(include_thoughts=False)
 
 
+class _CircuitBreaker:
+    def __init__(self, threshold):
+        self.threshold = max(1, int(threshold))
+        self.failures = 0
+        self.cooldown = 5
+        self.until = 0
+        self.probe = None
+        self.generation = 0
+
+    def blocked(self):
+        return self.probe is not None or time.monotonic() < self.until
+
+    def admit(self, task):
+        task._breaker_generation = self.generation
+        task._breaker_probe = bool(self.until)
+        if self.until:
+            self.probe = task
+            print("[WARNING] 翻譯服務半開，嘗試恢復連線", file=sys.stderr, flush=True)
+
+    def ignore(self, task):
+        if self.probe is task:
+            self.probe = None
+
+    def record(self, task, failed):
+        if getattr(task, "_breaker_generation", None) != self.generation:
+            return
+        if not failed:
+            self.failures = 0
+            if self.probe is task:
+                self.probe = None
+                self.until = 0
+                self.cooldown = 5
+                print("[WARNING] 翻譯服務已恢復，關閉斷路器", file=sys.stderr, flush=True)
+            return
+        self.failures += 1
+        if self.probe is task or self.failures >= self.threshold:
+            self.generation += 1  # Ignore late completions from before this outage.
+            self.probe = None
+            self.until = time.monotonic() + self.cooldown
+            print(f"[WARNING] 翻譯服務連線失敗，暫停 {self.cooldown} 秒", file=sys.stderr, flush=True)
+            self.cooldown = min(60, self.cooldown * 2)
+
+
+def _skip(task, reason):
+    task.translation = ""
+    task.translation_failed = True
+    task.translation_error = reason
+    task.translation_validation_reasons = (reason,)
+    task.translation_validation_rejected = True
+    task.translation_result = TranslationResult(task.segment_id, error=reason, validation_reasons=(reason,))
+    task.latency_trace.translation_finished_at = time.perf_counter()
+    if reason == "translation_timeout":
+        task._translation_expired = True
+    task._skipped = True
+
+
 class ParallelTranslator(LoopWorkerBase):
-    def __init__(
-        self,
-        llm_client: LLMClient,
-        timeout: int,
-        retry_if_translation_fails: bool,
-        max_concurrency: int = 2,
-    ):
+    def __init__(self, llm_client: LLMClient, timeout: float, retry_if_translation_fails: bool,
+                 max_concurrency: int = 2, backlog_limit=8, backlog_max_age=20, breaker_threshold=3,
+                 deadline_floor=1.5):
         self.llm_client = llm_client
         self.timeout = timeout
         self.retry_if_translation_fails = retry_if_translation_fails
         self.max_concurrency = max(1, int(max_concurrency))
+        self.reorder_limit = self.max_concurrency * 4
+        self.backlog_limit = max(1, int(backlog_limit))
+        self.backlog_max_age = float(backlog_max_age)
+        self.deadline_floor = max(0, deadline_floor)
+        self.breaker = _CircuitBreaker(breaker_threshold)
         self.processing_queue = deque()
         self._scheduler_events = queue.Queue()
-        self._timed_out_inflight = set()
+        self._running = set()
+        self._workers = 0
+        self._shutdown = False
+        self._worker_lock = threading.Lock()
 
-    def _trigger(self, translation_task: TranslationTask):
-        if translation_task._translation_inflight:
+    def _trigger(self, task: TranslationTask):
+        if task._translation_inflight:
             return
-        if not translation_task.start_time:
-            translation_task.start_time = datetime.now(timezone.utc)
-        if translation_task.translation_queued_at is None:
-            translation_task.translation_queued_at = time.perf_counter()
-        if translation_task.latency_trace.translation_queued_at is None:
-            translation_task.latency_trace.translation_queued_at = translation_task.translation_queued_at
-        translation_task._translation_timeout = getattr(self, "timeout", 0)
-        translation_task.translation_failed = False
-        translation_task.translation_error = None
-        translation_task.llm_latency_ms = None
-        translation_task._family_final_attempt = not self.retry_if_translation_fails
-        translation_task._translation_attempts += 1
-        translation_task._translation_inflight = True
-        thread = threading.Thread(target=self._translate_and_notify, args=(translation_task,))
-        thread.daemon = True
-        thread.start()
+        if not task.start_time:
+            task.start_time = datetime.now(timezone.utc)
+        _enqueue_time(task)
+        if not task._translation_attempts and hasattr(self.llm_client, "submit_source"):
+            self.llm_client.submit_source(task)
+        self.breaker.admit(task)
+        task._deadline_floor = self.deadline_floor
+        task._translation_timeout = self.timeout
+        task.translation_failed = False
+        task.translation_error = None
+        task.llm_latency_ms = None
+        task._family_final_attempt = not self.retry_if_translation_fails
+        task._translation_attempts += 1
+        task._translation_inflight = True
+        task._transport_failed = False
+        task._request_timed_out = False
+        task._completed_at = None
+        with self._worker_lock:
+            self._workers += 1
+        threading.Thread(target=self._translate_and_notify, args=(task,), daemon=True).start()
 
-    def _translate_and_notify(self, translation_task: TranslationTask):
+    def _translate_and_notify(self, task):
         try:
-            self.llm_client.translate(translation_task)
+            self.llm_client.translate(task)
+        except Exception as exc:
+            _log_failure(task, exc, getattr(self.llm_client, "api_key", None))
+            _classify_failure(task, exc)
+            task.translation_failed = True
+            task.translation_error = type(exc).__name__
+            task.translation = ""
         finally:
-            self._scheduler_events.put(("completed", translation_task))
+            task._translation_inflight = False
+            task._completed_at = time.monotonic()
+            self._release_worker()
+            self._scheduler_events.put(("completed", task))
 
-    def _retrigger_failed_tasks(self):
+    def _release_worker(self, shutdown=False):
+        # A timed-out HTTP request can outlive the output sentinel.
+        with self._worker_lock:
+            if shutdown:
+                self._shutdown = True
+            else:
+                self._workers -= 1
+            close = self._shutdown and not self._workers
+        if close and hasattr(self.llm_client, "close"):
+            self.llm_client.close()
+
+    def _can_retry(self, task):
+        return (self.retry_if_translation_fails and task.translation_failed
+                and not task.translation_validation_rejected and task._translation_attempts < 2
+                and not self.breaker.blocked() and not getattr(task, "_deadline_short", False)
+                and not self._out_of_budget(task))
+
+    def _out_of_budget(self, task):
+        return self.timeout and _enqueue_time(task) + self.timeout - time.monotonic() <= self.deadline_floor
+
+    def _retrigger_failed_tasks(self, *, track_completion=False):
         for task in self.processing_queue:
-            if (
-                task.translation_failed
-                and not task._translation_inflight
-                and not task.translation_validation_rejected
-                and task._translation_attempts < 2
-                and not _is_task_timeout(task, self.timeout)
-            ):
+            if len(self._running) >= self.max_concurrency:
+                break
+            if task not in self._running and not task._translation_inflight and self._can_retry(task):
                 self._trigger(task)
-                print(f'[DEBUG] Translation retry scheduled: {task.transcript}', file=sys.stderr, flush=True)
+                if track_completion:
+                    self._running.add(task)
 
-    def _mark_timeout_latency(self, task: TranslationTask):
+    def _mark_timeout_latency(self, task):
         _mark_timeout_latency(task)
 
     def _get_results(self):
         results = []
-        while self.processing_queue and (
-                (self.processing_queue[0].translation and self.processing_queue[0].llm_latency_ms is not None) or
-                _is_task_timeout(self.processing_queue[0], self.timeout) or
-                (
-                    self.processing_queue[0].translation_failed
-                    and self.processing_queue[0].llm_latency_ms is not None
-                    and (
-                        self.processing_queue[0].translation_validation_rejected
-                        or
-                        not self.retry_if_translation_fails
-                        or self.processing_queue[0]._translation_attempts >= 2
-                    )
-                )):
-            task = self.processing_queue.popleft()
-            if _is_task_timeout(task, self.timeout):
+        while self.processing_queue:
+            task = self.processing_queue[0]
+            running = task in self._running or task._translation_inflight
+            expired = _is_task_timeout(task, self.timeout)
+            if running and (not expired or getattr(task, "_completed_at", None) is not None):
+                # Consume the completion event before classifying a finished call.
+                break
+            if getattr(task, "_skipped", False):
+                pass
+            elif getattr(task, "_deadline_short", False) or (expired and (
+                    running or (getattr(task, "_completed_at", None) or 0) > _enqueue_time(task) + self.timeout)):
                 task._translation_expired = True
-            if _is_task_timeout(task, self.timeout) and task._translation_inflight:
-                # The Python thread cannot be force-cancelled. Keep counting it
-                # against concurrency until its provider call really returns;
-                # otherwise repeated timeouts can create unbounded requests.
-                self._timed_out_inflight.add(task)
-            if not task.translation:
-                if _is_task_timeout(task, self.timeout):
-                    self._mark_timeout_latency(task)
-                    print(f'[WARNING] Translation timeout: {task.transcript}', file=sys.stderr, flush=True)
-                else:
-                    print(f'[WARNING] Translation failed: {task.transcript}', file=sys.stderr, flush=True)
+                if running:
+                    self.breaker.ignore(task)
+                    # Detach the exported result from any late provider writes.
+                    task = copy(task)
+                    task.latency_trace = copy(task.latency_trace)
+                    task._translation_inflight = False
+                self._mark_timeout_latency(task)
+                _skip(task, "translation_timeout")
+                print("[WARNING] 翻譯逾時，保留原文", file=sys.stderr, flush=True)
+            else:
+                if task.translation and hasattr(task, "_source_snapshot"):
+                    self.llm_client.retire_translation(task)
+                if self._can_retry(task):
+                    break
+                if not task.translation:
+                    print("[WARNING] 翻譯失敗，保留原文", file=sys.stderr, flush=True)
+            original = self.processing_queue.popleft()
+            if hasattr(original, "_source_snapshot"):
+                self.llm_client.finish_source(original)
+            task.latency_trace.translation_retired_at = time.perf_counter()
             results.append(task)
         return results
 
-    def loop(self, input_queue: queue.SimpleQueue[TranslationTask], output_queue: queue.SimpleQueue[TranslationTask]):
-        pending_input = deque()
+    def loop(self, input_queue, output_queue):
+        try:
+            self._schedule(input_queue, output_queue)
+        finally:
+            self._release_worker(shutdown=True)
+        output_queue.put(None)
+
+    def _schedule(self, input_queue, output_queue):
+        pending = deque()
         input_complete = False
+        # Bound input events and pending together. One extra credit lets
+        # the oldest waiting task be skipped as soon as the limit is crossed.
+        credits = threading.Semaphore(self.backlog_limit + 1)
 
         def forward_input():
             while True:
+                credits.acquire()
                 task = input_queue.get()
+                if task is not None:
+                    _enqueue_time(task)
                 self._scheduler_events.put(("input", task))
                 if task is None:
                     return
 
-        input_thread = threading.Thread(target=forward_input, daemon=True)
-        input_thread.start()
-
+        threading.Thread(target=forward_input, daemon=True).start()
+        skipped = 0
+        refilling = False
         while True:
-            # Retire completed work before checking capacity.  Doing this after
-            # the scheduling block leaves processing_queue artificially full;
-            # with max_concurrency=1 the next pending subtitle then sleeps until
-            # an unrelated future input event wakes the scheduler.
-            finished_tasks = self._get_results()
-            for task in finished_tasks:
+            for task in self._get_results():
                 output_queue.put(task)
-            if self.retry_if_translation_fails:
-                self._retrigger_failed_tasks()
+            self._retrigger_failed_tasks(track_completion=True)
+            while pending and not refilling and len(self.processing_queue) < self.reorder_limit:
+                task = pending[0]
+                age = time.monotonic() - task._queued_monotonic
+                busy = len(self._running) >= self.max_concurrency
+                if task._blocked_at_arrival or self.breaker.blocked():
+                    _skip(task, "circuit_open")
+                elif age >= self.backlog_max_age or len(pending) > self.backlog_limit:
+                    skipped += 1
+                    # When the reorder buffer fills, older inputs may still be
+                    # upstream. Refill the lookahead before spending a free slot.
+                    refilling = len(pending) > self.backlog_limit and not input_queue.empty()
+                    _skip(task, "translation_backlog")
+                    print(f"[WARNING] 翻譯佇列積壓，已略過 {skipped} 筆", file=sys.stderr, flush=True)
+                elif self._out_of_budget(task):
+                    _skip(task, "translation_timeout")
+                    print("[WARNING] 翻譯排隊逾時，保留原文", file=sys.stderr, flush=True)
+                elif busy:
+                    break
+                else:
+                    self._trigger(task)
+                    self._running.add(task)
+                self.processing_queue.append(pending.popleft())
+                credits.release()
 
-            active_count = (
-                sum(task._translation_inflight for task in self.processing_queue)
-                + len(self._timed_out_inflight)
-            )
-            while (
-                pending_input
-                and len(self.processing_queue) < self.max_concurrency
-                and active_count < self.max_concurrency
-            ):
-                task = pending_input.popleft()
-                self.processing_queue.append(task)
-                self._trigger(task)
-                active_count += 1
-
-            if input_complete and not pending_input and not self.processing_queue:
-                print_summary = getattr(self.llm_client, "print_shadow_summary", None)
-                if print_summary is not None:
-                    print_summary()
-                output_queue.put(None)
-                break
-
-            wait_timeout = None
-            if self.timeout != 0.0 and self.processing_queue:
-                remaining = [
-                    self.timeout - (datetime.now(timezone.utc) - task.start_time).total_seconds()
-                    for task in self.processing_queue
-                    if task.start_time is not None
-                ]
-                if remaining:
-                    wait_timeout = max(0.0, min(remaining))
+            if input_complete and not pending and not self.processing_queue:
+                return
+            waits = []
+            if self.processing_queue:
+                head = self.processing_queue[0]
+                if head not in self._running and not self._can_retry(head):
+                    continue
+                if self.timeout:
+                    waits.append(head._queued_monotonic + self.timeout)
+            if pending and not refilling and len(self.processing_queue) < self.reorder_limit:
+                limit = min(self.timeout, self.backlog_max_age) if self.timeout else self.backlog_max_age
+                waits.append(pending[0]._queued_monotonic + limit)
+            wait = max(0, min(waits) - time.monotonic()) if waits else None
             try:
-                event, task = self._scheduler_events.get(timeout=wait_timeout)
+                event, task = self._scheduler_events.get(timeout=wait)
             except queue.Empty:
                 continue
             if event == "input":
+                refilling = False
                 if task is None:
                     input_complete = True
                 else:
-                    pending_input.append(task)
-            elif event == "completed":
-                self._timed_out_inflight.discard(task)
+                    task._blocked_at_arrival = self.breaker.blocked()
+                    pending.append(task)
+            else:
+                self._running.discard(task)
+                if not getattr(task, "_translation_expired", False):
+                    late = self.timeout and task._completed_at > task._queued_monotonic + self.timeout
+                    if late or task._request_timed_out or getattr(task, "_deadline_short", False):
+                        self.breaker.ignore(task)
+                    else:
+                        self.breaker.record(task, task._transport_failed)
 
 
-class SerialTranslator(LoopWorkerBase):
-
-    def __init__(self, llm_client: LLMClient, timeout: int, retry_if_translation_fails: bool):
-        self.llm_client = llm_client
-        self.timeout = timeout
-        self.retry_if_translation_fails = retry_if_translation_fails
-
-    def _trigger(self, translation_task: TranslationTask):
-        if not translation_task.start_time:
-            translation_task.start_time = datetime.now(timezone.utc)
-        if translation_task.translation_queued_at is None:
-            translation_task.translation_queued_at = time.perf_counter()
-        if translation_task.latency_trace.translation_queued_at is None:
-            translation_task.latency_trace.translation_queued_at = translation_task.translation_queued_at
-        translation_task._translation_timeout = getattr(self, "timeout", 0)
-        translation_task.translation_failed = False
-        translation_task.translation_error = None
-        translation_task.llm_latency_ms = None
-        translation_task._family_final_attempt = not self.retry_if_translation_fails
-        translation_task._translation_attempts += 1
-        thread = threading.Thread(target=self.llm_client.translate, args=(translation_task,))
-        thread.daemon = True
-        thread.start()
-
-    def loop(self, input_queue: queue.SimpleQueue[TranslationTask], output_queue: queue.SimpleQueue[TranslationTask]):
-        current_task = None
-        while True:
-            if current_task:
-                if ((current_task.translation and current_task.llm_latency_ms is not None) or
-                        (current_task.translation_failed and current_task.llm_latency_ms is not None) or
-                        _is_task_timeout(current_task, self.timeout)):
-                    if not current_task.translation:
-                        if _is_task_timeout(current_task, self.timeout):
-                            _mark_timeout_latency(current_task)
-                            print(f'[WARNING] Translation timeout: {current_task.transcript}', file=sys.stderr, flush=True)
-                        else:
-                            print(f'[WARNING] Translation failed: {current_task.transcript}', file=sys.stderr, flush=True)
-                            if (self.retry_if_translation_fails and not current_task.translation_validation_rejected
-                                    and current_task._translation_attempts < 2):
-                                self._trigger(current_task)
-                                time.sleep(1)
-                                continue
-                    if _is_task_timeout(current_task, self.timeout):
-                        current_task._translation_expired = True
-                    output_queue.put(current_task)
-                    current_task = None
-
-            if current_task is None and not input_queue.empty():
-                current_task = input_queue.get()
-                if current_task is None:
-                    output_queue.put(None)
-                    break
-                self._trigger(current_task)
-            time.sleep(0.1)
+class SerialTranslator(ParallelTranslator):
+    def __init__(self, llm_client, timeout, retry_if_translation_fails):
+        super().__init__(llm_client, timeout, retry_if_translation_fails, max_concurrency=1)

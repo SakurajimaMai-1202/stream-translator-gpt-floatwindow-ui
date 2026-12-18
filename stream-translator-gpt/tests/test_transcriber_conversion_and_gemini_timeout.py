@@ -115,6 +115,7 @@ def test_gemini_timeout_records_failure_releases_slot_and_retries(monkeypatch, r
     assert not task._translation_inflight
     assert not task.translation_failed
     assert task.translation == "translated output"
+    assert translator._get_results() == [task]
     assert list(client.history_pairs) == [("source", "translated output")]
     assert len(calls) == 2
     for options, _ in calls:

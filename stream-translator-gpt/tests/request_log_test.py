@@ -170,7 +170,7 @@ def test_timeout_counts_from_first_attempt(monkeypatch):
 
 def test_serial_timeout_during_retry_counts_from_first_attempt(monkeypatch):
     task = TranslationTask([], (0, 1))
-    translator = SerialTranslator(None, 1, True)
+    translator = SerialTranslator(None, 8, True)
     input_queue = queue.SimpleQueue()
     output_queue = queue.SimpleQueue()
     input_queue.put(task)
@@ -184,11 +184,11 @@ def test_serial_timeout_during_retry_counts_from_first_attempt(monkeypatch):
         current.llm_latency_ms = None
 
     monkeypatch.setattr(translator, "_trigger", trigger)
-    monkeypatch.setattr("stream_translator_gpt.llm_translator._is_task_timeout", lambda *args: True)
+    monkeypatch.setattr("stream_translator_gpt.llm_translator._is_task_timeout", lambda task, timeout: task._translation_attempts == 2)
     monkeypatch.setattr("stream_translator_gpt.llm_translator.time.perf_counter", lambda: 17)
     monkeypatch.setattr("stream_translator_gpt.llm_translator.time.sleep", lambda seconds: None)
     translator.loop(input_queue, output_queue)
-    assert output_queue.get_nowait() is task
+    task = output_queue.get_nowait()
     assert task.llm_latency_ms == 7000
     assert task.translation_retry_ms == 1000
     assert task._translation_expired

@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import queue
@@ -8,11 +7,11 @@ from urllib.parse import urlencode, urlparse, urlunparse
 
 import requests
 
-from .common import TranslationTask, LoopWorkerBase, sec2str, start_daemon_thread, BOLD, ENDC, WARNING, event_stdout
+from .common import TranslationTask, LoopWorkerBase, sec2str, start_daemon_thread, BOLD, ENDC, WARNING
+from .common import SUBTITLE_EVENT_PREFIX as SUBTITLE_EVENT_PREFIX, emit_subtitle_event
 from .subtitle_sharing import format_srt_timestamp
 from .latency_stats import LatencyWindow
 
-SUBTITLE_EVENT_PREFIX = "__ST_SUBTITLE_EVENT__"
 DISCORD_MAX_RATE_LIMIT_RETRIES = 5
 
 
@@ -341,14 +340,7 @@ class ResultExporter(LoopWorkerBase):
                 elif task.translation_failed:
                     subtitle_event_data["translation_status"] = "failed"
             if self.emit_json_events:
-                line = SUBTITLE_EVENT_PREFIX + json.dumps(
-                    subtitle_event_data,
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                )
-                out = event_stdout()
-                out.write(line + "\n")
-                out.flush()
+                emit_subtitle_event(subtitle_event_data)
 
             # GUI 回呼
             if self.gui_callback:

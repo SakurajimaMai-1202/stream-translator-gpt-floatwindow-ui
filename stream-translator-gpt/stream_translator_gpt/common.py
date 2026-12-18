@@ -1,4 +1,6 @@
 import atexit
+import json
+import weakref
 import os
 import re
 import threading
@@ -79,19 +81,27 @@ class _LineAtomicStream:
             raise AttributeError(name)
         return getattr(self._stream, name)
 
+    def _take_pending(self):
+        owner, text = self._pending.pop(threading.get_ident(), (None, ""))
+        if owner is not None and owner() is not threading.current_thread():
+            # The OS recycled a departed writer's thread ID.
+            self._stream.write(text + "\n")
+            return ""
+        return text
+
     def write(self, text):
         with self._lock:
             if self._stream.closed:
                 raise ValueError("I/O operation on closed file")
             thread = threading.get_ident()
-            combined = self._pending.pop(thread, "") + text
+            combined = self._take_pending() + text
             end = combined.rfind("\n") + 1
             if len(combined) - end > 64 * 1024:
                 end = len(combined)
             if end:
                 self._stream.write(combined[:end])
             if end < len(combined):
-                self._pending[thread] = combined[end:]
+                self._pending[thread] = (weakref.ref(threading.current_thread()), combined[end:])
             return len(text)
 
     def writelines(self, lines):
@@ -99,20 +109,32 @@ class _LineAtomicStream:
             self.write(line)
 
     def flush(self):
-        with self._lock:
-            pending = self._pending.pop(threading.get_ident(), "")
+        import sys
+        # At shutdown a daemon writer may hold the lock while blocked on a full
+        # pipe; the interpreter's final flush must not wait for it forever.
+        if not self._lock.acquire(timeout=0.2 if sys.is_finalizing() else -1):
+            return
+        try:
+            pending = self._take_pending()
             if pending:
                 self._stream.write(pending)
             self._stream.flush()
+        finally:
+            self._lock.release()
 
     def _drain(self):
-        with self._lock:
-            pending = list(self._pending.values())
+        # A daemon writer may be blocked on a full pipe at interpreter exit.
+        if not self._lock.acquire(timeout=0.2):
+            return
+        try:
+            pending = [text for _, text in self._pending.values()]
             self._pending.clear()
             if pending and not self._stream.closed:
                 self._stream.write("".join(text if text.endswith("\n") else text + "\n"
                                            for text in pending))
                 self._stream.flush()
+        finally:
+            self._lock.release()
 
     def close(self):
         with self._lock:
@@ -129,6 +151,16 @@ class _LineAtomicStream:
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
+
+
+SUBTITLE_EVENT_PREFIX = "__ST_SUBTITLE_EVENT__"
+
+
+def emit_subtitle_event(data):
+    line = SUBTITLE_EVENT_PREFIX + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    out = event_stdout()
+    out.write(line + "\n")
+    out.flush()
 
 
 def event_stdout():

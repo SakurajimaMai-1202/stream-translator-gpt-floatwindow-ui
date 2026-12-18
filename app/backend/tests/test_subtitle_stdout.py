@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 
 PREFIX = "__ST_SUBTITLE_EVENT__"
-EVENT = PREFIX + '{"segment_id":1}'
-DATA = {"segment_id": 1}
+DATA = {"segment_id": 1, "timestamp": "t"}
+EVENT = PREFIX + json.dumps(DATA)
 
 
 class SubtitleStdoutTest(unittest.TestCase):
@@ -28,13 +28,20 @@ class SubtitleStdoutTest(unittest.TestCase):
         self.assertEqual(list(self.split("[ERROR] failed" + EVENT)), ["[ERROR] failed", DATA])
 
     def test_multiple_events_and_embedded_marker(self):
-        second = {"original": PREFIX}
+        second = dict(DATA, original=PREFIX)
         self.assertEqual(list(self.split(EVENT + "  " + PREFIX + json.dumps(second))), [DATA, second])
 
     def test_invalid_warns_and_recovers(self):
         self.assertEqual(list(self.split(PREFIX + "{broken" + EVENT)), [None, DATA])
         self.log.warning.assert_called_once()
         self.assertIn("Invalid structured subtitle event:", self.log.warning.call_args.args[0])
+
+    def test_marker_in_diagnostic(self):
+        for suffix in ("", "123", "{example}", '{"segment_id":1}', '{"timestamp":"t"}'):
+            line = "  repr(" + PREFIX + suffix + ")"
+            self.assertEqual(list(self.split(line)), [line])
+            self.assertEqual(list(self.split(line + EVENT)), [line, DATA])
+        self.log.warning.assert_not_called()
 
     def test_plain_line_untouched(self):
         line = "  traceback detail  "

@@ -131,8 +131,22 @@ class LogLevelControlsTest(unittest.TestCase):
         ns["read_output"]()
         return context, log
 
+    def test_stdout_glued_and_malformed_diagnostics(self):
+        prefix = "__ST_SUBTITLE_EVENT__"
+        data = {"timestamp": "t", "segment_id": 7, "original": "\u5b57\u5e55\r\n\u0085\u2028" + "x" * 70000}
+        wire = ("[DEBUG] repr(" + prefix + "{example}) [Latency: ASR 1..2ms]\r"
+                + prefix + '{"timestamp":' + "[" * 2000 + "\n"
+                + "[DEBUG] before" + prefix + json.dumps(data, ensure_ascii=False)
+                + "[DEBUG] after\r\n")
+        context, log = self.stdout_reader(io.TextIOWrapper(io.BytesIO(wire.encode()), encoding="utf-8"))
+        self.assertEqual([c.args[0] for c in context._broadcast.call_args_list],
+                         [{"type": "subtitle", "data": data}])
+        log.warning.assert_called_once()
+        log.debug.assert_any_call("%s%s", "[STDOUT] ", "[DEBUG] before")
+        log.debug.assert_any_call("%s%s", "[STDOUT] ", "[DEBUG] after")
+
     def test_stdout_structured_events_and_diagnostics(self):
-        payloads = [{"segment_id": i, "original": f"字幕 {i}"} for i in range(1, 6)]
+        payloads = [{"timestamp": str(i), "segment_id": i, "original": f"字幕 {i}"} for i in range(1, 6)]
         events = ["__ST_SUBTITLE_EVENT__" + json.dumps(data) for data in payloads]
         context, log = self.stdout_reader([
             "[DEBUG] x" + events[0] + "\n",

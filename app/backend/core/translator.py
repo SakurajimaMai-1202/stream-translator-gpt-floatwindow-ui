@@ -183,28 +183,31 @@ def _parse_structured_subtitle_event(line: str, *, with_end=False):
 
 def _split_stdout_line(line: str):
     """Yield ordinary text and decoded events in wire order. None resets traceback state."""
-    if _SUBTITLE_EVENT_PREFIX not in line:
-        yield line
-        return
-    while (start := line.find(_SUBTITLE_EVENT_PREFIX)) >= 0:
-        before, line = line[:start], line[start:]
-        if before.strip():
-            yield before
+    cursor = search = 0
+    while (start := line.find(_SUBTITLE_EVENT_PREFIX, search)) >= 0:
+        search = start + len(_SUBTITLE_EVENT_PREFIX)
+        if not line.startswith("{", search):
+            continue
         try:
-            payload, end = _parse_structured_subtitle_event(line, with_end=True)
-        except ValueError as exc:
+            payload, end = _parse_structured_subtitle_event(line[start:], with_end=True)
+        except (ValueError, RecursionError) as exc:
+            if line[cursor:start].strip() and not line.startswith('{"timestamp"', search):
+                continue
             logger.warning(f"Invalid structured subtitle event: {exc}")
-            yield None
-            # Skip the malformed payload but allow a later event to recover.
-            next_event = line.find(_SUBTITLE_EVENT_PREFIX, len(_SUBTITLE_EVENT_PREFIX))
-            if next_event < 0:
-                return
-            line = line[next_event:]
+            payload = None
+            search = line.find(_SUBTITLE_EVENT_PREFIX, search)
+            if search < 0:
+                search = len(line)
         else:
-            yield payload
-            line = line[end:]
-    if line.strip():
-        yield line
+            if "timestamp" not in payload or "segment_id" not in payload:
+                continue
+            search = start + end
+        if line[cursor:start].strip():
+            yield line[cursor:start]
+        yield payload
+        cursor = search
+    if not cursor or line[cursor:].strip():
+        yield line[cursor:]
 
 
 def _extract_latency_metrics(line: str) -> tuple[str, Dict[str, float]]:
@@ -221,7 +224,10 @@ def _extract_latency_metrics(line: str) -> tuple[str, Dict[str, float]]:
     }
     metrics: Dict[str, float] = {}
     for label, value in re.findall(r'(ASR|LLM|Queue|Retry|Total)\s+([\d.]+)ms', match.group(1)):
-        metrics[key_map[label]] = float(value)
+        try:
+            metrics[key_map[label]] = float(value)
+        except ValueError:
+            continue
     return line[:match.start()].rstrip(), metrics
 
 
@@ -1120,7 +1126,15 @@ class TranslationContext:
                             data = clean_line
                             timestamp = str(data.get("timestamp") or "")
                             if timestamp:
-                                structured_timestamps[timestamp] = time.time()
+                                now = time.time()
+                                # JSON-only runs never reach the legacy text cleanup.
+                                while structured_timestamps:
+                                    oldest = next(iter(structured_timestamps))
+                                    if now - structured_timestamps[oldest] <= 30:
+                                        break
+                                    del structured_timestamps[oldest]
+                                structured_timestamps.pop(timestamp, None)
+                                structured_timestamps[timestamp] = now
                             logger.debug(f"[Subtitle JSON] Emit segment={data.get('segment_id')}")
                             self._broadcast({"type": "subtitle", "data": data})
                             continue

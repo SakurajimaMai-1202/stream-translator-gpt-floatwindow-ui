@@ -155,3 +155,9 @@ with ThreadPoolExecutor(max_workers=8) as pool:
         self.assertEqual(sink.getvalue(), "")
         stream.flush()
         self.assertEqual(sink.getvalue(), "\r 10%|#")
+
+
+class NoStdoutTest(unittest.TestCase):
+    def test_emit_without_stdout_is_a_no_op(self):
+        with patch.object(common, "_event_stdout", None), patch.object(sys, "stdout", None):
+            common.emit_subtitle_event({"timestamp": "t", "segment_id": 1})

@@ -159,6 +159,8 @@ SUBTITLE_EVENT_PREFIX = "__ST_SUBTITLE_EVENT__"
 def emit_subtitle_event(data):
     line = SUBTITLE_EVENT_PREFIX + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     out = event_stdout()
+    if out is None:  # no stdout handle (windowed process): nothing to deliver to
+        return
     out.write(line + "\n")
     out.flush()
 

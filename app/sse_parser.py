@@ -29,6 +29,7 @@ class SseEventParser:
             block, self._buffer = self._buffer.split("\n\n", 1)
             event_type = "message"
             data_lines: list[str] = []
+            event_id = self.last_event_id
             for line in block.split("\n"):
                 if not line or line.startswith(":"):
                     continue
@@ -38,9 +39,11 @@ class SseEventParser:
                 if field == "event":
                     event_type = value
                 elif field == "id" and "\0" not in value:
-                    self.last_event_id = value
+                    event_id = value
                 elif field == "data":
                     data_lines.append(value)
+            # A complete id-only block also commits the cursor.
+            self.last_event_id = event_id
             if data_lines:
                 events.append((event_type, "\n".join(data_lines)))
 

@@ -74,7 +74,7 @@ def _watch_backend_stop(stop):
 def _asr_config(options):
     values = dict(options)
     values.setdefault("model", "turbo")
-    values.setdefault("sensevoice_model", "iic/SenseVoiceSmall")
+    values["sensevoice_model"] = values.get("sensevoice_model") or "iic/SenseVoiceSmall"
     values.setdefault("qwen3_dtype", "bfloat16")
     values.setdefault("qwen3_asr_device_map", "auto")
     values.setdefault("qwen3_asr_max_new_tokens", 128)

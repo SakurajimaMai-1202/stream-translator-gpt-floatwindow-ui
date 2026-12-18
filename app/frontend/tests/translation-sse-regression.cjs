@@ -158,5 +158,50 @@ async function testLegacyStart() {
   assert.equal(store.errorMessage.value, '');
 }
 
-testLegacyStart().then(() => console.log('SSE lifecycle and ASR start regression: 9 scenarios passed'))
+async function testStandaloneShareResume() {
+  const html = fs.readFileSync(path.join(__dirname,
+    '../../../stream-translator-gpt/stream_translator_gpt/assets/live_subtitles.html'), 'utf8');
+  const script = html.match(/        async function connect\(\) \{[\s\S]+?\r?\n        \}/)[0];
+  const urls = [];
+  const rows = [];
+  let endpoint = '/api/translation/stream/first?theme=dark';
+  let statuses = 0;
+  const page = {
+    URL, window: { location: { href: 'http://localhost:8765/' } },
+    EventSource: class extends MockEventSource {
+      constructor(url) {
+        super();
+        urls.push(url);
+      }
+    },
+    source: null, connectedEndpoint: '', lastEventId: '',
+    closeSource() { page.source?.close(); },
+    loadSettings() {}, applySettings() {}, scheduleReconnect() {},
+    setStatus() { statuses++; },
+    resetView() { rows.length = 0; },
+    resolveEndpoint() { return endpoint; },
+    subtitleEventToPayload(data) { return data; },
+    pushOrUpdateSubtitle(data) { rows.push(data); },
+  };
+  vm.runInNewContext(script, page);
+  await page.connect();
+  page.source.listeners.subtitle({ data: '{"original":"first"}', lastEventId: '12' });
+  page.source.onerror({});
+  await page.connect();
+  assert.equal(urls[1].searchParams.get('since'), '12');
+  assert.equal(urls[1].searchParams.get('theme'), 'dark');
+  assert.equal(rows.length, 1);
+  const beforeGap = statuses;
+  page.source.listeners.status({ data: '{"code":"replay_gap","missing":2}' });
+  assert.equal(statuses, beforeGap);
+  page.source.listeners.subtitle({ data: '{"original":"replayed"}', lastEventId: '15' });
+  assert.equal(rows.length, 2);
+  endpoint = '/api/translation/stream/second';
+  await page.connect();
+  assert.equal(urls[2].searchParams.has('since'), false);
+  assert.equal(rows.length, 0);
+}
+
+testLegacyStart().then(testStandaloneShareResume)
+  .then(() => console.log('SSE lifecycle, standalone resume, and ASR start regressions passed'))
   .catch(error => { console.error(error); process.exitCode = 1; });

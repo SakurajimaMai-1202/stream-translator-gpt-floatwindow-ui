@@ -450,6 +450,8 @@ async def stream_subtitles(task_id: str, request: Request = None):
     cursor = request.headers.get("last-event-id", "") if request else ""
     from stream_translator_gpt.subtitle_cursor import parse_subtitle_cursor
     since = parse_subtitle_cursor(cursor)
+    if since is None and request is not None:
+        since = parse_subtitle_cursor(request.query_params.get("since"))
 
     async def event_generator():
         try:

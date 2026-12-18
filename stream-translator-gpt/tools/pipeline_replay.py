@@ -28,6 +28,51 @@ ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 ASSEMBLER_EMIT = re.compile(r"^\[Assembler\] trace=(\S+) at=(\d+\.\d+)\b")
 
 
+SKIP_REASONS = {"translation_backlog", "circuit_open"}
+URL = re.compile(r"""[a-z][a-z0-9+.-]*://[^\s<>"']+""", re.IGNORECASE)
+
+
+def _sensitive_values(args):
+    values = set()
+    for index, arg in enumerate(args):
+        if not arg.startswith("--"):
+            continue
+        name, equals, value = arg[2:].partition("=")
+        name = name.lower().replace("-", "_")
+        sensitive = (
+            name.endswith(("_key", "_token")) or "webhook" in name
+            or (name.endswith("_url") and name.startswith(("cqhttp", "telegram", "discord")))
+        )
+        if not sensitive:
+            continue
+        if not equals and index + 1 < len(args):
+            value = args[index + 1]
+        if value and (equals or not value.startswith("--")):
+            values.add(value)
+    return sorted(values, key=len, reverse=True)
+
+
+def _scrub_diagnostics(text, sensitive_values):
+    text = ANSI_ESCAPE.sub("", text)
+
+    def redact_url(match):
+        url = match[0]
+        scheme, _, rest = url.partition("://")
+        authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+        host = authority.rsplit("@", 1)[-1]
+        if (host.lower() == "api.telegram.org" or "/webhooks/" in url.lower()):
+            return "***"
+        if "@" in authority or "?" in url or "#" in url:
+            return f"{scheme}://{host}/***"
+        return url
+
+    # Replace explicit values first, including endpoints recorded as arguments.
+    if sensitive_values:
+        pattern = "|".join(re.escape(value) for value in sensitive_values)
+        text = re.sub(pattern, "***", text)
+    return URL.sub(redact_url, text)
+
+
 def _percentile(sorted_values, fraction):
     position = (len(sorted_values) - 1) * fraction
     lower = math.floor(position)
@@ -39,14 +84,17 @@ def _numeric(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def aggregate_report(stdout, stderr, *, translation_requested=False):
+def aggregate_report(stdout, stderr, *, translation_requested=False, sensitive_values=()):
     """Summarize structured events and correlate timed translation intervals."""
-    info_lines = []
+    info_lines = [
+        line.strip()
+        for diagnostic in (stderr, _non_event_stdout(stdout))
+        for line in _scrub_diagnostics(diagnostic, sensitive_values).splitlines()
+        if line.lstrip().startswith(("[INFO]", "[ERROR]"))
+    ]
     assembler_times = {}
     for line in stderr.splitlines():
         line = ANSI_ESCAPE.sub("", line).strip()
-        if line.startswith("[INFO]"):
-            info_lines.append(line)
         match = ASSEMBLER_EMIT.match(line)
         if match:
             assembler_times[match[1]] = float(match[2])
@@ -88,7 +136,8 @@ def aggregate_report(stdout, stderr, *, translation_requested=False):
                 samples[name].append(value)
 
         status = event.get("translation_status")
-        reason = event.get("translation_reason") or event.get("translation_error")
+        reason = event.get("translation_error")
+        reason = _scrub_diagnostics(reason, sensitive_values) if isinstance(reason, str) else None
         if status or reason or trace:
             outcomes[key] = (status, reason)
 
@@ -109,7 +158,9 @@ def aggregate_report(stdout, stderr, *, translation_requested=False):
 
     for key in (originals | outcomes.keys()) - translations:
         status, reason = outcomes.get(key, (None, None))
-        if status in ("failed", "timeout"):
+        if reason in SKIP_REASONS:
+            skipped[reason] += 1
+        elif status in ("failed", "timeout"):
             failed[reason or status] += 1
         elif status == "skipped" or translation_requested:
             skipped[reason or status or "unspecified"] += 1
@@ -143,6 +194,10 @@ def aggregate_report(stdout, stderr, *, translation_requested=False):
     }
 
 
+def _non_event_stdout(stdout):
+    return "\n".join(line for line in stdout.splitlines() if not line.startswith(EVENT_PREFIX))
+
+
 def _engine_child(args):
     # The standalone parser does not expose this internal option in this checkout.
     from functools import partial
@@ -151,7 +206,7 @@ def _engine_child(args):
     from stream_translator_gpt import main as engine
 
     if "--realtime_processing" in args:
-        args.remove("--realtime_processing")
+        args = [arg for arg in args if arg != "--realtime_processing"]
         engine.main = partial(engine.main, realtime_processing=True)
         run_preloaded = engine.run_preloaded_cli
 
@@ -170,7 +225,7 @@ def main(argv=None):
     engine_args = []
     if "--" in args:
         separator = args.index("--")
-        engine_args = args[separator + 1:]
+        engine_args = [arg for arg in args[separator + 1:] if arg != "--realtime_processing"]
         args = args[:separator]
 
     parser = argparse.ArgumentParser(description="以即時速度重播本機媒體並產生統計報告")
@@ -189,6 +244,13 @@ def main(argv=None):
         parser.error("報告路徑與媒體路徑重疊")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     runs = []
+    sensitive_values = _sensitive_values(engine_args)
+    env = {
+        **os.environ,
+        "PYTHONIOENCODING": "utf-8",
+        "STREAM_TRANSLATOR_STRUCTURED_ORIGINAL": "1",
+    }
+    env.pop("STREAM_TRANSLATOR_STOP_ON_EOF", None)
     translation_requested = any(
         arg == "--translation_prompt" or arg.startswith("--translation_prompt=") for arg in engine_args
     )
@@ -196,8 +258,6 @@ def main(argv=None):
         srt = report_path.with_name(f"{report_path.stem}.run-{index}.srt")
         if srt.resolve() in (media_path, report_path):
             parser.error("SRT 路徑與媒體或報告路徑重疊")
-        if report_path == options.media.resolve():
-            parser.error("報告路徑與媒體路徑重疊")
         command = [
             sys.executable, str(Path(__file__).resolve()), "--engine-child",
             str(media_path), *engine_args, "--realtime_processing",
@@ -206,17 +266,17 @@ def main(argv=None):
         started = time.perf_counter()
         result = subprocess.run(
             command, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-            env={
-                **os.environ,
-                "PYTHONIOENCODING": "utf-8",
-                "STREAM_TRANSLATOR_STRUCTURED_ORIGINAL": "1",
-            },
+            env=env,
         )
         wall_time = time.perf_counter() - started
-        run = aggregate_report(result.stdout, result.stderr, translation_requested=translation_requested)
+        run = aggregate_report(
+            result.stdout, result.stderr, translation_requested=translation_requested,
+            sensitive_values=sensitive_values,
+        )
         run.update(run=index, wall_time_seconds=wall_time, srt_path=str(srt), exit_code=result.returncode)
         if result.returncode or not run["counts"]["originals"]:
-            run["stderr_tail"] = result.stderr[-4000:]
+            run["stderr_tail"] = _scrub_diagnostics(result.stderr, sensitive_values)[-4000:]
+            run["stdout_tail"] = _scrub_diagnostics(_non_event_stdout(result.stdout), sensitive_values)[-4000:]
         runs.append(run)
         report_path.write_text(json.dumps({"runs": runs}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         counts = run["counts"]

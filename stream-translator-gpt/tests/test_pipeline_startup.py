@@ -143,3 +143,30 @@ def test_gemini_base_url_with_explicit_target_language():
                        gemini_base_url="https://generativelanguage.googleapis.com/v1beta",
                        translation_target_language="Traditional Chinese")
     assert client.gemini_base_url == "https://generativelanguage.googleapis.com"
+
+
+def test_direct_sensevoice_none_uses_sensevoice_default():
+    config = main._asr_config(dict(use_sensevoice_asr=True, sensevoice_model=None, model="turbo"))
+    assert config.sensevoice_model == "iic/SenseVoiceSmall"
+
+
+@pytest.mark.parametrize(("legacy", "current", "expected"), [
+    ("https://legacy.example/v1", "https://current.example/v1", "https://legacy.example/v1"),
+    (None, "https://current.example/v1", "https://current.example/v1"),
+    ("https://legacy.example/v1", None, "https://legacy.example/v1"),
+])
+def test_direct_openai_base_url_precedence(monkeypatch, legacy, current, expected):
+    monkeypatch.setattr(runner, "configure_utf8_stdio", lambda: None)
+    monkeypatch.setattr(runner, "configure_logging", lambda: None)
+    monkeypatch.setattr(runner.ApiKeyPool, "init", lambda **_: None)
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+
+    def load_asr(options):
+        assert options["gpt_base_url"] == expected
+        raise RuntimeError("stop after checking options")
+
+    with pytest.raises(RuntimeError, match="stop after checking options"):
+        runner.run_inprocess_pipeline(
+            "audio.wav", {"gpt_base_url": legacy, "openai_base_url": current},
+            None, load_asr=load_asr,
+        )

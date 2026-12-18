@@ -682,8 +682,9 @@ export const translationApi = {
     return response.data;
   },
 
-  createEventSource(taskId: string): EventSource {
-    const source = new EventSource(`${API_BASE}/translation/stream/${taskId}`);
+  createEventSource(taskId: string, since?: string): EventSource {
+    const cursor = since && /^\d{1,20}$/.test(since) ? `?since=${since}` : '';
+    const source = new EventSource(`${API_BASE}/translation/stream/${taskId}${cursor}`);
     source.addEventListener('status', event => taskStatusListeners.get(taskId)?.(event));
     return source;
   }

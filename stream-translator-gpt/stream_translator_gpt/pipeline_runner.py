@@ -332,8 +332,8 @@ def run_inprocess_pipeline(url: str,
     if options.get("proxy"):
         for key in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
             os.environ[key] = options["proxy"]
-    for current, alias in (("openai_base_url", "gpt_base_url"), ("google_base_url", "gemini_base_url")):
-        options[alias] = options.get(current) or options.get(alias)
+    options["gpt_base_url"] = options.get("gpt_base_url") or options.get("openai_base_url")
+    options["gemini_base_url"] = options.get("google_base_url") or options.get("gemini_base_url")
     if options["gpt_base_url"]:
         os.environ["OPENAI_BASE_URL"] = options["gpt_base_url"]
     ApiKeyPool.init(openai_api_key=options.get("openai_api_key"), google_api_key=options.get("google_api_key"))

@@ -775,7 +775,8 @@
         const itemEls = new Map();
         let settings = { ...DEFAULTS };
         let sessionEpoch = 0;
-        let awaitingFreshSession = false;
+        let connectedEndpoint = "";
+        let lastEventId = "";
 
         let renderQueued = false;
         let pendingAnimate = false;
@@ -1013,11 +1014,6 @@
             return `${epoch}:${taskId}`;
         }
 
-        function beginNewSession() {
-            sessionEpoch += 1;
-            awaitingFreshSession = false;
-        }
-
         function mergeTask(payload) {
             const key = taskKey(payload.task_id);
             const previous = mergedTasks.get(key) || {
@@ -1225,7 +1221,6 @@
             stackItems.length = 0;
             itemEls.clear();
             sessionEpoch = 0;
-            awaitingFreshSession = false;
             renderSubtitleStack();
         }
 
@@ -1270,7 +1265,6 @@
             closeSource();
             loadSettings();
             applySettings();
-            resetView();
 
             setStatus("連線中", false);
             let endpoint = "";
@@ -1278,31 +1272,37 @@
                 endpoint = await resolveEndpoint();
             } catch (error) {
                 setStatus("等待任務", false);
-                awaitingFreshSession = true;
                 scheduleReconnect();
                 return;
             }
 
-            source = new EventSource(endpoint);
+            if (endpoint !== connectedEndpoint) {
+                resetView();
+                connectedEndpoint = endpoint;
+                lastEventId = "";
+            }
+            const streamUrl = new URL(endpoint, window.location.href);
+            if (lastEventId) streamUrl.searchParams.set("since", lastEventId);
+            source = new EventSource(streamUrl);
+            const rememberEventId = event => {
+                if (event.lastEventId) lastEventId = event.lastEventId;
+            };
 
             source.onopen = function () {
                 setStatus("已連接", true);
-                if (awaitingFreshSession) {
-                    beginNewSession();
-                }
             };
 
             source.onerror = function () {
                 setStatus("連線異常", false);
-                awaitingFreshSession = true;
                 scheduleReconnect();
             };
 
             source.addEventListener("status", function (event) {
                 const payload = JSON.parse(event.data || "{}");
+                rememberEventId(event);
+                if (payload.code === "replay_gap") return;
                 if (payload.status === "completed") {
                     setStatus("任務已結束", false);
-                    awaitingFreshSession = true;
                     scheduleReconnect();
                 } else if (payload.status) {
                     setStatus("字幕流接收中", true);
@@ -1312,27 +1312,21 @@
             source.addEventListener("subtitle", function (event) {
                 const payload = subtitleEventToPayload(JSON.parse(event.data));
                 pushOrUpdateSubtitle(payload);
+                rememberEventId(event);
                 setStatus("字幕流接收中", true);
             });
 
             source.addEventListener("error", function (event) {
                 if (event.data) {
                     setStatus("連線異常", false);
-                    awaitingFreshSession = true;
                     scheduleReconnect();
-                }
-            });
-
-            source.addEventListener("lifecycle", function (event) {
-                const payload = JSON.parse(event.data);
-                if (payload && payload.status === "stopped") {
-                    awaitingFreshSession = true;
                 }
             });
 
             source.addEventListener("result", function (event) {
                 const payload = JSON.parse(event.data);
                 pushOrUpdateSubtitle(payload);
+                rememberEventId(event);
                 setStatus("字幕流接收中", true);
             });
         }

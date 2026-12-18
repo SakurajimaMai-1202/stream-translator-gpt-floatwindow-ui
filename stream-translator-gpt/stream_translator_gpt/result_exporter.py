@@ -335,6 +335,8 @@ class ResultExporter(LoopWorkerBase):
                 "latency_window": self.latency_window.snapshot(),
             }
             if not task.translation:
+                if task.translation_error:
+                    subtitle_event_data["translation_error"] = task.translation_error
                 if getattr(task, "_translation_expired", False):
                     subtitle_event_data["translation_status"] = "timeout"
                 elif task.translation_failed:

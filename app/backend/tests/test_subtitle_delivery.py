@@ -4,6 +4,8 @@ import subprocess
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from backend import public_app
 from backend.core import translator
 
@@ -199,7 +201,8 @@ def test_reconnect_during_production():
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_admin_resume(monkeypatch):
+@pytest.mark.parametrize(("header", "query"), [("2", "0"), ("-2", "2"), (None, "2")])
+def test_admin_resume(monkeypatch, header, query):
     from backend.api import translation
     ctx = translator.TranslationContext({}, "admin")
     monkeypatch.setattr(translation, "get_task", lambda _: ctx)
@@ -208,7 +211,10 @@ def test_admin_resume(monkeypatch):
     ctx._broadcast({"type": "status", "data": {"status": "completed"}})
 
     async def read():
-        request = SimpleNamespace(headers={"last-event-id": "2"})
+        request = SimpleNamespace(
+            headers={"last-event-id": header} if header is not None else {},
+            query_params={"since": query},
+        )
         response = await translation.stream_subtitles("admin", request)
         return "".join([piece async for piece in response.body_iterator])
 

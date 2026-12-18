@@ -389,6 +389,9 @@ export const useTranslationStore = defineStore('translation', () => {
     }
   }
 
+  let lastEventTaskId = '';
+  let lastEventId = '';
+
   function connectEventSource(taskId: string) {
     if (connectedTaskId === taskId && eventSource) {
       return;
@@ -401,7 +404,12 @@ export const useTranslationStore = defineStore('translation', () => {
     }
 
     console.log('[SSE] Creating EventSource for task:', taskId);
-    eventSource = translationApi.createEventSource(taskId);
+    // Resume the same task from the last subtitle id so events during an outage replay.
+    if (lastEventTaskId !== taskId) {
+      lastEventTaskId = taskId;
+      lastEventId = '';
+    }
+    eventSource = translationApi.createEventSource(taskId, lastEventId || undefined);
     resetReconciliation();
     connectedTaskId = taskId;
     const source = eventSource;
@@ -414,6 +422,7 @@ export const useTranslationStore = defineStore('translation', () => {
 
     eventSource.addEventListener('subtitle', (event: MessageEvent) => {
       const frontendReceivedAt = performance.now();
+      if (source === eventSource && event.lastEventId) lastEventId = event.lastEventId;
       try {
         console.log('[SSE] Received subtitle event:', event.data);
         const data = JSON.parse(event.data);

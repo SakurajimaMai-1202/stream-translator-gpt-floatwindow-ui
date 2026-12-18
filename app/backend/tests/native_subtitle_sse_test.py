@@ -589,3 +589,10 @@ def test_parser_commits_id_only_for_complete_blocks():
     assert parser.last_event_id == "4"
     parser.feed(b"data: {}\n\n")
     assert parser.last_event_id == "5"
+
+    assert parser.feed(b"id: 6\n") == []
+    assert parser.last_event_id == "5"
+    assert parser.feed(b"\n") == []
+    assert parser.last_event_id == "6"
+    assert parser.feed(b"id:\n\n") == []
+    assert parser.last_event_id == ""

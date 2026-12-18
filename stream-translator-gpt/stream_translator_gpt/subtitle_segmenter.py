@@ -8,6 +8,7 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .asr_postprocessor import asr_drops
 from .common import LoopWorkerBase, TranslationTask, sec2str
 
 
@@ -152,13 +153,18 @@ class SubtitleSegmenter(LoopWorkerBase):
         return getattr(task, 'audio_boundary', None) not in _CONTINUATION_BOUNDARIES and not _CONTINUATION_RE.search(tail)
 
     def _prepare(self, task: TranslationTask) -> TranslationTask | None:
+        if task.reset_context:
+            self.previous_transcript = ""
+            self.previous_time_range = None
         if task.latency_trace.assembler_received_at is None:
             task.latency_trace.assembler_received_at = time.perf_counter()
         transcript = str(task.transcript or "").strip()
         if not transcript or is_punctuation_only(transcript):
+            asr_drops.record("punctuation" if transcript else "empty_segment")
             return None
         original_transcript = transcript
-        if self.deduplicate_overlap and self.previous_time_range is not None:
+        if (self.deduplicate_overlap and self.previous_time_range is not None
+                and getattr(task, "audio_overlap_ms", 0) > 0):
             previous_start, previous_end = self.previous_time_range
             gap = max(0.0, task.time_range[0] - previous_end)
             if (task.time_range[0] >= previous_start
@@ -169,11 +175,12 @@ class SubtitleSegmenter(LoopWorkerBase):
         self.previous_transcript = original_transcript
         self.previous_time_range = tuple(task.time_range)
         if not transcript or is_punctuation_only(transcript):
+            asr_drops.record("overlap")
             return None
         if self.filler_guard_enabled:
             duration_s = max(0.0, float(task.time_range[1]) - float(task.time_range[0]))
             if is_japanese_filler_hallucination(transcript, duration_s):
-                print(f'[Assembler] dropped filler {transcript!r} duration_s={duration_s:.3f}', file=sys.stderr)
+                asr_drops.record("filler")
                 return None
         task.transcript = transcript
         print(f'[Assembler] received trace={task.latency_trace.trace_id} '
@@ -210,7 +217,8 @@ class SubtitleSegmenter(LoopWorkerBase):
         duration = second.time_range[1] - first.time_range[0]
         gap = max(0.0, second.time_range[0] - first.time_range[1])
         return (
-            not self._is_task_complete(first)
+            not second.reset_context
+            and not self._is_task_complete(first)
             and duration <= self.assembler_max_duration
             and gap <= self.assembler_gap_threshold
         )
@@ -317,6 +325,11 @@ class SubtitleSegmenter(LoopWorkerBase):
                     self._emit(pending, output_queue, 'end_of_stream')
                     break
 
+                if task.reset_context:
+                    self._emit(pending, output_queue, 'reset_context')
+                    pending = self._prepare(task)
+                    continue
+
                 task = self._prepare(task)
                 if task is None:
                     elapsed = time.perf_counter() - wait_started
@@ -334,5 +347,6 @@ class SubtitleSegmenter(LoopWorkerBase):
                     pending = task
         finally:
             self._log_wait_summary()
+            asr_drops.flush()
 
         output_queue.put(None)

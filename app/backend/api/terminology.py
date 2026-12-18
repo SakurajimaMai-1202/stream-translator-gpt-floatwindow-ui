@@ -94,9 +94,7 @@ async def get_alias_suggestions():
 
 @router.delete("/alias-suggestions")
 async def delete_alias_suggestions():
-    def clear():
-        path = suggestions_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
+    def replace_summary(path):
         now = datetime.now(timezone.utc).isoformat()
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          prefix=".suggestions-clear-", delete=False) as output:
@@ -104,7 +102,7 @@ async def delete_alias_suggestions():
             json.dump({"version": 2, "cleared_at": now, "updated_at": now,
                        "records": [], "pending_records": []}, output)
         try:
-            # The engine reads this file on every unmatched sentence; on Windows
+            # On Windows, even with writers serialized,
             # an open reader makes the replace fail for a moment.
             for attempt in range(10):
                 try:
@@ -116,6 +114,17 @@ async def delete_alias_suggestions():
                     time.sleep(0.1)
         finally:
             temporary.unlink(missing_ok=True)
+    def clear():
+        path = suggestions_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        from filelock import FileLock, Timeout
+
+        try:
+            with FileLock(str(path) + ".lock", timeout=1):
+                replace_summary(path)
+        except Timeout as exc:
+            raise HTTPException(status_code=409, detail="建議檔案正被使用中，請稍後再試") from exc
+
     await asyncio.to_thread(clear)
     return {"success": True}
 

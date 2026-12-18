@@ -366,6 +366,7 @@ def test_discarded_overlap_never_prints_an_untranslated_subtitle(capsys):
     duplicate = _task(2)
     duplicate.transcript = "ランプの色、ランプの色、何かな？ランプの色。"
     duplicate.time_range = (6.0, 9.0)
+    duplicate.audio_overlap_ms = 100
     input_queue = queue.SimpleQueue()
     output_queue = queue.SimpleQueue()
     for task in (first, duplicate, None):
@@ -438,6 +439,7 @@ def test_cjk_boundary_re_emission_is_trimmed_within_time_window():
         second = _task(2)
         second.transcript = "新しいゲームを始めます"
         second.time_range = (start, start + 1.0)
+        second.audio_overlap_ms = 100
 
         assert segmenter._prepare(first) is first
         assert segmenter._prepare(second) is second
@@ -453,6 +455,7 @@ def test_cjk_repeated_prefix_after_time_window_is_kept():
         second = _task(2)
         second.transcript = "新しいゲームを始めます"
         second.time_range = (start, start + 1.0)
+        second.audio_overlap_ms = 100
 
         assert segmenter._prepare(first) is first
         assert segmenter._prepare(second) is second
@@ -467,6 +470,7 @@ def test_fully_overlapping_cjk_segment_seconds_later_is_emitted():
     repeated = _task(2)
     repeated.transcript = first.transcript
     repeated.time_range = (6.0, 7.0)
+    repeated.audio_overlap_ms = 100
     incoming = queue.SimpleQueue()
     outgoing = queue.SimpleQueue()
     for task in (first, repeated, None):
@@ -487,6 +491,7 @@ def test_cjk_overlap_inside_previous_segment_is_kept():
     second = _task(2)
     second.transcript = "新しいゲームを始めます"
     second.time_range = (1.0, 2.0)
+    second.audio_overlap_ms = 100
 
     assert segmenter._prepare(first) is first
     assert segmenter._prepare(second) is second

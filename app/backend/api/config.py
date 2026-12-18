@@ -1,9 +1,11 @@
+from collections import Counter
 from fastapi import APIRouter, HTTPException, Request
 from typing import Dict, Any, List
 from backend.core.config_manager import ConfigManager, ConfigValidationError
 from fastapi.responses import Response
 from pydantic import BaseModel
 import asyncio
+import json
 import yaml
 import io
 import logging
@@ -27,8 +29,73 @@ def get_config_manager():
     return _config_manager_instance
 
 
+def _validate_asr_terms(data, *, importing=False):
+    skipped = 0
+    for section, field, key in (
+        ("transcription", "asr_correction_rules", "canonical"),
+        ("terminology", "glossary_list", "original"),
+    ):
+        block = data.get(section, {})
+        if not isinstance(block, dict):
+            raise ConfigValidationError(f"{section} 必須是物件")
+        if field not in block:
+            continue
+        rows = block[field]
+        if field == "asr_correction_rules" and isinstance(rows, str):
+            try:
+                rows = json.loads(rows)
+            except ValueError as exc:
+                raise ConfigValidationError("語音校正規則的 JSON 格式錯誤") from exc
+            # The legacy migration iterates a list, not a JSON string.
+            data[section] = {**block, field: rows}
+        if not isinstance(rows, list):
+            raise ConfigValidationError(f"{section}.{field} 必須是陣列")
+        saved = None
+        kept = []
+        for index, row in enumerate(rows, 1):
+            try:
+                _validate_term_row(field, key, index, row)
+            except ConfigValidationError:
+                if importing:
+                    skipped += 1
+                    continue
+                if saved is None:
+                    current = get_config_manager().get_config()
+                    saved = Counter(_row_key(item) for item in current.get(section, {}).get(field, []))
+                token = _row_key(row)
+                if not saved[token]:
+                    raise
+                saved[token] -= 1
+            kept.append(row)
+        if importing:
+            data[section] = {**block, field: kept}
+    return skipped
+
+
+def _row_key(row):
+    return json.dumps(row, sort_keys=True, default=str)
+
+
+def _validate_term_row(field, key, index, row):
+    label = f"{field} 第 {index} 筆"
+    if not isinstance(row, dict) or not isinstance(row.get(key), str) or not row[key].strip():
+        raise ConfigValidationError(f"{label} 的 {key} 必須是非空白文字")
+    aliases = row.get("aliases")
+    if aliases is not None and not isinstance(aliases, str) and (
+        not isinstance(aliases, list) or not all(isinstance(a, str) for a in aliases)
+    ):
+        raise ConfigValidationError(f"{label} 的別名必須是文字或文字陣列")
+    if field == "glossary_list":
+        for name in ("translated", "scope"):
+            if row.get(name) is not None and not isinstance(row[name], str):
+                raise ConfigValidationError(f"{label} 的 {name} 必須是文字")
+
+
 def _write_config(method, data=None):
     """Resolve the manager on the worker; mutations restore secrets under their lock."""
+    importing = method == "replace_config"
+    if data is not None:
+        skipped = _validate_asr_terms(data, importing=importing)
     manager = get_config_manager()
     if data is None:
         result = getattr(manager, method)()
@@ -39,7 +106,7 @@ def _write_config(method, data=None):
         apply_configured_log_level(getattr(manager, "config_path", None))
     except Exception:
         logger.warning("Unable to apply the saved log level", exc_info=True)
-    return result
+    return (result, skipped) if importing else result
 
 
 def _read_config(method="get_config"):
@@ -222,16 +289,18 @@ async def import_config(file_content: dict, request: Request):
         if not file_content:
             raise HTTPException(status_code=400, detail="配置內容為空")
 
-        imported_config = await asyncio.to_thread(
+        imported_config, skipped = await asyncio.to_thread(
             _write_config, "replace_config", file_content)
             
         await publish_app_event("config.imported", {
             "config": mask_secrets(imported_config),
             "source_client_id": request.headers.get("X-Client-Id", ""),
         })
-        return {"success": True, "message": "配置已成功匯入"}
+        return {"success": True, "skipped_rows": skipped, "message": f"配置已成功匯入，略過 {skipped} 列"}
     except HTTPException:
         raise
+    except ConfigValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except (yaml.YAMLError, ValueError) as e:
         raise HTTPException(status_code=400, detail="Invalid configuration structure or YAML") from e
     except Exception as e:
@@ -254,7 +323,7 @@ async def import_config_file(request: Request, file: UploadFile = File(...)):
         if not isinstance(config_data, dict):
              raise HTTPException(status_code=400, detail="配置檔案格式不正確 (根節點必須是字典)")
              
-        imported_config = await asyncio.to_thread(
+        imported_config, skipped = await asyncio.to_thread(
             _write_config, "replace_config", config_data)
         
         await publish_app_event("config.imported", {
@@ -263,11 +332,14 @@ async def import_config_file(request: Request, file: UploadFile = File(...)):
         })
         return {
             "success": True,
-            "message": "配置檔案已成功匯入",
+            "skipped_rows": skipped,
+            "message": f"配置檔案已成功匯入，略過 {skipped} 列",
             "data": mask_secrets(imported_config),
         }
     except HTTPException:
         raise
+    except ConfigValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except (yaml.YAMLError, ValueError) as e:
         raise HTTPException(status_code=400, detail="Invalid configuration structure or YAML") from e
     except Exception as e:

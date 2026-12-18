@@ -251,11 +251,13 @@ class LatencyTrace:
     asr_queue_oldest_wait_ms: float | None = None
     asr_queue_depth: int | None = None
 
+    asr_decode_ms: float | None = None
+
     def merge(self, other: "LatencyTrace") -> None:
         self.merged_trace_ids.extend([other.trace_id, *other.merged_trace_ids])
         if other.audio_duration_ms is not None:
             self.audio_duration_ms = (self.audio_duration_ms or 0.0) + other.audio_duration_ms
-        for accumulator in ("asr_queue_accumulated_ms", "asr_inference_accumulated_ms"):
+        for accumulator in ("asr_queue_accumulated_ms", "asr_inference_accumulated_ms", "asr_decode_ms"):
             incoming = getattr(other, accumulator)
             if incoming is not None:
                 setattr(self, accumulator, (getattr(self, accumulator) or 0.0) + incoming)
@@ -304,6 +306,8 @@ class LatencyTrace:
             "asr_queue_oldest_wait_ms": self.asr_queue_oldest_wait_ms,
             "asr_queue_depth": self.asr_queue_depth,
         }
+        if self.asr_decode_ms is not None:
+            metrics["asr_decode_ms"] = self.asr_decode_ms
         return metrics
 
 

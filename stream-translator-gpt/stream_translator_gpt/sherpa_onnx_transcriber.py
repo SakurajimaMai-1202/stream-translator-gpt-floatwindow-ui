@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import re
 import unicodedata
 from pathlib import Path
@@ -106,12 +107,16 @@ class SherpaOnnxTranscriber(AudioTranscriber):
 
     def transcribe(self, audio: np.ndarray, initial_prompt: str = None) -> tuple[str, list | None]:
         del initial_prompt  # Offline sherpa models do not share a cross-segment prompt API.
+        self._decode_ms = 0.0
         samples = np.asarray(audio, dtype=np.float32).reshape(-1)
         if samples.size == 0:
+            self._drop_reason = "empty_audio"
             return "", None
         stream = self.recognizer.create_stream()
         stream.accept_waveform(SAMPLE_RATE, samples)
+        started = time.perf_counter()
         self.recognizer.decode_stream(stream)
+        self._decode_ms = (time.perf_counter() - started) * 1000
         result = stream.result
         text = str(getattr(result, "text", "") or "").strip()
         if self.spec.family == "qwen3_asr":
@@ -124,6 +129,7 @@ class SherpaOnnxTranscriber(AudioTranscriber):
             and is_foreign_for_japanese(text)
         ):
             logging.getLogger(__name__).debug("Dropped foreign output for Japanese: %s", text[:80])
+            self._drop_reason = "foreign_lyrics"
             return "", None
         try:
             tokens = list(getattr(result, "tokens", []) or [])

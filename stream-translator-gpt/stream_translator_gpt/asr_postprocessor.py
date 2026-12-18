@@ -5,6 +5,8 @@ import os
 import re
 import sys
 import queue
+import time
+from collections import Counter
 import threading
 import unicodedata
 from datetime import datetime, timezone
@@ -24,10 +26,55 @@ _asr_correction_candidate_log_path: Path | None = None
 _asr_correction_candidate_summary_path: Path | None = None
 _asr_correction_candidate_records: dict[str, dict[str, Any]] = {}
 _asr_correction_log_lock = threading.RLock()
+_learning_generation = 0
 ASR_CORRECTION_CANDIDATE_LOG_MAX_BYTES = 5 * 1024 * 1024
 ASR_CORRECTION_CANDIDATE_LOG_BACKUP_COUNT = 5
 ASR_CORRECTION_CANDIDATE_MAX_RECORDS = 500
 ASR_CORRECTION_CANDIDATE_MIN_OBSERVATIONS = 2
+
+
+class DropStats:
+    def __init__(self):
+        self.counts = Counter()
+        self._window = Counter()
+        self._timer = None
+        self._last_debug = {}
+        self._lock = threading.Lock()
+
+    def record(self, reason):
+        debug_count = None
+        with self._lock:
+            self.counts[reason] += 1
+            if not self._window:
+                timer = threading.Timer(60, self._report)
+                timer.daemon = True
+                self._timer = timer
+                timer.start()
+            self._window[reason] += 1
+            now = time.monotonic()
+            if now - self._last_debug.get(reason, -float("inf")) >= 1:
+                self._last_debug[reason] = now
+                debug_count = self.counts[reason]
+        if debug_count is not None:
+            print(f"[DEBUG] ASR drop reason={reason} count={debug_count}", file=sys.stderr, flush=True)
+
+    def _report(self):
+        self.flush(timer=threading.current_thread())
+
+    def flush(self, timer=None):
+        with self._lock:
+            if timer is not None and timer is not self._timer:
+                return
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            counts, self._window = self._window, Counter()
+        if counts:
+            summary = " ".join(f"{key}={value}" for key, value in sorted(counts.items()))
+            print(f"[INFO] ASR drops last 60s: {summary}", file=sys.stderr, flush=True)
+
+
+asr_drops = DropStats()
 
 
 def resolve_asr_correction_log_path() -> Path:
@@ -204,13 +251,14 @@ def configure_asr_correction_learning(
     """Enable or disable unmatched ASR candidate collection."""
     global _asr_correction_candidate_log_handler
     global _asr_correction_candidate_log_path, _asr_correction_candidate_summary_path
-    global _asr_correction_candidate_records
+    global _asr_correction_candidate_records, _learning_generation
 
     logger = logging.getLogger(_ASR_CORRECTION_CANDIDATE_LOGGER_NAME)
     logger.propagate = False
     logger.setLevel(logging.INFO)
 
     with _asr_correction_log_lock:
+        _learning_generation += 1
         if not enabled:
             if _asr_correction_candidate_log_handler is not None:
                 logger.removeHandler(_asr_correction_candidate_log_handler)
@@ -301,6 +349,14 @@ def _apply_suggestions_clear():
 def _write_candidate_summary() -> None:
     if _asr_correction_candidate_summary_path is None:
         return
+    from filelock import FileLock
+
+    # Serialize the watermark check and replacement with the admin clear.
+    with FileLock(str(_asr_correction_candidate_summary_path) + ".lock", timeout=1):
+        _replace_candidate_summary()
+
+
+def _replace_candidate_summary():
     cleared_at = _apply_suggestions_clear()
     for record in _asr_correction_candidate_records.values():
         record.setdefault("reading_match", None)
@@ -348,7 +404,9 @@ def observe_asr_correction_candidate(
     asr_engine: str | None = None,
     asr_model: str | None = None,
     language: str | None = None,
-) -> None:
+    defer_write: bool = False,
+    generation: int | None = None,
+) -> int | None:
     """Record an unmatched transcript and conservative alias suggestions."""
     if _asr_correction_candidate_log_handler is None or not text or not corrector.has_canonicals:
         return
@@ -361,117 +419,188 @@ def observe_asr_correction_candidate(
         )
         if not normalized_text or not _contains_meaningful_text(normalized_text):
             return
-        now = datetime.now(timezone.utc).isoformat()
-        engine_label = asr_engine or "unknown"
-        suggestion_counts: list[dict[str, Any]] = []
+        with _asr_correction_log_lock:
+            if generation is not None and generation != _learning_generation:
+                return
+            now = datetime.now(timezone.utc).isoformat()
+            engine_label = asr_engine or "unknown"
+            suggestion_counts: list[dict[str, Any]] = []
 
-        _apply_suggestions_clear()
-        for suggestion in suggestions:
-            alias = str(suggestion.get("alias") or "").strip()
-            canonical = str(suggestion.get("canonical") or "").strip()
-            normalized_alias = _normalize_candidate_text(
-                alias,
-                case_sensitive=corrector.case_sensitive,
-            )
-            if not alias or not canonical or not _contains_meaningful_text(normalized_alias):
-                continue
+            if suggestions:
+                _apply_suggestions_clear()
+            for suggestion in suggestions:
+                alias = str(suggestion.get("alias") or "").strip()
+                canonical = str(suggestion.get("canonical") or "").strip()
+                normalized_alias = _normalize_candidate_text(
+                    alias,
+                    case_sensitive=corrector.case_sensitive,
+                )
+                if not alias or not canonical or not _contains_meaningful_text(normalized_alias):
+                    continue
 
-            key = f"{normalized_alias}\0{canonical}"
-            record = _asr_correction_candidate_records.get(key)
-            if record is None:
-                record = {
-                    "alias": alias,
-                    "normalized_alias": normalized_alias,
+                key = f"{normalized_alias}\0{canonical}"
+                record = _asr_correction_candidate_records.get(key)
+                if record is None:
+                    record = {
+                        "alias": alias,
+                        "normalized_alias": normalized_alias,
+                        "canonical": canonical,
+                        "count": 0,
+                        "first_seen": now,
+                        "last_seen": now,
+                        "best_score": 0.0,
+                        "examples": [],
+                        "asr_engines": [],
+                    }
+                    _asr_correction_candidate_records[key] = record
+
+                reading_match = suggestion.get("reading_match")
+                if record.get("reading_match") is not True:
+                    record["reading_match"] = reading_match
+                record["count"] = int(record.get("count", 0)) + 1
+                record["last_seen"] = now
+                score = float(suggestion.get("score", 0))
+                record["best_score"] = max(float(record.get("best_score", 0)), score)
+                if score >= float(record.get("best_score", 0)):
+                    record["alias"] = alias
+                    if suggestion.get("matched_anchor"):
+                        record["matched_anchor"] = suggestion["matched_anchor"]
+
+                examples = list(record.get("examples") or [])
+                if text not in examples:
+                    examples.append(text)
+                record["examples"] = examples[-5:]
+
+                engines = list(record.get("asr_engines") or [])
+                if engine_label not in engines:
+                    engines.append(engine_label)
+                record["asr_engines"] = engines[:20]
+                suggestion_counts.append({
+                    "alias": record["alias"],
                     "canonical": canonical,
-                    "count": 0,
-                    "first_seen": now,
-                    "last_seen": now,
-                    "best_score": 0.0,
-                    "examples": [],
-                    "asr_engines": [],
-                }
-                _asr_correction_candidate_records[key] = record
+                    "count": record["count"],
+                    "score": score,
+                })
 
-            reading_match = suggestion.get("reading_match")
-            if record.get("reading_match") is not True:
-                record["reading_match"] = reading_match
-            record["count"] = int(record.get("count", 0)) + 1
-            record["last_seen"] = now
-            score = float(suggestion.get("score", 0))
-            record["best_score"] = max(float(record.get("best_score", 0)), score)
-            if score >= float(record.get("best_score", 0)):
-                record["alias"] = alias
-                if suggestion.get("matched_anchor"):
-                    record["matched_anchor"] = suggestion["matched_anchor"]
-
-            examples = list(record.get("examples") or [])
-            if text not in examples:
-                examples.append(text)
-            record["examples"] = examples[-5:]
-
-            engines = list(record.get("asr_engines") or [])
-            if engine_label not in engines:
-                engines.append(engine_label)
-            record["asr_engines"] = engines[:20]
-            suggestion_counts.append({
-                "alias": record["alias"],
-                "canonical": canonical,
-                "count": record["count"],
-                "score": score,
-            })
-
-        logger = logging.getLogger(_ASR_CORRECTION_CANDIDATE_LOGGER_NAME)
-        logger.info(json.dumps({
-            "timestamp": now,
-            "event": "unmatched_observation",
-            "segment_id": segment_id,
-            "time_range": list(time_range) if time_range else None,
-            "asr_engine": asr_engine,
-            "asr_model": asr_model,
-            "language": language,
-            "text": text,
-            "suggestions": suggestions,
-            "suggestion_counts": suggestion_counts,
-        }, ensure_ascii=False, separators=(",", ":")))
-        _write_candidate_summary()
-    except Exception:
-        # Learning must never interrupt live ASR.
-        logging.getLogger(__name__).debug(
-            "Unable to record ASR correction candidate",
-            exc_info=True,
-        )
+            logger = logging.getLogger(_ASR_CORRECTION_CANDIDATE_LOGGER_NAME)
+            logger.info(json.dumps({
+                "timestamp": now,
+                "event": "unmatched_observation",
+                "segment_id": segment_id,
+                "time_range": list(time_range) if time_range else None,
+                "asr_engine": asr_engine,
+                "asr_model": asr_model,
+                "language": language,
+                "text": text,
+                "suggestions": suggestions,
+                "suggestion_counts": suggestion_counts,
+            }, ensure_ascii=False, separators=(",", ":")))
+            if suggestion_counts and not defer_write:
+                _write_candidate_summary()
+            return len(suggestion_counts)
+    except Exception as exc:
+        print(f"[WARNING] ASR candidate observation failed: {type(exc).__name__}", file=sys.stderr, flush=True)
 
 
 class CandidateLearningWorker:
+    WRITE_INTERVAL = 5.0
+    QUEUE_WARNING_INTERVAL = 30.0
+
     def __init__(self, corrector):
+        global _learning_generation
+        with _asr_correction_log_lock:
+            _learning_generation += 1
+            self._generation = _learning_generation
+        self._stop_at = float("inf")
         self._corrector = corrector
         self._queue = queue.Queue(maxsize=256)
+        self._closing = threading.Event()
+        self._submit_lock = threading.Lock()
+        self.suggestions_written = 0
+        self.dropped = 0
+        self.write_failures = 0
+        self._last_queue_warning = -float("inf")
         self._thread = threading.Thread(target=self._run, name="asr-candidate-learning", daemon=True)
         self._thread.start()
 
     def submit(self, text, **metadata):
-        try:
-            self._queue.put_nowait((text, metadata))
-        except queue.Full:
-            pass
+        dropped = None
+        with self._submit_lock:
+            if self._closing.is_set():
+                return
+            try:
+                self._queue.put_nowait((text, metadata))
+            except queue.Full:
+                self.dropped += 1
+                now = time.monotonic()
+                if now - self._last_queue_warning >= self.QUEUE_WARNING_INTERVAL:
+                    self._last_queue_warning = now
+                    dropped = self.dropped
+        if dropped is not None:
+            print(f"[WARNING] ASR learning queue full dropped={dropped}", file=sys.stderr, flush=True)
 
     def _run(self):
+        pending = 0
+        shutdown_started = False
+        deadline = None
         while True:
-            item = self._queue.get()
+            if self._generation != _learning_generation:
+                return
+            # Reserve the last second for the file lock and final batch.
+            stopping = self._closing.is_set() and (
+                self._queue.empty() or time.monotonic() >= self._stop_at
+            )
+            # Save the existing batch before another potentially slow observation.
+            if self._closing.is_set() and not shutdown_started:
+                shutdown_started = True
+                if pending:
+                    deadline = 0
+            if pending and (stopping or time.monotonic() >= deadline):
+                try:
+                    with _asr_correction_log_lock:
+                        if self._generation != _learning_generation:
+                            return
+                        _write_candidate_summary()
+                except Exception as exc:
+                    self.write_failures += 1
+                    print(f"[WARNING] ASR suggestion write failed: {type(exc).__name__} "
+                          f"count={self.write_failures}", file=sys.stderr, flush=True)
+                    deadline = time.monotonic() + self.WRITE_INTERVAL
+                else:
+                    self.suggestions_written += pending
+                    pending = 0
+                    deadline = None
+            if stopping:
+                return
+            timeout = 0.25 if deadline is None else min(0.25, max(0, deadline - time.monotonic()))
             try:
-                if item is None:
-                    return
-                text, metadata = item
-                observe_asr_correction_candidate(self._corrector, text, **metadata)
+                text, metadata = self._queue.get(timeout=timeout)
+            except queue.Empty:
+                continue
+            try:
+                count = observe_asr_correction_candidate(self._corrector, text, defer_write=True,
+                                                         generation=self._generation, **metadata)
+                if count:
+                    pending += count
+                    if deadline is None:
+                        deadline = time.monotonic() + self.WRITE_INTERVAL
+            except Exception as exc:
+                print(f"[WARNING] ASR learning worker failed: {type(exc).__name__}", file=sys.stderr, flush=True)
             finally:
                 self._queue.task_done()
 
     def flush(self):
+        """Wait for queued observations. Only shutdown forces an early disk write."""
         self._queue.join()
 
     def close(self):
-        self._queue.put(None)
-        self._thread.join()
+        with self._submit_lock:
+            self._stop_at = min(self._stop_at, time.monotonic() + 1.9)
+            self._closing.set()
+        if threading.current_thread() is not self._thread:
+            self._thread.join(timeout=3)
+            if self._thread.is_alive():
+                print("[WARNING] ASR learning worker shutdown timed out", file=sys.stderr, flush=True)
 
 
 class ASRTermCorrector:
@@ -699,14 +828,44 @@ class ASRTermCorrector:
 
     @staticmethod
     def _normalize_rules(rules: Any) -> list[dict[str, Any]]:
-        if not rules:
+        if rules is None or rules == "":
             return []
         if isinstance(rules, str):
             try:
                 rules = json.loads(rules)
-            except (TypeError, ValueError, json.JSONDecodeError):
+            except ValueError as exc:
+                print(f"[WARNING] ASR rules rejected=1 (JSON document, rule count unknown): {exc}",
+                      file=sys.stderr, flush=True)
                 return []
-        return rules if isinstance(rules, list) else []
+        if not isinstance(rules, list):
+            print("[WARNING] ASR rules rejected=1: expected a list", file=sys.stderr, flush=True)
+            return []
+        valid = []
+        errors = Counter()
+        for rule in rules:
+            if not isinstance(rule, dict):
+                errors["expected object"] += 1
+                continue
+            name = rule.get("canonical")
+            if isinstance(name, (int, float)):
+                name = str(name)
+            if not isinstance(name, str) or not name.strip():
+                errors["invalid canonical"] += 1
+                continue
+            aliases = rule.get("aliases")
+            if isinstance(aliases, str):
+                aliases = aliases.split(",")
+            if aliases is None:
+                aliases = []
+            if not isinstance(aliases, list):
+                errors["invalid aliases"] += 1
+                continue
+            valid.append({**rule, "canonical": name,
+                          "aliases": [str(a) for a in aliases if isinstance(a, (str, int, float))]})
+        if errors:
+            print(f"[WARNING] ASR rules rejected={sum(errors.values())}: {dict(errors)}",
+                  file=sys.stderr, flush=True)
+        return valid
 
     def apply(self, text: str) -> str:
         corrected, _ = self.apply_with_details(text)

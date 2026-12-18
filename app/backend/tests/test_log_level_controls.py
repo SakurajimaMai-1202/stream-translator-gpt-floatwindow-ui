@@ -280,7 +280,8 @@ class LogLevelControlsTest(unittest.TestCase):
         manager = Mock(config_path=Path("config.yaml"))
         apply = Mock()
         ns = extract("app/backend/api/config.py", {"_write_config"},
-                     dict(get_config_manager=lambda: manager, apply_configured_log_level=apply))
+                     dict(get_config_manager=lambda: manager, apply_configured_log_level=apply,
+                          _validate_asr_terms=lambda data, importing=False: 0))
         for method in ("update_config", "replace_config", "reset_to_defaults"):
             ns["_write_config"](method, None if method == "reset_to_defaults" else {})
             apply.assert_called_with(manager.config_path)

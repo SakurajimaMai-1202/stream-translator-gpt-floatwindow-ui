@@ -16,6 +16,7 @@
 
 # ── 核心引擎依賴（stream-translator-gpt）──────────────────
 -r ../stream-translator-gpt/requirements.txt
+filelock
 
 # ── GUI / API 層 ───────────────────────────────────────────
 # Keep the Qt and WebEngine binary wheels on the same Qt minor version.

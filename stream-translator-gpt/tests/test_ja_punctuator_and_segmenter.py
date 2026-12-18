@@ -266,7 +266,9 @@ def test_guard_checks_deduplicated_text_before_restoration():
     restorer.restore.return_value = "おはよう。"
     segmenter = SubtitleSegmenter(emits_punctuation=False, filler_guard_enabled=True, punctuator=restorer)
     first = task("おはよう")
-    results, _ = run_loop(segmenter, first, task("おはよう８!", start=1))
+    second = task("おはよう８!", start=1)
+    second.audio_overlap_ms = 100
+    results, _ = run_loop(segmenter, first, second)
     assert results == [first]
     assert first.transcript == "おはよう。"
     restorer.restore.assert_called_once_with("おはよう")

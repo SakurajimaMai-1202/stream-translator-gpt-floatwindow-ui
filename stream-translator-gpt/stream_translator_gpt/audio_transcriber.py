@@ -11,6 +11,7 @@ import tempfile
 import gc
 import zlib
 from abc import abstractmethod
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,10 +20,11 @@ from scipy.io.wavfile import write as write_audio
 import numpy as np
 
 from . import filters
-from .common import ObservableTaskQueue, TranslationTask, SAMPLE_RATE, LoopWorkerBase, sec2str, ApiKeyPool, ERROR, INFO, WARNING
+from .common import LatencyTrace, ObservableTaskQueue, TranslationTask, SAMPLE_RATE, LoopWorkerBase, sec2str, ApiKeyPool, ERROR, INFO, WARNING
 from .torch_setup import disable_nnpack
 from .asr_postprocessor import (
     ASRTermCorrector,
+    asr_drops,
     configure_asr_correction_learning,
     configure_asr_correction_logging,
     log_asr_correction,
@@ -110,6 +112,12 @@ def _is_consecutive_duplicate(previous_text: str, current_text: str) -> bool:
     return len(current) >= 6 and current == previous
 
 
+@dataclass
+class _DecodeTrace(LatencyTrace):
+    """Keep decode timing optional for engines that only report total ASR time."""
+    asr_decode_ms: float = 0.0
+
+
 class AudioTranscriber(LoopWorkerBase):
 
     suppress_consecutive_duplicates = False
@@ -171,11 +179,13 @@ class AudioTranscriber(LoopWorkerBase):
         finally:
             if learner is not None:
                 learner.close()
+            asr_drops.flush()
 
     def _transcribe_loop(self, input_queue, output_queue, learner):
         activity = input_queue if isinstance(input_queue, ObservableTaskQueue) else None
         previous_text = ""
         previous_transcript = ""
+        reset_pending = False
 
         while True:
             task = input_queue.get()
@@ -194,6 +204,7 @@ class AudioTranscriber(LoopWorkerBase):
                     )
 
                 if task.reset_context:
+                    reset_pending = True
                     previous_text = ""
                     previous_transcript = ""
                     self.reset_context()
@@ -220,16 +231,23 @@ class AudioTranscriber(LoopWorkerBase):
                     task.latency_trace.asr_queue_accumulated_ms = (
                         asr_started_at - task.latency_trace.asr_queued_at
                     ) * 1000
+                self._drop_reason = "empty_after_filter"
                 if isinstance(self, Qwen3ASRTranscriber) and task.speech_rms is not None:
                     text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt, speech_rms=task.speech_rms)
                 else:
                     text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt)
                 task.audio = None
+                if getattr(self, "_decode_ms", None) is not None:
+                    task.latency_trace = _DecodeTrace(
+                        **{**vars(task.latency_trace), "asr_decode_ms": self._decode_ms}
+                    )
+                drop_reason = self._drop_reason
                 try:
                     text = normalize_chinese_script(text, self.asr_output_language)
                 except Exception as exc:
                     # Never emit text in the wrong script when conversion fails.
                     text = ""
+                    drop_reason = "script_conversion"
                     if not self._script_conversion_warned:
                         self._script_conversion_warned = True
                         print(f'{WARNING}ASR script conversion failed; output cleared: {exc}',
@@ -238,7 +256,8 @@ class AudioTranscriber(LoopWorkerBase):
                 task.asr_latency_ms = (task.latency_trace.asr_finished_at - asr_started_at) * 1000
                 task.latency_trace.asr_inference_accumulated_ms = task.asr_latency_ms
 
-                if self.constant_prompt and text.strip().rstrip(',') == self.constant_prompt.strip().rstrip(','):
+                if text and self.constant_prompt and text.strip().rstrip(',') == self.constant_prompt.strip().rstrip(','):
+                    drop_reason = "echo"
                     text = ""
 
                 # Repetition detection: reset context if compression ratio too high OR token diversity too low
@@ -271,6 +290,7 @@ class AudioTranscriber(LoopWorkerBase):
                     self._reset_model_context()
                     self._last_emitted_end_time = end
                     previous_text = ""
+                    asr_drops.record("repeat")
                     continue
                 task.transcript, correction_matches = self.term_corrector.apply_with_details(
                     task.raw_transcript
@@ -299,7 +319,10 @@ class AudioTranscriber(LoopWorkerBase):
                         language=getattr(self, "language", None),
                     )
                 if not task.transcript:
+                    asr_drops.record(drop_reason)
                     continue
+                task.reset_context = reset_pending
+                reset_pending = False
                 if self.suppress_consecutive_duplicates:
                     self._last_emitted_end_time = end
                 previous_transcript = task.raw_transcript
@@ -463,6 +486,7 @@ class GeminiTranscriber(AudioTranscriber):
             if now - self._last_warning.get(error.category, -math.inf) >= interval:
                 self._last_warning[error.category] = now
                 print(f"{WARNING if error.warning else ERROR}{error}", flush=True)
+            self._drop_reason = "gemini_error"
             return "", None
 
 
@@ -1097,6 +1121,7 @@ class Qwen3ASRTranscriber(AudioTranscriber):
         if self.rms_threshold > 0:
             rms = speech_rms if speech_rms is not None else float(np.sqrt(np.mean(np.square(audio, dtype=np.float32))))
             if rms < self.rms_threshold:
+                self._drop_reason = "low_rms"
                 return "", None
 
         def extract_text(results):
@@ -1134,7 +1159,10 @@ class Qwen3ASRTranscriber(AudioTranscriber):
                         self._context_echo_retry_warned = True
                         print(f'{WARNING}Qwen3-ASR retry after a suspected context echo failed: {exc}',
                               file=sys.stderr, flush=True)
+                    self._drop_reason = "context_echo_retry_error"
                     return '', None
                 if re.sub(r"[\W_]+", "", retry_text).casefold() != normalized_text:
+                    if not retry_text:
+                        self._drop_reason = "context_echo_retry_empty"
                     text = retry_text
         return text, None

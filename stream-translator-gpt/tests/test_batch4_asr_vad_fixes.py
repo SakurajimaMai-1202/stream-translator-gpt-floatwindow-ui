@@ -74,7 +74,7 @@ def test_explicit_filter_disable(setting):
 def test_learning_worker_flushes_on_background_thread(monkeypatch):
     calls = []
 
-    def observe(corrector, text, segment_id):
+    def observe(corrector, text, segment_id, *, defer_write, generation):
         calls.append((threading.get_ident(), text, segment_id))
 
     monkeypatch.setattr("stream_translator_gpt.asr_postprocessor.observe_asr_correction_candidate", observe)

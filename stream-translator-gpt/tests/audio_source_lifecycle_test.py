@@ -735,3 +735,14 @@ def test_stop_during_stream_spawn(monkeypatch):
     monkeypatch.setattr(getter, '_read_stream_frames', lambda: pytest.fail('read after stop'))
     getter.loop(audio_getter.queue.SimpleQueue())
     assert all(event.is_set() for event in killed)
+
+
+def test_bot_check_counter_resets_after_audio_recovers():
+    getter = audio_getter.StreamAudioGetter('https://example.org', 'ba', '', '')
+    getter._received_audio = True
+    message = "ERROR: Sign in to confirm you're not a bot"
+    for _ in range(2):
+        getter._check_stream_error(message, failed_probe=True)
+    getter._bot_check_failures = 0  # audio flowed again (reset in the read loop)
+    getter._check_stream_error(message, failed_probe=True)
+    assert getter._state != 'given_up'

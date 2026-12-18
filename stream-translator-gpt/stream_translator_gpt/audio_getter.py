@@ -166,7 +166,7 @@ def _resolve_cookie_file(url: str, cookies: str | None) -> str | None:
                     found = True
                     usable |= expires == 0 or expires > now
     except (OSError, ValueError):
-        print(f'{WARNING}Cookies 檔案無法讀取或不符合 Netscape 格式，已忽略，請重新匯出。')
+        print(f'{WARNING}Cookies 檔案無法讀取，已忽略，請確認檔案路徑或重新匯出。')
         return None
     if found and not usable:
         print(f'{WARNING}本站 Cookies 已全部過期，已忽略，請重新匯出。')
@@ -555,6 +555,7 @@ class StreamAudioGetter(LoopWorkerBase):
         self._tiktok_hint_active = False
         self._startup_error = None
         self._startup_failures = 0
+        self._bot_check_failures = 0
 
     def _check_stream_error(self, text, exc=None, *, failed_probe=False):
         text = '\n'.join(line for line in text.splitlines() if not line.startswith('WARNING:'))
@@ -594,7 +595,7 @@ class StreamAudioGetter(LoopWorkerBase):
         # YouTube's bot check is often temporary (IP reputation), so once audio has
         # flowed it only ends the session after repeated failed status probes.
         if permanent and self._received_audio and failed_probe and rule is _AUTH_ERRORS[0]:
-            self._bot_check_failures = getattr(self, '_bot_check_failures', 0) + 1
+            self._bot_check_failures += 1
             permanent = self._bot_check_failures >= 3
         elif failed_probe:
             self._bot_check_failures = 0
@@ -791,6 +792,7 @@ class StreamAudioGetter(LoopWorkerBase):
                     self._received_audio = True
                     self._startup_error = None
                     self._startup_failures = 0
+                    self._bot_check_failures = 0
                     self._tiktok_failed_attempts = 0
                     self._tiktok_hint_active = False
                     missing = 0.0

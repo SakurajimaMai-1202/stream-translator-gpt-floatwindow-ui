@@ -147,7 +147,7 @@ def _saved_engine(source):
         return 'faster-whisper'
     if source.get('backend'):
         return str(source['backend']).strip().replace('_', '-')
-    if source.get('model') in OLD_NEMO or source.get('nemo_asr_model') in OLD_NEMO:
+    if source.get('model') in LEGACY_NEMO_MODELS or source.get('nemo_asr_model') in OLD_NEMO:
         return 'parakeet-ctc-ja'
     if source.get('model') in OLD_QWEN or source.get('qwen3_asr_model') in OLD_QWEN:
         return 'qwen3-asr'

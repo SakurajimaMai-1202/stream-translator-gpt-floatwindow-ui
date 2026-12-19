@@ -390,6 +390,24 @@ def test_legacy_haas_cleanup_includes_partial_downloads(monkeypatch, tmp_path, i
     assert current.is_dir()
 
 
+def test_legacy_haas_cleanup_includes_old_update_tombstones_and_ignores_stray_files(monkeypatch, tmp_path):
+    manager, _, target = _pinned_fixture(monkeypatch, tmp_path)
+    bundle = "Haas-ja-v1.0-onnx-quantized"
+    tombstone = target.with_name(f".deleted-{bundle}-{'a' * 32}")
+    tombstone.mkdir(parents=True)
+    (tombstone / "weights").write_bytes(b"xy")
+    stray = target.with_name(f".{bundle}.old.partial")
+    stray.write_bytes(b"not a directory")
+    v15_tombstone = target.with_name(f".deleted-{target.name}-{'b' * 32}")
+    v15_tombstone.mkdir()
+    row, = manager.list_legacy_models()
+    assert row["id"] == f"sherpa:{bundle}"
+    assert row["size_bytes"] == 2
+    assert manager.delete_legacy_models([row["id"]])[0]["status"] == "deleted"
+    assert not tombstone.exists()
+    assert stray.is_file() and v15_tombstone.is_dir()
+
+
 def test_haas_v15_directory_rejects_v10_files_with_or_without_encoder_data(monkeypatch, tmp_path):
     manager, _, target = _pinned_fixture(monkeypatch, tmp_path)
     target.mkdir(parents=True)

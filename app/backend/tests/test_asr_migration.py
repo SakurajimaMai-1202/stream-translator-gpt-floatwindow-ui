@@ -105,6 +105,17 @@ def test_saved_engine_priority(tmp_path, saved, expected):
         assert args["model"] == SMALL
 
 
+@pytest.mark.parametrize("compute, expected", [("cpu", HAAS), ("gpu", LARGE)])
+def test_model_only_v10_haas_is_inferred_as_haas(tmp_path, monkeypatch, compute, expected):
+    monkeypatch.setattr("backend.core.config_manager.get_packaged_runtime_profile", lambda: None)
+    manager = ConfigManager(tmp_path / "config.yaml")
+    config = manager.replace_config({"runtime": {"profile": "cuda"}, "transcription": {
+        "model": HAAS_V10_MODEL_ID, "asr_compute_backend": compute}})
+    tr = config["transcription"]
+    assert tr["model"] == expected
+    assert tr["backend"] == ("parakeet-ctc-ja" if compute == "cpu" else "qwen3-asr")
+
+
 def test_explicit_engine_override_beats_stale_flags():
     from backend.core.config_manager import migrate_asr
     config = {"runtime": {"profile": "cpu"}, "transcription": {

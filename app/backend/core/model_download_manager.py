@@ -81,7 +81,9 @@ def _checked_storage_root(storage: Path) -> Path:
 
 
 def _haas_partial(name: str) -> bool:
-    return bool(re.fullmatch(rf"\.{re.escape(LEGACY_HAAS)}\.[\w.-]+\.partial", name))
+    """Old v1.0 pinned staging dirs and update tombstones, which no download cleans up any more."""
+    return bool(re.fullmatch(rf"\.{re.escape(LEGACY_HAAS)}\.[\w.-]+\.partial", name)
+                or re.fullmatch(rf"\.deleted-{re.escape(LEGACY_HAAS)}-[\w-]+", name))
 
 
 def _legacy_targets(storage: Path):
@@ -130,8 +132,16 @@ def _legacy_paths(storage: Path, path: Path):
     if _is_link(os.lstat(storage)) or _is_link(os.lstat(path.parent)):
         raise _LegacyLinkError
     for name in os.listdir(path.parent):
-        if name == LEGACY_HAAS or _haas_partial(name):
+        if name == LEGACY_HAAS:
             yield path.parent / name
+        elif _haas_partial(name):
+            try:
+                info = os.lstat(path.parent / name)
+            except OSError:
+                continue
+            # A stray file or link with a leftover-like name must not hide the whole entry.
+            if stat.S_ISDIR(info.st_mode) and not _is_link(info):
+                yield path.parent / name
 
 
 class _LegacyLinkError(ValueError):
@@ -968,9 +978,9 @@ class ModelDownloadManager:
                 if not paths:
                     continue
                 size = 0
-                for path in paths:
-                    info = _check_legacy_directory(storage, path, archive=kind == "archive")
-                    size += info.st_size if kind == "archive" else self._legacy_directory_size(path)
+                for item in paths:
+                    info = _check_legacy_directory(storage, item, archive=kind == "archive")
+                    size += info.st_size if kind == "archive" else self._legacy_directory_size(item)
             except _LegacyLinkError:
                 # For a linked cache, probe only the fixed name, never size its contents.
                 try:

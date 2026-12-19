@@ -156,6 +156,19 @@ def _saved_engine(source):
     return None
 
 
+def _adaptive_cut_default(audio):
+    """Adaptive cut is on by default only where its saved limits are valid."""
+    if audio.get('slicing_mode', 'omnivad_native') != 'omnivad_native':
+        return False
+    values = (audio.get('omnivad_max_audio_length', 10.0),
+              audio.get('omnivad_adaptive_cut_max_audio_length', 14),
+              audio.get('omnivad_adaptive_cut_depth_db', 12))
+    if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
+        return False
+    maximum, cap, depth = values
+    return maximum < cap <= 30 and 6 <= depth <= 24
+
+
 def _normalize_cpu_asr_threads(config):
     transcription = config.setdefault('transcription', {})
     threads = transcription.get('cpu_asr_threads')
@@ -303,7 +316,7 @@ class ConfigManager:
             'slicing_mode': 'omnivad_native',
             'omnivad_threshold': 0.35,
             'omnivad_max_audio_length': 10.0,
-            'omnivad_adaptive_cut_enabled': False,
+            'omnivad_adaptive_cut_enabled': True,
             'omnivad_adaptive_cut_max_audio_length': 14,
             'omnivad_adaptive_cut_depth_db': 12,
             'omnivad_smooth_window_size': 5,
@@ -646,6 +659,12 @@ class ConfigManager:
             merged['terminology']['use_terminology_glossary'] = False
         _normalize_cpu_asr_threads(merged)
         self._normalize_ja_punct_settings(merged)
+        # Configs saved before adaptive cut became the default turn it on only
+        # where a longer native max length would make it invalid.
+        user_audio = config.get('audio_slicing_vad')
+        if not isinstance(user_audio, dict) or 'omnivad_adaptive_cut_enabled' not in user_audio:
+            audio = merged['audio_slicing_vad']
+            audio['omnivad_adaptive_cut_enabled'] = _adaptive_cut_default(audio)
         return merged
 
     def _normalize_ja_punct_settings(self, config: Dict[str, Any]) -> None:
@@ -1311,7 +1330,8 @@ class ConfigManager:
             'firered_vad_model_path': config.get('audio_slicing_vad', {}).get('firered_vad_model_path', ''),
             'slicing_mode': config.get('audio_slicing_vad', {}).get('slicing_mode', 'omnivad_native'),
             'omnivad_threshold': config.get('audio_slicing_vad', {}).get('omnivad_threshold', 0.35),
-            'omnivad_adaptive_cut_enabled': config.get('audio_slicing_vad', {}).get('omnivad_adaptive_cut_enabled', False),
+            'omnivad_adaptive_cut_enabled': config.get('audio_slicing_vad', {}).get(
+                'omnivad_adaptive_cut_enabled', _adaptive_cut_default(config.get('audio_slicing_vad', {}))),
             'omnivad_adaptive_cut_max_audio_length': config.get('audio_slicing_vad', {}).get('omnivad_adaptive_cut_max_audio_length', 14),
             'omnivad_adaptive_cut_depth_db': config.get('audio_slicing_vad', {}).get('omnivad_adaptive_cut_depth_db', 12),
             'omnivad_smooth_window_size': config.get('audio_slicing_vad', {}).get('omnivad_smooth_window_size', 5),

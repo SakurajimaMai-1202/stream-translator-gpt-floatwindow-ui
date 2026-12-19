@@ -46,7 +46,7 @@ audio_slicing_vad:
   slicing_mode: omnivad_native
   omnivad_threshold: 0.35
   omnivad_max_audio_length: 10.0
-  omnivad_adaptive_cut_enabled: false
+  omnivad_adaptive_cut_enabled: true
   omnivad_adaptive_cut_max_audio_length: 14
   omnivad_adaptive_cut_depth_db: 12
   omnivad_smooth_window_size: 5

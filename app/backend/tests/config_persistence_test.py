@@ -230,7 +230,7 @@ def test_audio_vad_defaults_match_recommended_live_settings(tmp_path):
         "slicing_mode": "omnivad_native",
         "omnivad_threshold": 0.35,
         "omnivad_max_audio_length": 10.0,
-        "omnivad_adaptive_cut_enabled": False,
+        "omnivad_adaptive_cut_enabled": True,
         "omnivad_adaptive_cut_max_audio_length": 14,
         "omnivad_adaptive_cut_depth_db": 12,
         "omnivad_smooth_window_size": 5,
@@ -340,7 +340,7 @@ def test_adaptive_and_idle_defaults_legacy_load_and_args(tmp_path):
     path = tmp_path / "config.yaml"
     old = json.loads(json.dumps(ConfigManager.DEFAULT_CONFIG))
     defaults = {
-        "omnivad_adaptive_cut_enabled": False,
+        "omnivad_adaptive_cut_enabled": True,
         "omnivad_adaptive_cut_max_audio_length": 14,
         "omnivad_adaptive_cut_depth_db": 12,
     }
@@ -365,6 +365,30 @@ def test_adaptive_and_idle_defaults_legacy_load_and_args(tmp_path):
     assert args["omnivad_adaptive_cut_enabled"] is True
     assert args["omnivad_adaptive_cut_max_audio_length"] == 18
     assert args["omnivad_adaptive_cut_depth_db"] == 16
+
+
+@pytest.mark.parametrize("saved,expected", [
+    ({}, True),
+    ({"omnivad_max_audio_length": 14.0}, False),
+    ({"omnivad_max_audio_length": 15.0, "omnivad_adaptive_cut_max_audio_length": 20}, True),
+    ({"omnivad_adaptive_cut_depth_db": 30}, False),
+    ({"slicing_mode": "legacy"}, False),
+    ({"omnivad_max_audio_length": True}, False),
+    ({"omnivad_adaptive_cut_enabled": False}, False),
+    ({"omnivad_max_audio_length": 20.0, "omnivad_adaptive_cut_enabled": True}, True),
+])
+def test_adaptive_default_for_configs_saved_without_it(tmp_path, saved, expected):
+    path = tmp_path / "config.yaml"
+    old = json.loads(json.dumps(ConfigManager.DEFAULT_CONFIG))
+    old["audio_slicing_vad"].pop("omnivad_adaptive_cut_enabled")
+    old["audio_slicing_vad"].update(saved)
+    path.write_text(yaml.safe_dump(old), encoding="utf-8")
+    manager = ConfigManager(path)
+    config = manager.get_config()
+    assert config["audio_slicing_vad"]["omnivad_adaptive_cut_enabled"] is expected
+    assert manager.to_main_args(config)["omnivad_adaptive_cut_enabled"] is expected
+    if "omnivad_adaptive_cut_enabled" not in saved:
+        assert manager.to_main_args(old)["omnivad_adaptive_cut_enabled"] is expected
 
 
 @pytest.mark.parametrize("cap,depth,valid", [

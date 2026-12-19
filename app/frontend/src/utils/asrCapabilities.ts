@@ -1,7 +1,8 @@
 import type { AsrModelCapability } from '../services/api';
 import type { UiSelectOption } from '../components/UiSelect.vue';
 
-export const HAAS_MODEL_ID = 'oboroge0/Haas-ja-v1.0-onnx-quantized';
+export const HAAS_MODEL_ID = 'third-intelligence/Haas-ja-v1.5';
+const HAAS_V10_MODEL_ID = 'oboroge0/Haas-ja-v1.0-onnx-quantized';
 
 export const COHERE_2B_MODEL_ID = 'CohereLabs/cohere-transcribe-2.0';
 export const COHERE_NANO_MODEL_ID = 'CohereLabs/cohere-transcribe-2.0-nano';
@@ -48,7 +49,10 @@ export function migrateAsrSettings(
   gpuParakeetModels: readonly string[] = [],
 ) {
   const migrated = { ...saved };
-  const legacyEngine = savedAsrEngine(saved);
+  const engine = savedAsrEngine(saved);
+  const legacyHaas = saved.nemo_asr_model === HAAS_V10_MODEL_ID || saved.model === HAAS_V10_MODEL_ID;
+  const legacyEngine = legacyHaas && ['nemo', 'parakeet'].includes(engine) ? 'parakeet-ctc-ja' : engine;
+  if (saved.model === HAAS_V10_MODEL_ID) migrated.model = HAAS_MODEL_ID;
   const savedEngine = ASR_ENGINE_IDS.find(engine => engine === legacyEngine);
   delete migrated.transcription_engine;
   if (savedEngine) {
@@ -65,10 +69,14 @@ export function migrateAsrSettings(
     migrated.qwen3_asr_model = QWEN_ASR_MODELS[0];
   }
   const nemoModel = saved.nemo_asr_model ?? (savedEngine === 'parakeet-ctc-ja' ? saved.model : undefined);
-  const legacyJapaneseParakeet = nemoModel === 'nvidia/parakeet-tdt_ctc-0.6b-ja' || nemoModel === 'grider-transwithai/parakeet-ctc-1.1b-ja';
+  const legacyJapaneseParakeet = nemoModel === HAAS_V10_MODEL_ID
+    || nemoModel === 'nvidia/parakeet-tdt_ctc-0.6b-ja' || nemoModel === 'grider-transwithai/parakeet-ctc-1.1b-ja';
   if (legacyJapaneseParakeet) {
     migrated.nemo_asr_model = computeBackend === 'cpu' ? HAAS_MODEL_ID : PARAKEET_V3_MODEL_ID;
-    if (savedEngine === 'parakeet-ctc-ja' && computeBackend === 'cpu') migrated.language = 'ja';
+    if (savedEngine === 'parakeet-ctc-ja' && computeBackend === 'cpu') {
+      migrated.model = HAAS_MODEL_ID;
+      migrated.language = 'ja';
+    }
   } else if (nemoModel === 'nvidia/parakeet-tdt_ctc-1.1b') {
     migrated.nemo_asr_model = PARAKEET_V3_MODEL_ID;
     if (savedEngine === 'parakeet-ctc-ja' && computeBackend === 'gpu' && !gpuParakeetModels.includes(PARAKEET_V3_MODEL_ID)) {
@@ -80,6 +88,7 @@ export function migrateAsrSettings(
   if (switchToQwen) {
     for (const engine of ASR_ENGINE_IDS) migrated[ASR_ENGINE_FLAGS[engine]] = engine === 'qwen3-asr';
     migrated.backend = 'qwen3-asr';
+    if (legacyJapaneseParakeet && savedEngine === 'parakeet-ctc-ja') migrated.model = QWEN_ASR_MODELS[0];
     migrated.qwen3_asr_model = legacyFunAsr ? QWEN_ASR_MODELS[1] : QWEN_ASR_MODELS[0];
   }
   for (const flag of ['use_faster_whisper', 'use_simul_streaming', 'use_fun_asr']) {

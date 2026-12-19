@@ -7,10 +7,10 @@ from pathlib import Path
 
 from backend.config import settings
 
-HAAS_MODEL_ID = "oboroge0/Haas-ja-v1.0-onnx-quantized"
+HAAS_MODEL_ID = "third-intelligence/Haas-ja-v1.5"
 
 CPU_MODEL_NAMES = {
-    HAAS_MODEL_ID: "Haas",
+    HAAS_MODEL_ID: "Haas v1.5",
     "CohereLabs/cohere-transcribe-2.0": "Cohere 2B",
     "CohereLabs/cohere-transcribe-2.0-nano": "Cohere Nano",
 }

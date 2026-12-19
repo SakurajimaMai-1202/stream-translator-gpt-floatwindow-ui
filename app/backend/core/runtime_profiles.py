@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from .cpu_asr_runtime import HAAS_MODEL_ID
 from .hardware_detector import DevicePolicy, RuntimeProfile
 
 
@@ -67,8 +68,8 @@ _CAPABILITIES: dict[RuntimeProfile, RuntimeCapabilities] = {
         sensevoice_model_ids=("iic/SenseVoiceSmall",),
         sensevoice_note="INT8 CPU inference through sherpa-onnx; no PyTorch runtime is used.",
         parakeet_status="official",
-        parakeet_models=("Parakeet TDT 0.6B v3 INT8 (25 languages)", "Haas 日文（較準確，僅限 CPU）", "Cohere 2B（多語・CPU 高準確）", "Cohere Nano（多語・CPU 快速）"),
-        parakeet_model_ids=("nvidia/parakeet-tdt-0.6b-v3", "oboroge0/Haas-ja-v1.0-onnx-quantized", "CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"),
+        parakeet_models=("Parakeet TDT 0.6B v3 INT8 (25 languages)", "Haas v1.5（日文・CPU）", "Cohere 2B（多語・CPU 高準確）", "Cohere Nano（多語・CPU 快速）"),
+        parakeet_model_ids=("nvidia/parakeet-tdt-0.6b-v3", HAAS_MODEL_ID, "CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano"),
         parakeet_note="Quantized CPU inference through sherpa-onnx; independent from NVIDIA NeMo/CUDA.",
         local_asr_engines=("qwen3-asr", "sensevoice", "parakeet-ctc-ja"),
         remote_asr_engines=("openai-api", "gemini-api"),

@@ -75,7 +75,7 @@ transcription:
   qwen3_load_in_4bit: false
   qwen3_rms_threshold: 0.005
   sensevoice_model: iic/SenseVoiceSmall
-  nemo_asr_model: oboroge0/Haas-ja-v1.0-onnx-quantized
+  nemo_asr_model: third-intelligence/Haas-ja-v1.5
   nemo_asr_device: auto
   nemo_asr_decoding: tdt
   nemo_asr_dtype: bfloat16

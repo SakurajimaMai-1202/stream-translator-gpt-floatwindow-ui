@@ -59,8 +59,7 @@ class ASRConfig:
                 self.qwen3_asr_model or self.nemo_asr_model or self.sensevoice_model
                 or self.model or ""
             )
-            quantization = "quantized" if model == "oboroge0/Haas-ja-v1.0-onnx-quantized" else "int8"
-            return f"sherpa-onnx: {model} (cpu, {quantization})"
+            return f"sherpa-onnx: {model} (cpu, int8)"
         extra = []
         if self.backend == "qwen3":
             extra.append(str(self.qwen3_asr_device_map or "auto"))

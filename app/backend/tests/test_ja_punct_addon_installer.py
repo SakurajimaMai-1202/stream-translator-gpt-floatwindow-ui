@@ -17,14 +17,13 @@ from backend.core import translator
 from backend.core.asr_model_capabilities import ASR_MODEL_CAPABILITIES
 from backend.core.config_manager import ConfigManager
 
-NO_PUNCTUATION_MODELS = (
-    "oboroge0/Haas-ja-v1.0-onnx-quantized",
-)
+UNPUNCTUATED = "test/unpunctuated"
 ENV_KEY = "STREAM_TRANSLATOR_JA_PUNCT_DIR"
 
 
 @pytest.fixture
 def auto_addon_dependencies(monkeypatch):
+    monkeypatch.setitem(ASR_MODEL_CAPABILITIES, UNPUNCTUATED, {"emits_punctuation": False})
     get_config = Mock(return_value={"translation": {"ja_punct_enabled": True}})
     is_installed = Mock(return_value=False)
     begin = Mock(return_value={"state": "downloading"})
@@ -34,7 +33,7 @@ def auto_addon_dependencies(monkeypatch):
     return get_config, is_installed, begin
 
 
-@pytest.mark.parametrize("model", NO_PUNCTUATION_MODELS)
+@pytest.mark.parametrize("model", [UNPUNCTUATED])
 def test_model_download_triggers_ja_punct_addon(auto_addon_dependencies, model):
     _, _, begin = auto_addon_dependencies
 
@@ -42,35 +41,46 @@ def test_model_download_triggers_ja_punct_addon(auto_addon_dependencies, model):
     begin.assert_called_once_with()
 
 
-def test_download_completion_triggers_ja_punct_addon_after_status_update(monkeypatch):
+@pytest.mark.parametrize("emits", [True, False])
+def test_download_completion_hook_for_unpunctuated_models(monkeypatch, emits):
     manager = model_download.ModelDownloadManager()
-    model = NO_PUNCTUATION_MODELS[0]
+    model = model_download.HAAS_MODEL_ID
+    if not emits:
+        monkeypatch.setitem(ASR_MODEL_CAPABILITIES[model], "emits_punctuation", False)
     download = AsyncMock()
     monkeypatch.setattr(manager, "_download_sherpa_archive", download)
     monkeypatch.setattr(model_download, "configure_dedicated_file_logger", lambda *_: Mock())
 
     async def run():
-        event_loop_thread = threading.get_ident()
         task_id = await manager.start_download("parakeet-ctc-ja", model, "cpu")
 
+        loop_thread = threading.get_ident()
+        observed = []
+
         def trigger(_model):
-            assert manager.get_task(task_id).status == "completed"
-            assert threading.get_ident() != event_loop_thread
+            observed.append((manager.get_task(task_id).status, threading.get_ident()))
 
         hook = Mock(side_effect=trigger)
         monkeypatch.setattr(manager, "_maybe_trigger_ja_punct_addon", hook)
         await manager._workers[task_id]
 
         download.assert_awaited_once()
-        hook.assert_called_once_with(model)
+        if emits:
+            hook.assert_not_called()
+        else:
+            hook.assert_called_once_with(model)
+            status, thread = observed[0]
+            assert status == "completed"
+            assert thread != loop_thread
         assert manager.get_task(task_id).status == "completed"
 
     asyncio.run(run())
 
 
 @pytest.mark.parametrize(("model", "enabled", "installed"), [
-    (NO_PUNCTUATION_MODELS[0], True, True),
-    (NO_PUNCTUATION_MODELS[0], False, False),
+    (model_download.HAAS_MODEL_ID, True, False),
+    (UNPUNCTUATED, True, True),
+    (UNPUNCTUATED, False, False),
     ("CohereLabs/cohere-transcribe-2.0", True, False),
     ("CohereLabs/cohere-transcribe-2.0-nano", True, False),
     ("iic/SenseVoiceSmall", True, False),
@@ -92,7 +102,7 @@ def test_model_download_defaults_to_enabling_ja_punct_addon(auto_addon_dependenc
     if config_unreadable:
         get_config.side_effect = OSError("config unavailable")
 
-    assert model_download.ModelDownloadManager()._maybe_trigger_ja_punct_addon(NO_PUNCTUATION_MODELS[0]) is True
+    assert model_download.ModelDownloadManager()._maybe_trigger_ja_punct_addon(UNPUNCTUATED) is True
     begin.assert_called_once_with()
 
 
@@ -100,15 +110,16 @@ def test_model_download_swallows_ja_punct_addon_start_error(auto_addon_dependenc
     _, _, begin = auto_addon_dependencies
     begin.side_effect = RuntimeError("installer unavailable")
 
-    assert model_download.ModelDownloadManager()._maybe_trigger_ja_punct_addon(NO_PUNCTUATION_MODELS[0]) is False
+    assert model_download.ModelDownloadManager()._maybe_trigger_ja_punct_addon(UNPUNCTUATED) is False
     begin.assert_called_once_with()
     assert "Could not start Japanese punctuation addon" in caplog.text
 
 
 def test_asr_punctuation_capabilities():
     assert {name for name, info in ASR_MODEL_CAPABILITIES.items()
-            if info["emits_punctuation"] is False} == set(NO_PUNCTUATION_MODELS)
+            if info["emits_punctuation"] is False} == set()
     for name in (
+        model_download.HAAS_MODEL_ID,
         "iic/SenseVoiceSmall",
         "Qwen/Qwen3-ASR-0.6B",
         "Qwen/Qwen3-ASR-1.7B",
@@ -118,7 +129,8 @@ def test_asr_punctuation_capabilities():
 
 
 @pytest.mark.parametrize(("profile", "model", "expected"), [
-    ("cpu", NO_PUNCTUATION_MODELS[0], True),
+    ("cpu", model_download.HAAS_MODEL_ID, True),
+    ("cpu", model_download.HAAS_MODEL_ID, False),
     ("cpu", "nvidia/parakeet-tdt-0.6b-v3", False),
     ("cuda", "nvidia/parakeet-tdt-0.6b-v3", False),
 ])
@@ -128,6 +140,8 @@ def test_to_main_args_sets_asr_no_punctuation(tmp_path, monkeypatch, profile, mo
     config = manager.get_config()
     config["runtime"]["profile"] = profile
     config["translation"]["backend"] = "none"
+    if expected:
+        monkeypatch.setitem(ASR_MODEL_CAPABILITIES[model], "emits_punctuation", False)
     engine = ASR_MODEL_CAPABILITIES[model]["engine"]
     config["transcription"].update(
         backend=engine,

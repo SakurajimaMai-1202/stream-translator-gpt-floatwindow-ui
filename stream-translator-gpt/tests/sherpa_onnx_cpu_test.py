@@ -226,7 +226,7 @@ def test_missing_bundle_has_actionable_error(tmp_path):
 @pytest.mark.parametrize(("engine_options", "expected_model"), [
     ({"use_qwen3_asr": True, "qwen3_asr_model": "Qwen/Qwen3-ASR-0.6B"}, "Qwen/Qwen3-ASR-0.6B"),
     ({"use_sensevoice_asr": True, "sensevoice_model": "iic/SenseVoiceSmall"}, "iic/SenseVoiceSmall"),
-    ({"use_nemo_asr": True, "nemo_asr_model": "oboroge0/Haas-ja-v1.0-onnx-quantized"}, "oboroge0/Haas-ja-v1.0-onnx-quantized"),
+    ({"use_nemo_asr": True, "nemo_asr_model": "third-intelligence/Haas-ja-v1.5"}, "third-intelligence/Haas-ja-v1.5"),
     ({"use_nemo_asr": True, "nemo_asr_model": "CohereLabs/cohere-transcribe-2.0"}, "CohereLabs/cohere-transcribe-2.0"),
     ({"use_nemo_asr": True, "nemo_asr_model": "CohereLabs/cohere-transcribe-2.0-nano"}, "CohereLabs/cohere-transcribe-2.0-nano"),
     ({"use_nemo_asr": True, "nemo_asr_model": "nvidia/parakeet-tdt-0.6b-v3"}, "nvidia/parakeet-tdt-0.6b-v3"),
@@ -254,7 +254,7 @@ def test_cpu_preload_routes_each_supported_engine_to_sherpa_without_torch(
 
 
 @pytest.mark.parametrize("model_id,filenames,extra", [
-    ("oboroge0/Haas-ja-v1.0-onnx-quantized",
+    ("third-intelligence/Haas-ja-v1.5",
      ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx"),
      {"feature_dim": 128, "decoding_method": "greedy_search"}),
     ("nvidia/parakeet-tdt-0.6b-v3",
@@ -272,31 +272,28 @@ def test_transducer_exact_factory_arguments(tmp_path, model_id, filenames, extra
     assert _FakeRecognizer.calls[0] == ("transducer", expected)
 
 
-def test_haas_legacy_resolution_and_encoder_preference(tmp_path):
-    model_id = "oboroge0/Haas-ja-v1.0-onnx-quantized"
+def test_haas_requires_int8_encoder(tmp_path):
+    model_id = "third-intelligence/Haas-ja-v1.5"
     _materialize(tmp_path, model_id)
     model_dir = tmp_path / SHERPA_CPU_MODELS[model_id].bundle
     fast_encoder = model_dir / "encoder.int8.onnx"
     fast_encoder.unlink()
     legacy_encoder = model_dir / "encoder.quantized.onnx"
     legacy_encoder.touch()
-    with pytest.raises(FileNotFoundError, match=r"encoder\.data"):
-        resolve_sherpa_model_dir(model_id, tmp_path)
     (model_dir / "encoder.data").touch()
-    assert resolve_sherpa_model_dir(model_id, tmp_path) == model_dir.resolve()
-
-    for encoder in (legacy_encoder, fast_encoder):
-        encoder.touch()
-        _FakeRecognizer.calls.clear()
-        SherpaOnnxTranscriber(model=model_id, model_root=tmp_path, num_threads=2,
-                             sherpa_module=FAKE_SHERPA, transcription_filters="")
-        assert _FakeRecognizer.calls[0][1]["encoder"] == str(encoder.resolve())
+    with pytest.raises(FileNotFoundError, match=r"encoder\.int8\.onnx"):
+        resolve_sherpa_model_dir(model_id, tmp_path)
+    fast_encoder.touch()
+    _FakeRecognizer.calls.clear()
+    SherpaOnnxTranscriber(model=model_id, model_root=tmp_path, num_threads=2,
+                          sherpa_module=FAKE_SHERPA, transcription_filters="")
+    assert _FakeRecognizer.calls[0][1]["encoder"] == str(fast_encoder.resolve())
 
 
 def test_haas_cannot_reach_nemo():
     from stream_translator_gpt.audio_transcriber import NemoASRTranscriber
     with pytest.raises(ValueError, match="Unsupported NVIDIA Parakeet model"):
-        NemoASRTranscriber(model="oboroge0/Haas-ja-v1.0-onnx-quantized", transcription_filters="")
+        NemoASRTranscriber(model="third-intelligence/Haas-ja-v1.5", transcription_filters="")
 
 
 @pytest.mark.parametrize("model_id", ["Qwen/Qwen3-ASR-0.6B", "Qwen/Qwen3-ASR-1.7B"])
@@ -329,7 +326,7 @@ def test_qwen3_resolution_requires_complete_external_decoder_layout(tmp_path, mo
 
 
 @pytest.mark.parametrize("model_id", [
-    "oboroge0/Haas-ja-v1.0-onnx-quantized",
+    "third-intelligence/Haas-ja-v1.5",
     "CohereLabs/cohere-transcribe-2.0", "CohereLabs/cohere-transcribe-2.0-nano",
     "Qwen/Qwen3-ASR-0.6B", "Qwen/Qwen3-ASR-1.7B",
 ])

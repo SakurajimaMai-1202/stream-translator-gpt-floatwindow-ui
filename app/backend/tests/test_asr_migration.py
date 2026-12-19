@@ -1,15 +1,19 @@
 import pytest
 import yaml
 
-from backend.core.config_manager import ConfigManager
+from backend.core.config_manager import ConfigManager, HAAS_V10_MODEL_ID
 
 LARGE = "Qwen/Qwen3-ASR-1.7B"
 SMALL = "Qwen/Qwen3-ASR-0.6B"
-HAAS = "oboroge0/Haas-ja-v1.0-onnx-quantized"
+HAAS = "third-intelligence/Haas-ja-v1.5"
 V3 = "nvidia/parakeet-tdt-0.6b-v3"
 
 
 @pytest.mark.parametrize("backend,field,old,compute,expected", [
+    *[(engine, field, HAAS_V10_MODEL_ID, compute, expected)
+      for engine in ("parakeet-ctc-ja", "nemo", "parakeet")
+      for compute, expected in (("cpu", HAAS), ("gpu", LARGE))
+      for field in ("model", "nemo_asr_model")],
     ("faster-whisper", "model", "tiny", "gpu", LARGE),
     ("simul_streaming", "model", "base", "cpu", LARGE),
     ("simul-streaming", "model", "small", "gpu", LARGE),
@@ -29,10 +33,18 @@ def test_load_merge_import_and_file_args(tmp_path, monkeypatch, backend, field, 
     path = tmp_path / "config.yaml"
     legacy = {"runtime": {"profile": "cuda"}, "input": {"audio_source": "file"},
               "transcription": {"backend": backend, field: old, "asr_compute_backend": compute}}
+    if old == HAAS_V10_MODEL_ID:
+        legacy["transcription"]["language"] = "auto"
     path.write_text(yaml.safe_dump(legacy), encoding="utf-8")
     manager = ConfigManager(path)
     for config in (manager.get_config(), manager.update_config(legacy), manager.replace_config(legacy)):
         tr = config["transcription"]
+        if old == HAAS_V10_MODEL_ID and compute == "cpu":
+            assert tr["language"] == "ja"
+            assert tr["nemo_asr_model"] == HAAS
+            assert tr["asr_compute_backend"] == "cpu"
+        if old == HAAS_V10_MODEL_ID and compute == "gpu":
+            assert tr["nemo_asr_model"] == V3
         assert tr["model"] == expected
         assert tr["backend"] == ("parakeet-ctc-ja" if expected in (HAAS, V3) else "qwen3-asr")
         args = manager.to_main_args(config)
@@ -40,6 +52,21 @@ def test_load_merge_import_and_file_args(tmp_path, monkeypatch, backend, field, 
         for data in (tr, args):
             assert not {"use_fun_asr", "fun_asr_model", "fun_asr_device", "use_faster_whisper",
                         "use_simul_streaming", "simul_streaming_encoder"}.intersection(data)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_stale_haas_preference_keeps_qwen(tmp_path, explicit):
+    manager = ConfigManager(tmp_path / "config.yaml")
+    manager.update_config({"transcription": {"backend": "qwen3-asr", "model": LARGE,
+                                             "asr_compute_backend": "cpu", "language": "en"}})
+    patch = {"nemo_asr_model": HAAS_V10_MODEL_ID}
+    if explicit:
+        patch["backend"] = "qwen3-asr"
+    tr = manager.update_config({"transcription": patch})["transcription"]
+    assert tr["backend"] == "qwen3-asr"
+    assert tr["model"] == LARGE
+    assert tr["language"] == "en"
+    assert tr["nemo_asr_model"] == HAAS
 
 
 @pytest.mark.parametrize("flag,expected", [

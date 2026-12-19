@@ -6,7 +6,7 @@ import copy
 import logging
 from backend.models.translation import StartTranslationRequest, TranslationTaskResponse, DeviceListResponse, AudioDevice
 from backend.core.translator import active_translations, create_task, get_task, remove_task
-from backend.core.cpu_asr_runtime import cpu_asr_start_update_message
+from backend.core.cpu_asr_runtime import HAAS_MODEL_ID, cpu_asr_start_update_message
 from backend.core.runtime_profiles import get_asr_capabilities
 from backend.core.config_manager import (ConfigManager, GEMINI_ASR_KEY_ERROR, migrate_asr,
                                          normalize_transcription_engine_flags)
@@ -28,7 +28,7 @@ async def process_audio_targets():
 
 SENSEVOICE_MODEL_IDS = {"iic/SenseVoiceSmall"}
 PARAKEET_CTC_JA_MODEL_IDS = {
-    "oboroge0/Haas-ja-v1.0-onnx-quantized",
+    HAAS_MODEL_ID,
     "CohereLabs/cohere-transcribe-2.0",
     "CohereLabs/cohere-transcribe-2.0-nano",
     "nvidia/parakeet-tdt-0.6b-v3",

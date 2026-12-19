@@ -26,7 +26,7 @@ const { migrateAsrSettings, getAsrEngine, languageOptionsForModel, CPU_ONLY_PARA
 const { simpleAsrModel, simpleAsrLanguages, SIMPLE_V3_LANGUAGES } = loadUtility('simpleAsr.ts', {
   './asrCapabilities': capabilities,
 });
-const { asrModelLabel } = loadUtility('asrModelLabels.ts');
+const { asrModelLabel } = loadUtility('asrModelLabels.ts', { './asrCapabilities': capabilities });
 
 assert.deepEqual(Array.from(capabilities.GEMINI_ASR_MODELS), ['gemini-transcribe-1', 'gemini-3.5-transcribe']);
 const sourceOf = file => fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
@@ -53,9 +53,41 @@ for (const [engine, dedicated, fallback, expected] of [
 
 const cohere2b = 'CohereLabs/cohere-transcribe-2.0';
 const nano = 'CohereLabs/cohere-transcribe-2.0-nano';
-const haas = 'oboroge0/Haas-ja-v1.0-onnx-quantized';
+const haas = 'third-intelligence/Haas-ja-v1.5';
+const legacyHaas = 'oboroge0/Haas-ja-v1.0-onnx-quantized';
+assert.equal(asrModelLabel(haas), 'Haas v1.5（日文・CPU）');
+for (const field of ['model', 'nemo_asr_model']) {
+  const saved = { transcription_engine: 'parakeet-ctc-ja', [field]: legacyHaas, language: 'en', asr_compute_backend: 'cpu' };
+  const migrated = migrateAsrSettings(saved, 'cpu');
+  assert.equal(migrated.backend, 'parakeet-ctc-ja');
+  assert.equal(migrated.nemo_asr_model, haas);
+  assert.equal(migrated.model, haas);
+  assert.equal(migrated.language, 'ja');
+  assert.equal(migrated.asr_compute_backend, 'cpu');
+  assert.deepEqual(migrateAsrSettings(migrated, 'cpu'), migrated);
+}
 const parakeetV3 = 'nvidia/parakeet-tdt-0.6b-v3';
 const qwen17 = 'Qwen/Qwen3-ASR-1.7B';
+for (const backend of ['nemo', 'parakeet', 'parakeet-ctc-ja']) {
+  const saved = { backend, nemo_asr_model: legacyHaas };
+  const cpu = migrateAsrSettings(saved, 'cpu');
+  assert.equal(cpu.backend, 'parakeet-ctc-ja');
+  assert.equal(cpu.model, haas);
+  assert.equal(cpu.language, 'ja');
+  const gpu = migrateAsrSettings(saved, 'gpu');
+  assert.equal(gpu.backend, 'qwen3-asr');
+  assert.equal(gpu.qwen3_asr_model, qwen17);
+  assert.equal(gpu.model, qwen17);
+  assert.equal(gpu.nemo_asr_model, parakeetV3);
+}
+assert.equal(migrateAsrSettings({ nemo_asr_model: legacyHaas }, 'cpu').backend, undefined);
+const stale = migrateAsrSettings({
+  backend: 'qwen3-asr', model: qwen17, nemo_asr_model: legacyHaas, language: 'en',
+}, 'cpu');
+assert.equal(stale.backend, 'qwen3-asr');
+assert.equal(stale.model, qwen17);
+assert.equal(stale.nemo_asr_model, haas);
+assert.equal(stale.language, 'en');
 const qwen06 = 'Qwen/Qwen3-ASR-0.6B';
 
 assert.equal(simpleAsrModel('ja'), cohere2b);

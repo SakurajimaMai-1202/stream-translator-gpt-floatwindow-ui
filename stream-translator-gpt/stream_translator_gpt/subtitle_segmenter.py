@@ -19,9 +19,7 @@ _DEPENDENT_JAPANESE_TAIL_RE = re.compile(r'(なんて|だって|って|[がを�
 
 
 OVERLAP_DEDUP_WINDOW_SECONDS = 1.5
-NO_PUNCTUATION_MODEL_IDS = frozenset({
-    "oboroge0/Haas-ja-v1.0-onnx-quantized",
-})
+NO_PUNCTUATION_MODEL_IDS = frozenset()
 _CONTINUATION_RE = re.compile(r"(なんて|だって|って|けど|から|ので|のに|たり|ながら|[てでしがをにへ])$")
 _FILLER_RE = re.compile(
     r"(?:アハハ+|ハハハ+|フフフ+|ククク+|クハハ+|エヘヘ+|ウフフ+|ヘヘヘ+|"

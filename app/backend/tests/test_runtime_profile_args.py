@@ -72,7 +72,7 @@ def test_runtime_integrated_gpu_override_is_passed_to_asr_runtime(tmp_path):
 
 
 @pytest.mark.parametrize("model,expected", [
-    ("oboroge0/Haas-ja-v1.0-onnx-quantized", "ja"),
+    ("third-intelligence/Haas-ja-v1.5", "ja"),
     ("CohereLabs/cohere-transcribe-2.0", "en"),
     ("CohereLabs/cohere-transcribe-2.0-nano", "en"),
 ])
@@ -106,7 +106,7 @@ def test_haas_leftover_model_does_not_override_cpu_parakeet_selection(tmp_path):
     config = _qwen3_config("cpu")
     config["transcription"].update(
         backend="parakeet-ctc-ja", asr_compute_backend="cpu",
-        model="oboroge0/Haas-ja-v1.0-onnx-quantized",
+        model="third-intelligence/Haas-ja-v1.5",
         nemo_asr_model="nvidia/parakeet-tdt-0.6b-v3",
         use_qwen3_asr=False, use_nemo_asr=True,
     )

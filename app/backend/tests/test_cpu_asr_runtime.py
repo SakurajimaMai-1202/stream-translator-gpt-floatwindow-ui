@@ -82,8 +82,10 @@ def test_build_command_blocks_engine_mismatch_before_validation(monkeypatch, tmp
 
 
 def test_runtime_contains_model(tmp_path):
+    from backend.core.config_manager import HAAS_V10_MODEL_ID
+
     assert not runtime.runtime_contains_model(tmp_path, runtime.HAAS_MODEL_ID)
-    registry(tmp_path, "other model")
+    registry(tmp_path, f'"{HAAS_V10_MODEL_ID}"')
     assert not runtime.runtime_contains_model(tmp_path, runtime.HAAS_MODEL_ID)
     registry(tmp_path, f'"{runtime.HAAS_MODEL_ID}"')
     assert runtime.runtime_contains_model(tmp_path, runtime.HAAS_MODEL_ID)
@@ -98,9 +100,9 @@ def test_runtime_contains_model_distinguishes_cohere_nano_from_2b(tmp_path):
 
 
 @pytest.mark.parametrize("profile,message", [
-    ("cuda", "目前安裝的 CPU ASR Runtime 版本過舊，不支援 Haas。請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。"),
-    ("rocm", "目前安裝的 CPU ASR Runtime 版本過舊，不支援 Haas。請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。"),
-    ("cpu", "目前的 CPU 執行環境版本過舊，不支援 Haas。請下載完整安裝包更新後再試。"),
+    ("cuda", "目前安裝的 CPU ASR Runtime 版本過舊，不支援 Haas v1.5。請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。"),
+    ("rocm", "目前安裝的 CPU ASR Runtime 版本過舊，不支援 Haas v1.5。請到「執行環境管理」重新安裝 CPU ASR Runtime 後再試。"),
+    ("cpu", "目前的 CPU 執行環境版本過舊，不支援 Haas v1.5。請下載完整安裝包更新後再試。"),
 ])
 def test_frozen_haas_start_refused_before_probe(monkeypatch, tmp_path, profile, message):
     monkeypatch.setattr(translator.sys, "frozen", True, raising=False)

@@ -35,7 +35,7 @@ import type { JaPunctAddonStatus } from '../services/api';
 import {
   coerceLanguageForModel, COHERE_MODEL_IDS, CPU_ONLY_PARAKEET_MODELS,
   DEFAULT_GEMINI_ASR_MODEL, REMOTE_ASR_ENGINES,
-  COHERE_2B_MODEL_ID, COHERE_NANO_MODEL_ID, LOCAL_ASR_ENGINES, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, getAsrEngine, migrateAsrSettings,
+  COHERE_2B_MODEL_ID, COHERE_NANO_MODEL_ID, HAAS_MODEL_ID, LOCAL_ASR_ENGINES, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, getAsrEngine, migrateAsrSettings,
 } from '../utils/asrCapabilities';
 
 const router = useRouter();
@@ -234,7 +234,7 @@ const qwen3AsrModels = [
 ];
 const parakeetModels = [
   { value: 'nvidia/parakeet-tdt-0.6b-v3', label: asrModelLabel('nvidia/parakeet-tdt-0.6b-v3') },
-  { value: 'oboroge0/Haas-ja-v1.0-onnx-quantized', label: asrModelLabel('oboroge0/Haas-ja-v1.0-onnx-quantized') },
+  { value: HAAS_MODEL_ID, label: asrModelLabel(HAAS_MODEL_ID) },
   ...COHERE_MODEL_IDS.map(value => ({ value, label: asrModelLabel(value) })),
 ];
 const parakeetLanguageForModel = (modelId: string) => {
@@ -264,9 +264,7 @@ const selectedAsrComputeBackend = ref('auto');
 const selectedQwen3AsrModel = ref('Qwen/Qwen3-ASR-1.7B');  // 🆕 新增: Qwen3-ASR 模型
 const selectedSenseVoiceModel = ref('iic/SenseVoiceSmall');
 const selectedParakeetModel = ref(PARAKEET_V3_MODEL_ID);
-const NO_PUNCTUATION_JA_MODELS = new Set([
-  'oboroge0/Haas-ja-v1.0-onnx-quantized',
-]);
+const NO_PUNCTUATION_JA_MODELS = new Set<string>();
 const jaPunctStatus = ref<JaPunctAddonStatus | null>(null);
 const jaPunctDismissedKey = 'fw_ja_punct_reminder_dismissed';
 const jaPunctDismissed = ref(false);

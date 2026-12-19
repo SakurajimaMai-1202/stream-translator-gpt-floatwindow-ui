@@ -55,7 +55,9 @@ LEGACY_HF = {
     "neosophie/Qwen3-ASR-1.7B-JA": "Qwen3-ASR 1.7B（日文舊版，neosophie）",
     "thieunv/sherpa-onnx-qwen3-asr-1.7B-int8": "Qwen3-ASR 1.7B（CPU 舊版下載快取）",
 }
+LEGACY_HAAS = "Haas-ja-v1.0-onnx-quantized"
 LEGACY_SHERPA = {
+    LEGACY_HAAS: "Haas v1.0（日文，CPU 舊版）",
     "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8": "Parakeet 0.6B（日文，CPU）",
     "sherpa-onnx-funasr-nano-int8-2025-12-30": "Fun-ASR Nano（CPU）",
 }
@@ -76,6 +78,10 @@ def _checked_storage_root(storage: Path) -> Path:
     if root.is_relative_to((Path.home() / ".cache").resolve()):
         raise ValueError("不可清理使用者快取")
     return root
+
+
+def _haas_partial(name: str) -> bool:
+    return bool(re.fullmatch(rf"\.{re.escape(LEGACY_HAAS)}\.[\w.-]+\.partial", name))
 
 
 def _legacy_targets(storage: Path):
@@ -108,10 +114,24 @@ def _legacy_targets(storage: Path):
             continue
         for name in names:
             match = re.fullmatch(r"[.]deleted-legacy-(.+)-([0-9a-f]{32})", name)
+            if match and root == sherpa and _haas_partial(match[1]):
+                allowed[match[1]] = LEGACY_SHERPA[LEGACY_HAAS]
             if match and match[1] in allowed:
                 label = allowed[match[1]] + "（上次未刪完，可重試）"
                 targets[f"retry:{match[1]}:{match[2]}"] = ("retry", label, root / name)
     return targets
+
+
+def _legacy_paths(storage: Path, path: Path):
+    if path.name != LEGACY_HAAS:
+        yield path
+        return
+    _checked_storage_root(storage)
+    if _is_link(os.lstat(storage)) or _is_link(os.lstat(path.parent)):
+        raise _LegacyLinkError
+    for name in os.listdir(path.parent):
+        if name == LEGACY_HAAS or _haas_partial(name):
+            yield path.parent / name
 
 
 class _LegacyLinkError(ValueError):
@@ -141,7 +161,7 @@ QWEN3_REQUIRED_PATHS = (
 SHERPA_CPU_BUNDLES = {
     "CohereLabs/cohere-transcribe-2.0": ("cohere-transcribe-2.0-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
     "CohereLabs/cohere-transcribe-2.0-nano": ("cohere-transcribe-2.0-nano-sherpa-onnx-int8", ("encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt")),
-    "oboroge0/Haas-ja-v1.0-onnx-quantized": ("Haas-ja-v1.0-onnx-quantized", ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")),
+    HAAS_MODEL_ID: ("Haas-ja-v1.5-sherpa-onnx-int8", ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")),
     "nvidia/parakeet-tdt-0.6b-v3": ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")),
     "iic/SenseVoiceSmall": ("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17", ("model.int8.onnx", "tokens.txt")),
     "Qwen/Qwen3-ASR-0.6B": ("sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25", QWEN3_REQUIRED_PATHS),
@@ -151,7 +171,7 @@ SHERPA_RELEASE_ROOT = "https://github.com/k2-fsa/sherpa-onnx/releases/download/a
 SHERPA_CPU_ENGINES = {
     "CohereLabs/cohere-transcribe-2.0": "parakeet-ctc-ja",
     "CohereLabs/cohere-transcribe-2.0-nano": "parakeet-ctc-ja",
-    "oboroge0/Haas-ja-v1.0-onnx-quantized": "parakeet-ctc-ja",
+    HAAS_MODEL_ID: "parakeet-ctc-ja",
     "Qwen/Qwen3-ASR-0.6B": "qwen3-asr",
     "Qwen/Qwen3-ASR-1.7B": "qwen3-asr",
     "iic/SenseVoiceSmall": "sensevoice",
@@ -189,14 +209,14 @@ PINNED_HF_DOWNLOADS = {
         ),
     ),
     HAAS_MODEL_ID: (
-        "sakurasui/Haas-ja-v1.0-sherpa-onnx-int8", "38552ae7e095aa71eb39fff82b4d36720baf0123",
+        "sakurasui/Haas-ja-v1.5-sherpa-onnx-int8", "a37a9abef13de1d96eaf3723f791f4c03701cb9c",
         (
-            ("encoder.int8.onnx", 879748302, "9b5c271bc81fa8847c938cb8786bdcfc62f164a4183a72fab458f10b229b3cd8"),
-            ("decoder.onnx", 15661602, "c0b957a97655d4e449e6d00b4c4518de4dbf8d816b2bdd18a3f2ad4fb91b32c5"),
-            ("joiner.onnx", 12158641, "09317fbdc31da2a9933a09b9efddb910dc06ebaf01b0b583fc4a2d654bfafb97"),
+            ("encoder.int8.onnx", 879748302, "11a61a5faa17362deddd874aeb1c14a5500ef6674d2d195c27f3d8100e420269"),
+            ("decoder.onnx", 15793936, "b0a2ea6c122a44ba4ebaf8eda5f166c7de3598dc81668df8f232c198fa85d717"),
+            ("joiner.onnx", 12158641, "2ca1343a85c5d4873fc20ce92f3a6bdfcf881ff2474916a2109f3267b532183b"),
             ("tokens.txt", 28704, "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84"),
             ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
-            ("NOTICE", 783, "279784164ddd8a16f0b42aff954d34bc10485c0064a96c7a852419d95eca5cad"),
+            ("NOTICE", 1218, "b8032692b1e2819e0a1f2b177d16accfd1e3c695a6da70ac86d988a7c736b747"),
         ),
     ),
     "CohereLabs/cohere-transcribe-2.0": (
@@ -268,8 +288,6 @@ class ModelDownloadManager:
         """Return False for incomplete or temporarily inaccessible model folders."""
         try:
             if model_id in PINNED_HF_DOWNLOADS:
-                if allow_legacy and model_id == HAAS_MODEL_ID and not (path / "encoder.int8.onnx").is_file():
-                    required_paths = ("encoder.quantized.onnx", "encoder.data", *required_paths[1:])
                 decoder = path / "decoder.int8.onnx"
                 if (allow_legacy and model_id in SUPPORTED_QWEN3_MODELS
                         and not (path / "decoder.int8.onnx.data").exists()
@@ -506,7 +524,8 @@ class ModelDownloadManager:
             else:
                 self._update_task(task_id, status="failed", message="下載失敗", error=str(e))
         else:
-            await asyncio.to_thread(self._maybe_trigger_ja_punct_addon, model_id)
+            if ASR_MODEL_CAPABILITIES.get(model_id, {}).get("emits_punctuation") is False:
+                await asyncio.to_thread(self._maybe_trigger_ja_punct_addon, model_id)
         finally:
             with self._lock:
                 self._workers.pop(task_id, None)
@@ -520,7 +539,7 @@ class ModelDownloadManager:
         model_root = ensure_model_storage() / "sherpa-onnx"
         target = (model_root / bundle).resolve()
         if model_id in PINNED_HF_DOWNLOADS:
-            label = "Haas-ja MatMul INT8 高速版" if model_id == HAAS_MODEL_ID else CPU_MODEL_NAMES.get(model_id, model_id)
+            label = "Haas-ja v1.5 MatMul INT8" if model_id == HAAS_MODEL_ID else CPU_MODEL_NAMES.get(model_id, model_id)
             self._update_task(task_id, progress=0.15, message=f"正在從 Hugging Face 下載 {label}")
             await asyncio.to_thread(self._download_pinned_files, model_id, task_id, target, required_paths, cancel_event)
             self._update_task(task_id, progress=0.95, message=f"sherpa-onnx model ready: {target}")
@@ -945,8 +964,13 @@ class ModelDownloadManager:
         for key, (kind, label, path) in _legacy_targets(storage).items():
             manual = False
             try:
-                info = _check_legacy_directory(storage, path, archive=kind == "archive")
-                size = info.st_size if kind == "archive" else self._legacy_directory_size(path)
+                paths = list(_legacy_paths(storage, path))
+                if not paths:
+                    continue
+                size = 0
+                for path in paths:
+                    info = _check_legacy_directory(storage, path, archive=kind == "archive")
+                    size += info.st_size if kind == "archive" else self._legacy_directory_size(path)
             except _LegacyLinkError:
                 # For a linked cache, probe only the fixed name, never size its contents.
                 try:
@@ -980,17 +1004,23 @@ class ModelDownloadManager:
                     continue
                 kind, _, path = targets[key]
                 try:
-                    _check_legacy_directory(storage, path, archive=kind == "archive")
-                    if kind == "archive":
-                        path.unlink()
-                        result["status"] = "deleted"
-                        continue
-                    if kind != "retry":
-                        self._legacy_directory_size(path, reject_links=True)
-                        tombstone = path.with_name(f".deleted-legacy-{path.name}-{uuid.uuid4().hex}")
-                        path.rename(tombstone)
-                        path = tombstone
-                    pending.append((result, path))
+                    paths = list(_legacy_paths(storage, path))
+                    if not paths:
+                        raise FileNotFoundError
+                    for path in paths:
+                        _check_legacy_directory(storage, path, archive=kind == "archive")
+                        if kind not in ("archive", "retry"):
+                            self._legacy_directory_size(path, reject_links=True)
+                    for path in paths:
+                        if kind == "archive":
+                            path.unlink()
+                        else:
+                            if kind != "retry":
+                                tombstone = path.with_name(f".deleted-legacy-{path.name}-{uuid.uuid4().hex}")
+                                path.rename(tombstone)
+                                path = tombstone
+                            pending.append((result, path))
+                    result["status"] = "deleted"
                 except FileNotFoundError:
                     result["status"] = "not_found"
                 except (OSError, ValueError, RuntimeError):
@@ -1002,8 +1032,8 @@ class ModelDownloadManager:
                 self._legacy_directory_size(tombstone, reject_links=True)
                 # rmtree unlinks snapshot symlinks without following them to their targets.
                 shutil.rmtree(tombstone)
-                result["status"] = "deleted"
             except (OSError, ValueError, RuntimeError):
+                result["status"] = "error"
                 result["message"] = "未能完全清除，請檢查連結與存取權限後重試。"
         return results
 

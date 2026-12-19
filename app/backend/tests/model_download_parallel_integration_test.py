@@ -360,7 +360,37 @@ def test_pinned_rejects_unsafe_paths(monkeypatch, tmp_path, name):
 
 
 
-def test_haas_legacy_install_requires_external_encoder_data(monkeypatch, tmp_path):
+def test_haas_v10_directory_is_legacy_only(monkeypatch, tmp_path):
+    manager, _, target = _pinned_fixture(monkeypatch, tmp_path)
+    old = target.with_name("Haas-ja-v1.0-onnx-quantized")
+    old.mkdir(parents=True)
+    for name in ("encoder.quantized.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"):
+        (old / name).touch()
+    assert all(m.model_id != module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
+    assert [row["id"] for row in manager.list_legacy_models()] == [f"sherpa:{old.name}"]
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_legacy_haas_cleanup_includes_partial_downloads(monkeypatch, tmp_path, installed):
+    manager, _, target = _pinned_fixture(monkeypatch, tmp_path)
+    bundle = "Haas-ja-v1.0-onnx-quantized"
+    paths = [target.with_name(f".{bundle}.{rev}.partial") for rev in ("old", "older")]
+    if installed:
+        paths.append(target.with_name(bundle))
+    current = target.with_name(f".{target.name}.current.partial")
+    current.mkdir(parents=True)
+    for path in paths:
+        path.mkdir()
+        (path / "weights").write_bytes(b"x")
+    row, = manager.list_legacy_models()
+    assert row["id"] == f"sherpa:{bundle}"
+    assert row["size_bytes"] == len(paths)
+    assert manager.delete_legacy_models([row["id"]])[0]["status"] == "deleted"
+    assert all(not path.exists() for path in paths)
+    assert current.is_dir()
+
+
+def test_haas_v15_directory_rejects_v10_files_with_or_without_encoder_data(monkeypatch, tmp_path):
     manager, _, target = _pinned_fixture(monkeypatch, tmp_path)
     target.mkdir(parents=True)
     for name in ("encoder.quantized.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"):
@@ -368,11 +398,7 @@ def test_haas_legacy_install_requires_external_encoder_data(monkeypatch, tmp_pat
     assert not any(m.model_id == module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
 
     (target / "encoder.data").touch()
-    assert any(m.model_id == module.HAAS_MODEL_ID and not m.update_available for m in manager.list_downloaded_models())
-    download = Mock(side_effect=AssertionError("Legacy Haas installation should be reused"))
-    monkeypatch.setattr(module.HttpDownloader, "download", download)
-    asyncio.run(manager._download_sherpa_archive("task", module.HAAS_MODEL_ID, Event()))
-    download.assert_not_called()
+    assert not any(m.model_id == module.HAAS_MODEL_ID for m in manager.list_downloaded_models())
 
 
 @pytest.mark.parametrize("model_id", module.PINNED_HF_DOWNLOADS)
@@ -484,8 +510,10 @@ def test_haas_cpu_only_and_pinned_registry_consistency():
     bundle, required = module.SHERPA_CPU_BUNDLES[module.HAAS_MODEL_ID]
     spec = SHERPA_CPU_MODELS[module.HAAS_MODEL_ID]
     assert (spec.bundle, spec.required_paths) == (bundle, required)
-    assert module.PINNED_HF_DOWNLOADS[module.HAAS_MODEL_ID][0] == "sakurasui/Haas-ja-v1.0-sherpa-onnx-int8"
-    assert module.PINNED_HF_DOWNLOADS[module.HAAS_MODEL_ID][1] == "38552ae7e095aa71eb39fff82b4d36720baf0123"
+    assert bundle == "Haas-ja-v1.5-sherpa-onnx-int8"
+    assert module.LEGACY_SHERPA["Haas-ja-v1.0-onnx-quantized"] == "Haas v1.0（日文，CPU 舊版）"
+    assert module.PINNED_HF_DOWNLOADS[module.HAAS_MODEL_ID][0] == "sakurasui/Haas-ja-v1.5-sherpa-onnx-int8"
+    assert module.PINNED_HF_DOWNLOADS[module.HAAS_MODEL_ID][1] == "a37a9abef13de1d96eaf3723f791f4c03701cb9c"
     assert required == ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
     assert tuple(name for name, _, _ in module.PINNED_HF_DOWNLOADS[module.HAAS_MODEL_ID][2]) == (*required, "LICENSE", "NOTICE")
 
@@ -597,7 +625,7 @@ def test_haas_cleanup_failure_completes_and_retries_outside_lock(monkeypatch, tm
         await manager._workers[task]
         assert manager._tasks[task].status == "completed"
     asyncio.run(run())
-    manager._maybe_trigger_ja_punct_addon.assert_called_once_with("oboroge0/Haas-ja-v1.0-onnx-quantized")
+    manager._maybe_trigger_ja_punct_addon.assert_not_called()
     assert all((target / name).read_bytes() == data for name, data in payloads.items())
     assert "busy tombstone" in caplog.text
     assert list(target.parent.glob(f".deleted-{target.name}-*"))

@@ -78,7 +78,7 @@ def test_missing_sidecar(monkeypatch, run):
 @pytest.mark.parametrize("model,backend,count,ms,send", [
     (bench.COHERE, "cpu", 10, 1001, True),
     (bench.COHERE, "auto", 10, 1001, True),
-    ("oboroge0/Haas-ja-v1.0-onnx-quantized", "cpu", 10, 1500, True),
+    ("third-intelligence/Haas-ja-v1.5", "cpu", 10, 1500, True),
     (bench.COHERE, "gpu", 10, 1500, False),
     (bench.NANO, "cpu", 10, 1500, False),
     (bench.COHERE, "cpu", 9, 1500, False),

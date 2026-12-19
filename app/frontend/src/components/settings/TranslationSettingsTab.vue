@@ -40,14 +40,6 @@ const jaPunctRequestPending = ref(false);
 const jaPunctRequestError = ref('');
 const jaPunctBusy = computed(() =>
   jaPunctStatus.value?.state === 'downloading' || jaPunctStatus.value?.state === 'installing');
-const jaPunctStatusLabel = computed(() => {
-  const status = jaPunctStatus.value;
-  if (status?.state === 'downloading') return `下載中 ${Math.round(status.progress * 100)}%`;
-  if (status?.state === 'installing') return '安裝中…';
-  if (status?.state === 'error') return status.error || '標點模型操作失敗';
-  if (!status) return jaPunctRequestError.value ? '狀態不明' : '正在確認狀態…';
-  return status.installed ? '已安裝' : '未安裝';
-});
 let jaPunctPoll: ReturnType<typeof setTimeout> | undefined;
 let jaPunctUnmounted = false;
 
@@ -74,9 +66,7 @@ function refreshJaPunctAddon() {
 }
 
 function changeJaPunctAddon() {
-  if (!jaPunctStatus.value) return refreshJaPunctAddon();
-  return updateJaPunctAddon(jaPunctStatus.value.installed
-    ? runtimeApi.deleteJaPunctAddon : runtimeApi.installJaPunctAddon);
+  return updateJaPunctAddon(runtimeApi.deleteJaPunctAddon);
 }
 
 onMounted(refreshJaPunctAddon);
@@ -386,27 +376,14 @@ onUnmounted(() => {
             </div></details>
 
 
-            <section class="bg-white/5 rounded-xl p-5 border border-white/10 space-y-3">
-              <h3 class="commercial-section-title">日文無標點模型補強（Haas）</h3>
-              <label class="flex cursor-pointer items-center gap-3 text-sm text-white/80">
-                <input v-model="localConfig.translation.disable_ja_filler_guard" type="checkbox"
-                  :true-value="false" :false-value="true" class="h-5 w-5 shrink-0 accent-blue-500" />
-                過濾日文笑聲與孤立數字幻覺
-              </label>
-              <label class="flex cursor-pointer items-center gap-3 text-sm text-white/80">
-                <input v-model="localConfig.translation.ja_punct_enabled" type="checkbox"
-                  class="h-5 w-5 shrink-0 accent-blue-500" />
-                啟用日文外掛標點補強（條件式，僅約 +1 ms）
-              </label>
-              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-                <div class="text-sm">
-                  <p class="text-white/80">hayamimi-punct-ja-4class（約 42 MB）</p>
-                  <p role="status" class="text-white/60">{{ jaPunctStatusLabel }}</p>
-                </div>
+            <section v-if="jaPunctStatus?.installed" class="bg-white/5 rounded-xl p-5 border border-white/10 space-y-3">
+              <h3 class="commercial-section-title">日文標點外掛（僅適用於無標點模型）</h3>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="text-sm text-white/80">Haas v1.5 已內建標點，可移除舊版外掛（約 42 MB）。</p>
                 <button type="button" :disabled="jaPunctRequestPending || jaPunctBusy"
                   class="rounded-md border border-white/20 px-3 py-1.5 text-sm text-white hover:bg-white/10 disabled:opacity-50"
                   @click="changeJaPunctAddon">
-                  {{ !jaPunctStatus ? '重新確認' : jaPunctStatus.installed ? '移除' : '下載標點模型' }}
+                  移除
                 </button>
               </div>
               <p v-if="jaPunctRequestError" role="alert" class="text-sm text-red-300">{{ jaPunctRequestError }}</p>

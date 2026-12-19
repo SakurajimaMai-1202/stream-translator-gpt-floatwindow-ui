@@ -18,14 +18,14 @@ from stream_translator_gpt.subtitle_segmenter import (
 )
 
 
-HAAS = "oboroge0/Haas-ja-v1.0-onnx-quantized"
+HAAS = "third-intelligence/Haas-ja-v1.5"
 MIXED = "はいこちら ami tour です"
 
 
 @pytest.mark.parametrize(("model", "expected"), [
     ("CohereLabs/cohere-transcribe-2.0", True),
     ("CohereLabs/cohere-transcribe-2.0-nano", True),
-    (HAAS, False), (" " + HAAS + " ", False),
+    (HAAS, True), (" " + HAAS + " ", True),
     ("nvidia/parakeet-tdt-0.6b-v3", True), ("iic/SenseVoiceSmall", True),
     ("Qwen/Qwen3-ASR-1.7B", True), ("openai/whisper-large-v3", True), (None, True),
 ])
@@ -391,6 +391,9 @@ def test_factory_resolves_environment_and_overrides(model_dir, monkeypatch):
     options = dict(use_nemo_asr=True, nemo_asr_model=HAAS, model="whisper")
     assert create_subtitle_segmenter(options).punctuator is None
     options["ja_punct_enabled"] = True
+    haas = create_subtitle_segmenter(options)
+    assert haas.emits_punctuation and not haas.filler_guard_enabled and haas.punctuator is None
+    options["asr_emits_punctuation"] = False
     segmenter = create_subtitle_segmenter(options)
     assert not segmenter.emits_punctuation and segmenter.filler_guard_enabled
     assert isinstance(segmenter.punctuator, JapanesePunctuator)
@@ -411,7 +414,7 @@ def test_factory_preloads_only_when_cpu_policy_allows(model_dir, monkeypatch, pr
     monkeypatch.setattr(pipeline_runner, "should_preload_ja_punct", lambda: preload)
     monkeypatch.setattr(JapanesePunctuator, "start_preload", start_preload)
     segmenter = pipeline_runner.create_subtitle_segmenter(dict(
-        model=HAAS, ja_punct_enabled=True, ja_punct_model_dir=str(model_dir),
+        model="test", asr_no_punctuation=True, ja_punct_enabled=True, ja_punct_model_dir=str(model_dir),
     ))
     assert isinstance(segmenter.punctuator, JapanesePunctuator)
     if preload:

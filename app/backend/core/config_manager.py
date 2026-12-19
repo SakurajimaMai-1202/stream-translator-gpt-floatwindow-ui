@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from backend.config import settings
 from backend.core.cookie_manager import resolve_cookie_path
 from backend.core.hardware_detector import default_llama_gpu_layers
+from backend.core.cpu_asr_runtime import HAAS_MODEL_ID as HAAS
 from backend.core.runtime_profiles import (
     effective_asr_compute_backend,
     get_asr_capabilities,
@@ -103,12 +104,13 @@ def _copy_protected_dacl(source, target):
 
 QWEN_LARGE = 'Qwen/Qwen3-ASR-1.7B'
 QWEN_SMALL = 'Qwen/Qwen3-ASR-0.6B'
-HAAS = 'oboroge0/Haas-ja-v1.0-onnx-quantized'
+HAAS_V10_MODEL_ID = 'oboroge0/Haas-ja-v1.0-onnx-quantized'
 PARAKEET_V3 = 'nvidia/parakeet-tdt-0.6b-v3'
 OLD_JA = ('nvidia/parakeet-tdt_ctc-0.6b-ja', 'grider-transwithai/parakeet-ctc-1.1b-ja')
 OLD_EN = 'nvidia/parakeet-tdt_ctc-1.1b'
 OLD_QWEN = ('jaykwok/Qwen3-ASR-1.7B-JA-Anime-Galgame', 'neosophie/Qwen3-ASR-1.7B-JA')
 OLD_NEMO = (*OLD_JA, OLD_EN)
+LEGACY_NEMO_MODELS = (*OLD_NEMO, HAAS_V10_MODEL_ID)
 NEMO_ENGINES = ('nemo', 'parakeet', 'parakeet-ctc-ja')
 OLD_FLAGS = ('use_faster_whisper', 'use_simul_streaming', 'simul_streaming_encoder', 'use_fun_asr')
 
@@ -170,7 +172,7 @@ def migrate_asr(config, incoming=None):
     engine = _saved_engine(source)
     selected = engine or tr.get('backend')
     model = source.get('model')
-    nemo = source.get('nemo_asr_model') or (model if model in OLD_NEMO else tr.get('nemo_asr_model'))
+    nemo = source.get('nemo_asr_model') or (model if model in LEGACY_NEMO_MODELS else tr.get('nemo_asr_model'))
     qwen = None
     normalize = engine and (incoming is not None or engine != tr.get('backend') or 'transcription_engine' in tr)
     if selected in ('faster-whisper', 'simul-streaming', 'faster-whisper-simul'):
@@ -178,14 +180,17 @@ def migrate_asr(config, incoming=None):
     elif selected in ('fun-asr', 'fun-asr-nano') or (
             selected == 'qwen3-asr' and str(model).startswith('FunAudioLLM/Fun-ASR-')):
         qwen = QWEN_SMALL
-    elif selected in NEMO_ENGINES and nemo in OLD_NEMO:
-        if nemo in OLD_JA and not cpu:
+    elif selected in NEMO_ENGINES and nemo in LEGACY_NEMO_MODELS:
+        if nemo != OLD_EN and not cpu:
             qwen = QWEN_LARGE
+            tr['nemo_asr_model'] = PARAKEET_V3
         else:
-            replacement = HAAS if nemo in OLD_JA else PARAKEET_V3
+            replacement = HAAS if nemo != OLD_EN else PARAKEET_V3
             engine = 'parakeet-ctc-ja'
             normalize = True
             tr.update(model=replacement, nemo_asr_model=replacement)
+            if replacement == HAAS:
+                tr['language'] = 'ja'
     elif selected == 'qwen3-asr':
         saved_qwen = source.get('qwen3_asr_model') or model
         if saved_qwen in OLD_QWEN:
@@ -200,8 +205,10 @@ def migrate_asr(config, incoming=None):
     # Old files store inactive engines' model preferences too.
     if tr.get('qwen3_asr_model') in OLD_QWEN:
         tr['qwen3_asr_model'] = QWEN_LARGE
-    if tr.get('nemo_asr_model') in OLD_NEMO:
-        tr['nemo_asr_model'] = HAAS if cpu and tr['nemo_asr_model'] in OLD_JA else PARAKEET_V3
+    if tr.get('model') == HAAS_V10_MODEL_ID:
+        tr['model'] = HAAS
+    if tr.get('nemo_asr_model') in LEGACY_NEMO_MODELS:
+        tr['nemo_asr_model'] = HAAS if cpu and tr['nemo_asr_model'] != OLD_EN else PARAKEET_V3
     if tr.get('nemo_asr_decoding') == 'ctc':
         tr['nemo_asr_decoding'] = 'tdt'
     tr.pop('transcription_engine', None)

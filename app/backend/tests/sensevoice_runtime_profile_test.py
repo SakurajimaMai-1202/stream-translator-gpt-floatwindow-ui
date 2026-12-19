@@ -113,7 +113,7 @@ def test_nvidia_parakeet_uses_sherpa_only_in_cpu_profile():
     )
     assert cpu.parakeet_model_ids == (
         "nvidia/parakeet-tdt-0.6b-v3",
-        "oboroge0/Haas-ja-v1.0-onnx-quantized",
+        "third-intelligence/Haas-ja-v1.5",
         "CohereLabs/cohere-transcribe-2.0",
         "CohereLabs/cohere-transcribe-2.0-nano",
     )
@@ -225,7 +225,7 @@ def test_cpu_parakeet_coerces_legacy_model_to_sherpa_model():
 
     assert args["use_nemo_asr"] is True
     assert args["use_qwen3_asr"] is False
-    assert args["model"] == "oboroge0/Haas-ja-v1.0-onnx-quantized"
+    assert args["model"] == "third-intelligence/Haas-ja-v1.5"
 
 
 def test_sensevoice_model_id_overrides_stale_backend():
@@ -493,7 +493,7 @@ def test_packaged_gpu_profile_selects_isolated_cpu_asr_sidecar(monkeypatch, tmp_
 
 
 def test_haas_status_uses_compute_backend_capabilities(monkeypatch):
-    model = "oboroge0/Haas-ja-v1.0-onnx-quantized"
+    model = "third-intelligence/Haas-ja-v1.5"
     for profile in ("cuda", "rocm"):
         monkeypatch.setenv("STREAM_TRANSLATOR_PACKAGED_PROFILE", profile)
         config = _config_for(profile)

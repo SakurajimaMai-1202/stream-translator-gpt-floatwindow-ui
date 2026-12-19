@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+HAAS_MODEL_ID = "third-intelligence/Haas-ja-v1.5"
 SHERPA_RELEASE_ROOT = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 QWEN3_LEGACY_DECODER_MIN_BYTES = 64 * 1024 * 1024
 QWEN3_CORE_FILES = ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx")
@@ -49,10 +50,10 @@ SHERPA_CPU_MODELS: dict[str, SherpaModelSpec] = {
         bundle="sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
         required_paths=("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"),
     ),
-    "oboroge0/Haas-ja-v1.0-onnx-quantized": SherpaModelSpec(
-        model_id="oboroge0/Haas-ja-v1.0-onnx-quantized",
+    HAAS_MODEL_ID: SherpaModelSpec(
+        model_id=HAAS_MODEL_ID,
         family="haas_transducer",
-        bundle="Haas-ja-v1.0-onnx-quantized",
+        bundle="Haas-ja-v1.5-sherpa-onnx-int8",
         required_paths=("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"),
     ),
     "CohereLabs/cohere-transcribe-2.0": SherpaModelSpec(
@@ -106,8 +107,6 @@ def resolve_sherpa_model_dir(model_id: str, root: Path | None = None) -> Path:
     model_dir = (root or get_sherpa_model_root()) / spec.bundle
     required_paths = spec.required_paths
     if spec.family in {"haas_transducer", "cohere_transcribe", "qwen3_asr"}:
-        if spec.family == "haas_transducer" and not (model_dir / "encoder.int8.onnx").is_file():
-            required_paths = ("encoder.quantized.onnx", "encoder.data", *required_paths[1:])
         decoder = model_dir / "decoder.int8.onnx"
         if (spec.family == "qwen3_asr" and not (model_dir / "decoder.int8.onnx.data").exists()
                 and decoder.is_file()

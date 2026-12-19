@@ -56,7 +56,7 @@ function goToHome() {
           </ul>
         </div>
       </div>
-      <div class="guide-note"><strong>純轉錄模式</strong>：在首頁切換為「僅轉錄」（或於進階模式的「翻譯模型／後端」選擇「不翻譯」）即可直接顯示即時原文，適合練習聽力或單純記錄字幕。使用 Haas 時適用日文標點補強與幻覺過濾。</div>
+      <div class="guide-note"><strong>純轉錄模式</strong>：在首頁切換為「僅轉錄」（或於進階模式的「翻譯模型／後端」選擇「不翻譯」）即可直接顯示即時原文，適合練習聽力或單純記錄字幕。</div>
     </section>
 
     <section id="asr" class="fw-panel guide-section">
@@ -95,11 +95,10 @@ function goToHome() {
         </div>
       </div>
       <div class="guide-card mt-4">
-        <h3>日文無標點模型補強（Haas）</h3>
+        <h3>日文標點</h3>
         <ul>
-          <li>下載 Haas 時，程式會一併下載約 42 MB 的輕量日文標點補強模型。</li>
-          <li>先前已安裝辨識模型時，點選首頁提醒橫幅即可補下載標點模型。</li>
-          <li>在左側「辨識與翻譯設定 → 翻譯選項」的「日文無標點模型補強」卡片，可隨時下載或移除模型，並分別開關條件式外掛標點及日文笑聲／孤立數字幻覺過濾（純轉錄模式同樣適用）。</li>
+          <li>Haas v1.5、Cohere 與 Qwen3-ASR 都會自己輸出標點，不需要額外的標點模型。</li>
+          <li>若先前為 Haas v1.0 下載過約 42 MB 的日文標點補強模型，可在左側「辨識與翻譯設定 → 翻譯選項」移除。</li>
         </ul>
       </div>
       <div class="guide-actions">

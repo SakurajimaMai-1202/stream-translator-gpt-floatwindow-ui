@@ -5,7 +5,7 @@ import type { UiSelectOption } from '../../components/UiSelect.vue';
 import {
   ASR_ENGINE_FLAGS, ASR_LANGUAGE_OPTIONS, COHERE_MODEL_IDS, CPU_ONLY_PARAKEET_MODELS,
   DEFAULT_GEMINI_ASR_MODEL, LOCAL_ASR_ENGINES, PARAKEET_V3_MODEL_ID, QWEN_ASR_MODELS, REMOTE_ASR_ENGINES,
-  coerceLanguageForModel, getAsrEngine, isModelLanguageCompatible, languageOptionsForModel, migrateAsrSettings, type AsrEngine,
+  HAAS_MODEL_ID, coerceLanguageForModel, getAsrEngine, isModelLanguageCompatible, languageOptionsForModel, migrateAsrSettings, type AsrEngine,
 } from '../../utils/asrCapabilities';
 
 export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnType<typeof useTranslationStore>) {
@@ -239,7 +239,7 @@ export function useTranscriptionSettings(localConfig: Ref<any>, store: ReturnTyp
     if (!allowedParakeetModels.value.includes(transcription.nemo_asr_model)) {
       transcription.nemo_asr_model = allowedParakeetModels.value[0] || PARAKEET_V3_MODEL_ID;
     }
-    if (transcription.use_nemo_asr && transcription.nemo_asr_model === 'oboroge0/Haas-ja-v1.0-onnx-quantized') transcription.language = 'ja';
+    if (transcription.use_nemo_asr && transcription.nemo_asr_model === HAAS_MODEL_ID) transcription.language = 'ja';
     if (transcription.use_nemo_asr && COHERE_MODEL_IDS.includes(transcription.nemo_asr_model)) {
       transcription.language = coerceLanguageForModel(runtimeCapabilities.value?.asr_model_capabilities,
         transcription.nemo_asr_model, transcription.language);

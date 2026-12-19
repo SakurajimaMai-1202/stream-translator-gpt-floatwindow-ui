@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from backend.core.cpu_asr_runtime import HAAS_MODEL_ID
+
 
 LanguageMode = Literal["fixed", "limited", "multilingual"]
 
@@ -67,10 +69,9 @@ ASR_MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
         model_id: _entry(model_id, "parakeet-ctc-ja", "limited", COHERE_LANGUAGES, default_language="ja")
         for model_id in COHERE_MODEL_IDS
     },
-    "oboroge0/Haas-ja-v1.0-onnx-quantized": _entry(
-        "oboroge0/Haas-ja-v1.0-onnx-quantized", "parakeet-ctc-ja", "fixed", ("ja",),
+    HAAS_MODEL_ID: _entry(
+        HAAS_MODEL_ID, "parakeet-ctc-ja", "fixed", ("ja",),
         default_language="ja", note="Japanese-only quantized Haas transducer; CPU sherpa-onnx only.",
-        emits_punctuation=False,
     ),
     "nvidia/parakeet-tdt-0.6b-v3": _entry(
         "nvidia/parakeet-tdt-0.6b-v3",

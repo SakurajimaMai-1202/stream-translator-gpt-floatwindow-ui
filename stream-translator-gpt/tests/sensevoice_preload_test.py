@@ -192,7 +192,7 @@ def test_parakeet_ctc_ja_dtype_falls_back_to_float16_without_bfloat16():
 @pytest.mark.parametrize("model,quantization", [
     ("CohereLabs/cohere-transcribe-2.0", "int8"),
     ("CohereLabs/cohere-transcribe-2.0-nano", "int8"),
-    ("oboroge0/Haas-ja-v1.0-onnx-quantized", "quantized"),
+    ("third-intelligence/Haas-ja-v1.5", "int8"),
     ("nvidia/parakeet-tdt-0.6b-v3", "int8"),
 ])
 def test_cpu_preload_quantization_label(model, quantization):

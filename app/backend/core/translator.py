@@ -21,6 +21,7 @@ from typing import Dict, Any, AsyncGenerator, Optional, List, FrozenSet
 from pathlib import Path
 from backend.config import settings
 from backend.core.cpu_asr_runtime import (
+    HAAS_MODEL_ID,
     engine_fingerprint,
     cpu_asr_start_update_message,
     resolve_profile_python as _resolve_profile_python,
@@ -741,7 +742,7 @@ class TranslationContext:
             self.config.get('asr_compute_backend'), self.config.get('runtime_profile'))
         if (self._slow_sent or backend != 'cpu'
                 or not self.config.get('use_nemo_asr')
-                or model not in ('CohereLabs/cohere-transcribe-2.0', 'oboroge0/Haas-ja-v1.0-onnx-quantized')):
+                or model not in ('CohereLabs/cohere-transcribe-2.0', HAAS_MODEL_ID)):
             return
         self._slow_sent = True
         logger.info("Slow CPU ASR task=%s model=%s p95=%d ms", self.task_id, model, p95)

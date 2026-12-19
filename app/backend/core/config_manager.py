@@ -161,6 +161,8 @@ def _normalize_cpu_asr_threads(config):
     threads = transcription.get('cpu_asr_threads')
     if type(threads) is not int or not 0 <= threads <= 32:
         transcription['cpu_asr_threads'] = 0
+    if transcription.get('haas_p4t') not in ('off', 'adjacent', 'full'):
+        transcription['haas_p4t'] = 'adjacent'
 
 
 def migrate_asr(config, incoming=None):
@@ -318,6 +320,7 @@ class ConfigManager:
             'backend': 'qwen3-asr',
             'asr_compute_backend': 'auto',
             'cpu_asr_threads': 0,
+            'haas_p4t': 'adjacent',
             'model': 'Qwen/Qwen3-ASR-1.7B',
             'language': 'auto',
             'filters': [],
@@ -1285,6 +1288,7 @@ class ConfigManager:
             'runtime_profile': runtime_capabilities.profile,
             'asr_compute_backend': configured_asr_compute_backend,
             'cpu_asr_threads': config['transcription'].get('cpu_asr_threads', 0),
+            'haas_p4t': config['transcription'].get('haas_p4t', 'adjacent'),
             'runtime_device_policy': runtime_device_policy,
             'runtime_allow_integrated_gpu': runtime_allow_integrated_gpu,
             

@@ -157,6 +157,7 @@ const localConfig = ref<any>({
     google_api_key: '',
     asr_compute_backend: 'auto',
     cpu_asr_threads: 0,
+    haas_p4t: 'adjacent',
     language: 'auto',
     transcription_initial_prompt: '',
     disable_transcription_context: false,

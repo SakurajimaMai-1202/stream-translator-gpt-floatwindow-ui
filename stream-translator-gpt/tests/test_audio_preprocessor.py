@@ -333,3 +333,19 @@ def test_pipeline_runner_create_slicer_wires_preprocessor():
     assert slicer_on.preprocessor.agc_enabled is True
     assert slicer_on.preprocessor.agc_max_gain_db == pytest.approx(20.0)
     assert slicer_on.preprocessor.highpass_enabled is True
+
+
+@pytest.mark.parametrize('percentile', [0, 10, 33.33, 50, 95, 100])
+def test_sliding_noise_floor_matches_numpy_after_expiry_and_reset(percentile):
+    pre = AudioPreprocessor(agc_noise_window_s=0.25, agc_noise_percentile=percentile)
+    rng = np.random.default_rng(3)
+    for i in range(120):
+        # Variable input sizes, duplicate levels and multi-frame expirations.
+        duration = float(rng.choice([0.01, 0.032, 0.08, 0.13]))
+        level = float(rng.choice([-100, -100, -63.2, -55, -40, -15.7]))
+        actual = pre._update_noise_floor(duration, level)
+        expected = np.percentile([v for _, v in pre._noise_window], percentile)
+        assert actual == pytest.approx(expected, abs=1e-12)
+        if i == 60:
+            pre.reset()
+            assert pre._update_noise_floor(0.032, -36.25) == -36.25

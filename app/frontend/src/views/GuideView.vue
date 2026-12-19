@@ -43,7 +43,7 @@ function goToHome() {
         <div class="guide-card">
           <h3>簡單模式與進階模式</h3>
           <ul>
-            <li><strong>簡單模式</strong>：預設使用 CPU（Sherpa-ONNX）離線辨識，依語言自動配置 <strong>Cohere 2B（日文、韓文）</strong>、<strong>SenseVoice Small（中文）</strong> 或 <strong>Parakeet 0.6B v3（歐洲 25 語）</strong>，並隱藏進階細項。</li>
+            <li><strong>簡單模式</strong>：預設使用 CPU（Sherpa-ONNX）離線辨識，依語言自動配置 <strong>Haas v1.5（日文）</strong>、<strong>Cohere 2B（韓文）</strong>、<strong>SenseVoice Small（中文）</strong> 或 <strong>Parakeet 0.6B v3（歐洲 25 語）</strong>，並隱藏進階細項。</li>
             <li><strong>進階模式</strong>：可在左側完整管理 GPU／CPU 語音模型、執行環境、音訊切片／VAD、術語表與進階診斷工具。隨時可從左側底部的「介面模式」下拉選單切換。</li>
           </ul>
         </div>
@@ -65,7 +65,7 @@ function goToHome() {
         <table class="w-full min-w-[700px] text-left text-xs">
           <thead><tr class="border-b border-white/10 bg-white/5 text-white/55"><th class="px-4 py-3">引擎</th><th class="px-4 py-3">適合情境</th><th class="px-4 py-3">特色</th><th class="px-4 py-3">選用建議</th></tr></thead>
           <tbody class="divide-y divide-white/5 text-white/70">
-            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('parakeet-ctc-ja') }}</td><td class="px-4 py-3">日文、韓文與歐洲 25 語即時轉錄</td><td class="px-4 py-3">速度快、非常適合 CPU（Sherpa-ONNX）</td><td class="px-4 py-3">日文與韓文預設使用 Cohere 2B，可改用較快的 Cohere Nano；日文也可選 Haas，歐洲語言可選 Parakeet 0.6B v3</td></tr>
+            <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('parakeet-ctc-ja') }}</td><td class="px-4 py-3">日文、韓文與歐洲 25 語即時轉錄</td><td class="px-4 py-3">速度快、非常適合 CPU（Sherpa-ONNX）</td><td class="px-4 py-3">日文預設使用 Haas v1.5（速度快、記憶體省，內建語音前文），韓文預設使用 Cohere 2B（可改用較快的 Cohere Nano），歐洲語言可選 Parakeet 0.6B v3</td></tr>
             <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('sensevoice') }}</td><td class="px-4 py-3">中、粵、英、日、韓多語言</td><td class="px-4 py-3">體積小、啟動快、內建標點</td><td class="px-4 py-3">中文 CPU 首選 SenseVoice Small（簡單模式中文預設），GPU／CPU 皆可使用</td></tr>
             <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('qwen3-asr') }}</td><td class="px-4 py-3">30 語即時轉錄</td><td class="px-4 py-3">辨識能力強、內建標點</td><td class="px-4 py-3">重視準確度可選 1.7B，重視速度可選 0.6B</td></tr>
             <tr><td class="px-4 py-3 font-bold text-cyan-200">{{ asrEngineLabel('openai-api') }}</td><td class="px-4 py-3">免下載本機模型、無本機算力需求</td><td class="px-4 py-3">雲端推論、支援 whisper-1 與 gpt-4o-transcribe</td><td class="px-4 py-3">需於「轉錄選項」填入 OpenAI ASR API Key，依官方用量計費</td></tr>

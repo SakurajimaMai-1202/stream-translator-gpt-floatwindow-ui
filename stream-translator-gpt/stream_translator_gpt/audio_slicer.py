@@ -75,6 +75,8 @@ class FireRedVADAdapter:
             model_path = None
         model_options = dict(native_options or {})
         self.model = OmniStreamVAD(model_path=model_path, threshold=threshold, **model_options)
+        self._idle_zero_samples = 0
+        self._in_speech = False
         self.audio_buffer = np.array([], dtype=np.float32)
         self.last_speech_prob = 0.0
 
@@ -99,14 +101,33 @@ class FireRedVADAdapter:
 
     def process_native_events(self, audio: np.array):
         """Return each complete 10 ms frame with its native START/END result."""
-        audio = np.asarray(audio, dtype=np.float32).flatten()
-        if len(audio):
-            self.audio_buffer = np.concatenate((self.audio_buffer, np.clip(audio, -1.0, 1.0)))
+        audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if not audio.size:
+            return []
+        # Own retained samples even when capture reuses its input buffer.
+        samples = np.clip(audio, -1.0, 1.0)
+        if self.audio_buffer.size:
+            samples = np.concatenate((self.audio_buffer, samples))
+        complete = samples.size - samples.size % FIRERED_FRAME_LENGTH
+        self.audio_buffer = samples[complete:].copy()
         frames = []
-        while len(self.audio_buffer) >= FIRERED_FRAME_LENGTH:
-            chunk = np.ascontiguousarray(self.audio_buffer[:FIRERED_FRAME_LENGTH], dtype=np.float32)
-            self.audio_buffer = self.audio_buffer[FIRERED_FRAME_LENGTH:]
+        for chunk in samples[:complete].reshape(-1, FIRERED_FRAME_LENGTH):
+            # Never gate quiet speech. Only skip inference after one full second
+            # of digital silence outside speech. Keep the clock and pre-roll.
+            if self._in_speech or np.count_nonzero(chunk):
+                self._idle_zero_samples = 0
+            elif self._idle_zero_samples >= SAMPLE_RATE:
+                frames.append((chunk, None))
+                continue
+            else:
+                self._idle_zero_samples += FIRERED_FRAME_LENGTH
             event = self.model.process(chunk)
+            if event is not None:
+                if event.is_speech_start or event.is_speech:
+                    self._in_speech = True
+                    self._idle_zero_samples = 0
+                if event.is_speech_end:
+                    self._in_speech = False
             frames.append((chunk, event))
         return frames
 
@@ -117,6 +138,8 @@ class FireRedVADAdapter:
 
     def reset_states(self):
         self.model.reset()
+        self._idle_zero_samples = 0
+        self._in_speech = False
         self.audio_buffer = np.array([], dtype=np.float32)
         self.last_speech_prob = 0.0
 
@@ -160,6 +183,7 @@ class AudioSlicer(LoopWorkerBase):
     _adaptive_depth_db = 12
     _recent_native = None
     _native_active = False
+    _native_buffer_samples = None
 
     def __init__(self, min_audio_length: float, max_audio_length: float, target_audio_length: float,
                  continuous_no_speech_threshold: float, dynamic_no_speech_threshold: bool,
@@ -226,6 +250,7 @@ class AudioSlicer(LoopWorkerBase):
         self.native_short_segment_wait = max(0.0, min(0.35, float(native_short_segment_wait)))
         self.last_slice_boundary = None
         self._native_total_samples = 0
+        self._native_buffer_samples = 0
         self._native_prefix_frames = max(0, math.ceil(prefix_retention_length * SAMPLE_RATE /
                                                        FIRERED_FRAME_LENGTH))
 
@@ -323,6 +348,7 @@ class AudioSlicer(LoopWorkerBase):
         for chunk, event in self.vad.process_native_events(audio):
             self.audio_buffer.append(chunk)
             self._native_total_samples += len(chunk)
+            self._native_buffer_samples += len(chunk)
             if self._adaptive_start is not None:
                 self._recent_native.append((event is not None and event.is_speech,
                                             frame_received_at, self.last_speech_at))
@@ -345,11 +371,10 @@ class AudioSlicer(LoopWorkerBase):
                 self._native_end_sample = self._native_total_samples
 
             if self.speech_count == 0:
-                if len(self.audio_buffer) > self._native_prefix_frames:
-                    self.audio_buffer = self.audio_buffer[-self._native_prefix_frames:] if self._native_prefix_frames else []
-                buffered_samples = sum(len(frame) for frame in self.audio_buffer)
+                while len(self.audio_buffer) > self._native_prefix_frames:
+                    self._native_buffer_samples -= len(self.audio_buffer.pop(0))
                 self.last_slice_second = (self._timeline_offset
-                                          + (self._native_total_samples - buffered_samples) / SAMPLE_RATE)
+                                          + (self._native_total_samples - self._native_buffer_samples) / SAMPLE_RATE)
                 self.capture_started_at = frame_received_at
 
     def _at_length_limit(self, duration):
@@ -397,7 +422,9 @@ class AudioSlicer(LoopWorkerBase):
 
     def _buffer_duration(self):
         if self.slicing_mode == 'omnivad_native':
-            return sum(len(frame) for frame in self.audio_buffer) / SAMPLE_RATE
+            if self._native_buffer_samples is None:  # Partial instance with an external buffer.
+                return sum(map(len, self.audio_buffer)) / SAMPLE_RATE
+            return self._native_buffer_samples / SAMPLE_RATE
         return len(self.audio_buffer) * FRAME_DURATION
 
     def slice(self):
@@ -413,6 +440,7 @@ class AudioSlicer(LoopWorkerBase):
         )
         concatenate_buffer = self.prefix_audio_buffer + self.audio_buffer
         concatenate_audio = np.concatenate(concatenate_buffer)
+        self._native_buffer_samples = 0
         self.audio_buffer = []
         tail_count = 0
         tail_energy = 0.0
@@ -423,6 +451,7 @@ class AudioSlicer(LoopWorkerBase):
             self.last_slice_boundary = 'adaptive_pause'
             tail_count = ADAPTIVE_TAIL_SAMPLES
             self.audio_buffer = [concatenate_audio[-tail_count:].copy()]
+            self._native_buffer_samples = tail_count
             concatenate_audio = concatenate_audio[:-tail_count]
             # Only VAD-positive samples contributed to speech RMS.
             remaining = tail_count
@@ -517,10 +546,12 @@ class AudioSlicer(LoopWorkerBase):
                         and len(self.audio_buffer) == 1
                         and len(self.audio_buffer[0]) + len(pending) < ADAPTIVE_TAIL_SAMPLES + FIRERED_FRAME_LENGTH):
                     self.audio_buffer.clear()
+                    self._native_buffer_samples = 0
                     return
                 if len(pending):
                     self.audio_buffer.append(pending)
                     self._native_total_samples += len(pending)
+                    self._native_buffer_samples += len(pending)
             if (self.speech_count > 0 and any(len(frame) for frame in self.audio_buffer)
                     and (eof or self._buffer_duration() >= self.min_audio_length)):
                 emit_slice()

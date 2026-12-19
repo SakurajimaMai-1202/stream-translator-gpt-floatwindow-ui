@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import math
+import os
 import time
 import re
 import unicodedata
@@ -13,7 +15,7 @@ import numpy as np
 
 from .audio_transcriber import AudioTranscriber
 from .cpu_asr_benchmark import _thread_count
-from .common import INFO, SAMPLE_RATE
+from .common import INFO, SAMPLE_RATE, TranslationTask
 from .qwen3_asr_postprocess import strip_qwen3_asr_markers
 from .sherpa_onnx_models import get_sherpa_model_spec, resolve_sherpa_model_dir
 
@@ -45,6 +47,7 @@ class SherpaOnnxTranscriber(AudioTranscriber):
     """Runs one of the supported CPU model families without importing torch."""
 
     suppress_consecutive_duplicates = True
+    _context_gap = None
 
     def __init__(self, model: str, language: str | None = None, model_root: Path | None = None,
                  num_threads: int | None = None, sherpa_module: Any | None = None, **kwargs) -> None:
@@ -55,6 +58,9 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         self.spec = get_sherpa_model_spec(model)
         self.model_dir = resolve_sherpa_model_dir(model, model_root)
         self.num_threads = num_threads or _thread_count()
+        mode = os.environ.get("STREAM_TRANSLATOR_HAAS_P4T", "").strip().lower()
+        self._context_gap = None if mode == "off" else 1.0 if mode == "full" else 0.1
+        self._reset_model_context()
         if sherpa_module is None:
             try:
                 import sherpa_onnx as sherpa_module
@@ -102,6 +108,81 @@ class SherpaOnnxTranscriber(AudioTranscriber):
                 decoder=self._path("decoder.int8.onnx"), tokenizer=self._path("tokenizer"), **common)
         raise AssertionError(f"Unhandled sherpa-onnx model family: {self.spec.family}")
 
+    def _reset_model_context(self):
+        self._previous_end = None
+        self._previous_audio = None
+
+    def _transcribe_task(self, task: TranslationTask, initial_prompt):
+        if (self._context_gap is None or self.spec.family != "haas_transducer"
+                or self.disable_transcription_context):
+            self._reset_model_context()
+            return super()._transcribe_task(task, initial_prompt)
+
+        previous, end = self._previous_audio, self._previous_end
+        self._reset_model_context()
+        if not task.time_range or not all(math.isfinite(t) for t in task.time_range):
+            return self.transcribe(task.audio)
+        a, b = task.time_range
+        samples = np.asarray(task.audio, dtype=np.float32).reshape(-1)
+        if b <= a or not samples.size:
+            return self.transcribe(samples)
+
+        # A hard cut or legacy slice already prepends audio. Avoid feeding those samples twice.
+        context = None
+        if (not task.reset_context and previous is not None
+                and 0 <= a - end <= self._context_gap + 1e-9
+                and not getattr(task, "audio_overlap_ms", 0)
+                and samples.size <= round((b - a) * SAMPLE_RATE) + 160):
+            context = previous
+
+        if context is None:
+            result = self.transcribe(samples)
+        else:
+            result = self._decode_with_context(samples, context)
+
+        # Only retain this segment, never its prepended overlap or older context.
+        keep = min(round((b - a) * SAMPLE_RATE), 4 * SAMPLE_RATE, samples.size)
+        if keep > 0.3 * SAMPLE_RATE:
+            self._previous_audio = samples[-keep:].copy()
+            self._previous_end = b
+        return result
+
+    def _decode_with_context(self, samples, context):
+        self._decode_ms = 0.0
+        result = self._decode_stream(np.concatenate((context, samples)))
+        cut = len(context) / SAMPLE_RATE
+        try:
+            tokens = list(result.tokens)
+            times = list(result.timestamps)
+            max_time = cut + len(samples) / SAMPLE_RATE + 0.1
+            if (not times or len(tokens) != len(times)
+                    or any(not math.isfinite(t) or t < 0 or t > max_time for t in times)
+                    or any(left > right for left, right in zip(times, times[1:]))):
+                raise ValueError("Missing or invalid token timing")
+            current = [token for token, t in zip(tokens, times) if t >= cut]
+            if not current:
+                raise ValueError("No tokens after context cut")
+            buf = bytearray()
+            for token in current:
+                byte = re.fullmatch(r"<0x([0-9A-Fa-f]{2})>", token)
+                buf.extend(bytes([int(byte[1], 16)]) if byte else token.encode("utf-8"))
+            text = buf.decode("utf-8").lstrip("、。，．,.!?！？・」』）) 　").strip()
+            return text, current or None
+        except (AttributeError, TypeError, ValueError, UnicodeError):
+            # Never display the combined transcript when the boundary is ambiguous.
+            combined_ms = self._decode_ms
+            result = self.transcribe(samples)
+            self._decode_ms += combined_ms
+            return result
+
+    def _decode_stream(self, samples):
+        stream = self.recognizer.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, samples)
+        started = time.perf_counter()
+        self.recognizer.decode_stream(stream)
+        self._decode_ms = (time.perf_counter() - started) * 1000
+        return stream.result
+
     def transcribe(self, audio: np.ndarray, initial_prompt: str = None) -> tuple[str, list | None]:
         del initial_prompt  # Offline sherpa models do not share a cross-segment prompt API.
         self._decode_ms = 0.0
@@ -109,12 +190,7 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         if samples.size == 0:
             self._drop_reason = "empty_audio"
             return "", None
-        stream = self.recognizer.create_stream()
-        stream.accept_waveform(SAMPLE_RATE, samples)
-        started = time.perf_counter()
-        self.recognizer.decode_stream(stream)
-        self._decode_ms = (time.perf_counter() - started) * 1000
-        result = stream.result
+        result = self._decode_stream(samples)
         text = str(getattr(result, "text", "") or "").strip()
         if self.spec.family == "qwen3_asr":
             text = strip_qwen3_asr_markers(text)

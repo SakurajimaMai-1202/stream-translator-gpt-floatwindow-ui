@@ -1,3 +1,4 @@
+import bisect
 import collections
 import math
 
@@ -45,6 +46,7 @@ class AudioPreprocessor:
         self._level_db = self.agc_target_dbfs
         self._prev_lin = 1.0
         self._noise_window: collections.deque[tuple[float, float]] = collections.deque()
+        self._noise_levels: list[float] = []
         self._noise_window_duration_s = 0.0
 
     def reset(self) -> None:
@@ -54,7 +56,34 @@ class AudioPreprocessor:
         self._level_db = self.agc_target_dbfs
         self._prev_lin = 1.0
         self._noise_window.clear()
+        self._noise_levels.clear()
         self._noise_window_duration_s = 0.0
+
+    def _update_noise_floor(self, frame_dur_s: float, level: float) -> float:
+        # The time window expires in arrival order. Keep a sorted view too so
+        # each 32 ms tick only inserts and expires levels, without a NumPy copy.
+        levels = self._noise_levels
+        bisect.insort(levels, level)
+        self._noise_window.append((frame_dur_s, level))
+        self._noise_window_duration_s += frame_dur_s
+        while (
+            len(self._noise_window) > 1
+            and self._noise_window_duration_s - self._noise_window[0][0] >= self.agc_noise_window_s
+        ):
+            dropped_dur, expired = self._noise_window.popleft()
+            self._noise_window_duration_s -= dropped_dur
+            levels.pop(bisect.bisect_left(levels, expired))
+
+        # Same linear interpolation as np.percentile, including both endpoints.
+        position = (len(levels) - 1) * (self.agc_noise_percentile / 100.0)
+        lower = int(position)
+        fraction = position - lower
+        if not fraction:
+            return levels[lower]
+        lo, hi = levels[lower], levels[lower + 1]
+        if fraction < 0.5:
+            return lo + (hi - lo) * fraction
+        return hi - (hi - lo) * (1.0 - fraction)
 
     def _apply_highpass(self, x: np.ndarray) -> np.ndarray:
         a = self._hp_alpha
@@ -101,18 +130,7 @@ class AudioPreprocessor:
             alpha = a_up if db > self._level_db else a_down
             self._level_db += alpha * (db - self._level_db)
 
-        self._noise_window.append((frame_dur_s, max(db, -100.0)))
-        self._noise_window_duration_s += frame_dur_s
-        while (
-            len(self._noise_window) > 1
-            and self._noise_window_duration_s - self._noise_window[0][0] >= self.agc_noise_window_s
-        ):
-            dropped_dur, _ = self._noise_window.popleft()
-            self._noise_window_duration_s -= dropped_dur
-
-        noise_db = float(
-            np.percentile([d for _, d in self._noise_window], self.agc_noise_percentile)
-        )
+        noise_db = self._update_noise_floor(frame_dur_s, max(db, -100.0))
 
         want = min(max(self.agc_target_dbfs - self._level_db, 0.0), self.agc_max_gain_db)
         want = min(want, self.agc_noise_ceiling_dbfs - noise_db)

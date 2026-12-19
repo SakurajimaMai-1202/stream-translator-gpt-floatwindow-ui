@@ -864,7 +864,7 @@ class TranslationContext:
             cmd = [sys.executable, '-m', 'stream_translator_gpt']
 
         app_only_args = frozenset({
-            'backend', 'cpu_asr_threads', 'family_optimizer_auto', 'loopback', 'use_loopback',
+            'backend', 'cpu_asr_threads', 'haas_p4t', 'family_optimizer_auto', 'loopback', 'use_loopback',
         })
         argument_aliases = {
             'gpt_base_url': 'openai_base_url',
@@ -1059,6 +1059,8 @@ class TranslationContext:
             
             # 設定環境變數
             env = apply_model_cache_environment()
+            mode = self.config.get('haas_p4t', 'adjacent')
+            env['STREAM_TRANSLATOR_HAAS_P4T'] = mode if mode in ('off', 'adjacent', 'full') else 'adjacent'
             threads = self.config.get('cpu_asr_threads', 0)
             # override_config on /api/translation/start skips config normalization.
             if type(threads) is int and 0 < threads <= 32:

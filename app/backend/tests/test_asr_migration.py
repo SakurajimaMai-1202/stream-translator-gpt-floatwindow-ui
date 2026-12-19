@@ -142,3 +142,18 @@ def test_cpu_asr_threads_load_and_save(tmp_path, value, expected):
     saved = yaml.safe_load(path.read_text(encoding="utf-8"))["transcription"]["cpu_asr_threads"]
     assert type(saved) is int and saved == expected
     assert manager.to_main_args()["cpu_asr_threads"] == expected
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("off", "off"), ("adjacent", "adjacent"), ("duo", "adjacent"), ("full", "full"), ("invalid", "adjacent"),
+    (True, "adjacent"), (None, "adjacent"),
+])
+def test_haas_p4t_config_round_trip(tmp_path, value, expected):
+    path = tmp_path / "config.yaml"
+    assert ConfigManager.DEFAULT_CONFIG["transcription"]["haas_p4t"] == "adjacent"
+    data = {"transcription": {"haas_p4t": value}}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    manager = ConfigManager(path)
+    assert manager.to_main_args()["haas_p4t"] == expected
+    manager.update_config(data)
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["transcription"]["haas_p4t"] == expected

@@ -88,6 +88,21 @@ async function testGeminiAsr() {
                     核心不是越多越快：每段語音很短，超過約 6 個執行緒反而變慢（16 核實測 6 個最快）。自動會用「實體核心數 − 1」，最多 6 個；大小核 CPU（例如 Intel 12 代以後）優先用大核，大核不到 4 個時借用小核補到 4 個。只影響 CPU 語音辨識（sherpa-onnx），下次啟動辨識生效。
                   </p>
                 </div>
+                <div v-if="isSherpaOnnxMode && isAsrEngineSelected('parakeet-ctc-ja') && localConfig.transcription.nemo_asr_model === 'third-intelligence/Haas-ja-v1.5'">
+                  <label class="block text-white/70 font-semibold mb-2">Haas 日文語音前文（P4T）</label>
+                  <UiSelect v-model="localConfig.transcription.haas_p4t"
+                    :disabled="localConfig.transcription.disable_transcription_context"
+                    :options="[
+                      { value: 'off', label: '關閉（最低負載）' },
+                      { value: 'adjacent', label: '相鄰語音（預設，間隔最多 100 毫秒）' },
+                      { value: 'full', label: '完整前文（間隔最多 1 秒）' },
+                    ]" />
+                  <p class="text-white/40 text-xs mt-1">
+                    {{ localConfig.transcription.disable_transcription_context
+                      ? '已停用轉錄上下文。取消勾選後即可使用語音前文。'
+                      : '沿用上一段最後最多 4 秒音訊協助辨識，每段僅多約 20 毫秒解碼時間即可明顯降低錯字率。下次啟動辨識生效。' }}
+                  </p>
+                </div>
                 <div>
                   <label class="block text-white/70 font-semibold mb-2">GPU 裝置策略</label>
                   <UiSelect v-model="localConfig.runtime.device_policy" :options="runtimeDevicePolicyOptions" :disabled="effectiveAsrComputeBackend === 'cpu'" />

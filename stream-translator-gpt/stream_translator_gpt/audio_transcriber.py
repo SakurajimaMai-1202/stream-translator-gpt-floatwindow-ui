@@ -160,6 +160,11 @@ class AudioTranscriber(LoopWorkerBase):
         """Returns (text, tokens). tokens can be None if not available."""
         pass
 
+    def _transcribe_task(self, task: TranslationTask, initial_prompt):
+        if isinstance(self, Qwen3ASRTranscriber) and task.speech_rms is not None:
+            return self.transcribe(task.audio, initial_prompt=initial_prompt, speech_rms=task.speech_rms)
+        return self.transcribe(task.audio, initial_prompt=initial_prompt)
+
     def reset_context(self):
         self._last_emitted_end_time = None
         self._reset_model_context()
@@ -232,10 +237,7 @@ class AudioTranscriber(LoopWorkerBase):
                         asr_started_at - task.latency_trace.asr_queued_at
                     ) * 1000
                 self._drop_reason = "empty_after_filter"
-                if isinstance(self, Qwen3ASRTranscriber) and task.speech_rms is not None:
-                    text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt, speech_rms=task.speech_rms)
-                else:
-                    text, tokens = self.transcribe(task.audio, initial_prompt=initial_prompt)
+                text, tokens = self._transcribe_task(task, initial_prompt)
                 task.audio = None
                 if getattr(self, "_decode_ms", None) is not None:
                     task.latency_trace = _DecodeTrace(

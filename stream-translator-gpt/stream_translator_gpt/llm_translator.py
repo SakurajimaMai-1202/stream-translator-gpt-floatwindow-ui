@@ -236,7 +236,8 @@ class LLMClient():
                  index_translate_glossary_folder: str | None = None,
                  api_key: str | None = None,
                  base_url: str | None = None,
-                 request_timeout: float = 30.0) -> None:
+                 request_timeout: float = 30.0,
+                 hy_mt2_native_mt3: bool = False) -> None:
         if llm_type not in (self.LLM_TYPE.GPT, self.LLM_TYPE.GEMINI):
             raise ValueError(f'Unknow LLM type: {llm_type}')
         print(f'{INFO}Using {model} API as translation engine.')
@@ -256,11 +257,6 @@ class LLMClient():
         # The Google SDK appends its own API version to the base URL.
         self.gemini_base_url = re.sub(r"/v1(?:beta)?/?$", "", gemini_base_url) if gemini_base_url else None
         self.glossary = glossary or {}
-        self.glossary_auditor = TranslationGlossaryAuditor(
-            self.glossary,
-            enabled=glossary_audit_enabled,
-            normalize_output=lambda text: normalize_translation_output(text, self.translation_target_language),
-        )
         provider = provider or (
             "gemini" if llm_type == self.LLM_TYPE.GEMINI else (
                 "openai_compatible" if os.environ.get("OPENAI_BASE_URL") else "openai"
@@ -331,6 +327,16 @@ class LLMClient():
                 for alias, target in aliases.items():
                     if isinstance(alias, str) and isinstance(target, str) and alias and target:
                         self.glossary.setdefault(alias, target)
+        from .hy_mt3 import TermIndex
+        self.mt3_terms = None
+        if (self.model_family == "hy_mt2" and self.translation_target_language
+                and (hy_mt2_native_mt3 or re.search(r"hy[-_ ]?mt3", f"{model} {model_family}", re.I))):
+            self.mt3_terms = TermIndex(self.glossary)
+        self.glossary_auditor = TranslationGlossaryAuditor(
+            self.glossary,
+            enabled=glossary_audit_enabled, term_index=self.mt3_terms,
+            normalize_output=lambda text: normalize_translation_output(text, self.translation_target_language),
+        )
         self._preview_glossary_folder = (index_translate_glossary_folder if self.model_family == "index_translate"
                                          else hy_mt2_glossary_folder if self.model_family == "hy_mt2" else None)
         self._preview_aliases = (index_translate_aliases if self.model_family == "index_translate"
@@ -379,11 +385,18 @@ class LLMClient():
             preserve_elements = tuple(dict.fromkeys(re.findall(r"https?://[^\s<>]+|(?<!\w)@[A-Za-z0-9_]+", source_text)))
         settings = getattr(self.prompt_strategy, "optimizer_settings", None)
         glossary = self.glossary
-        if self.family_optimizer_enabled:
+        context_terms = {}
+        if self.mt3_terms is not None:
+            from .hy_mt3 import select_terms
+            previous_sources = tuple(line for line in previous_sources if line.strip() != source_text.strip())
+            glossary, context_terms = select_terms(self.mt3_terms, source_text, previous_sources,
+                                                   settings, repair, preserve_elements)
+        elif self.family_optimizer_enabled:
             glossary = _matching_glossary(source_text, glossary, settings.max_terms)
         request = TranslationRequest(
             segment_id=segment_id, source_text=source_text,
             previous_sources=tuple(previous_sources), glossary=glossary,
+            mt3_context_terms=context_terms if self.mt3_terms is not None else None,
             target_language=self.translation_target_language or "Traditional Chinese",
             candidates=candidates, preserve_elements=tuple(preserve_elements),
             repair=repair, session_id=self._context_generation,
@@ -425,7 +438,7 @@ class LLMClient():
                 reason = "stale_result"
             elif self.family_optimizer_enabled and echoes_history(
                     getattr(task, "_family_request", None) or TranslationRequest(task.segment_id, task.transcript),
-                    task.translation, tuple(self.history_pairs)):
+                    getattr(task, "_mt3_unfolded", None) or task.translation, tuple(self.history_pairs)):
                 reason = "context_echo_rejected"
             if reason:
                 task.translation = ""
@@ -577,7 +590,12 @@ class LLMClient():
             import json
             for source, target in json.loads(self._preview_aliases).items():
                 glossary.setdefault(source, target)
-        terms = _matching_glossary(text, glossary, settings.max_terms if settings else 10)
+        if self.mt3_terms is not None:
+            from .hy_mt3 import TermIndex
+            terms = TermIndex(glossary).match(text, settings.max_terms if settings else 20,
+                                              request.preserve_elements)
+        else:
+            terms = _matching_glossary(text, glossary, settings.max_terms if settings else 10)
         diagnostic_request = replace(request, glossary=terms,
             preserve_elements=tuple(dict.fromkeys(re.findall(r"https?://[^\s<>]+|(?<!\w)@[A-Za-z0-9_]+", text))))
         reasons = getattr(task, "translation_validation_reasons", ())
@@ -630,6 +648,10 @@ class LLMClient():
         if shadow_events is not None and has_long_repetition(task.translation or ""):
             shadow_events.append({"event": "long_repetition_shadow"})
         if not self.family_optimizer_enabled:
+            request = getattr(task, "_family_request", None)
+            if request is not None and request.mt3_context_terms is not None:
+                from .hy_mt3 import normalize_subtitle
+                task.translation = normalize_subtitle(request, task.translation)
             if not (task.translation or "").strip():
                 task._attempt_validation = ("empty_output",)
                 self._record_translation_failure(task, ValueError("empty_output"))
@@ -644,6 +666,14 @@ class LLMClient():
         else:
             with self._history_lock:
                 history = () if hasattr(task, "_source_snapshot") else tuple(self.history_pairs)
+            if request.mt3_context_terms is not None:
+                from .hy_mt3 import normalize_subtitle
+                # Check individual lines for context echoes before folding subtitle wraps.
+                if "\n" in task.translation and hasattr(task, "_source_snapshot"):
+                    # In-flight predecessors only become available at ordered retirement.
+                    task._mt3_unfolded = normalize_translation_output(task.translation, request.target_language)
+                if "\n" not in task.translation or not echoes_history(request, task.translation, history):
+                    task.translation = normalize_subtitle(request, task.translation)
             reasons = tuple(issue.code for issue in validate_translation(request, task.translation, history,
                 normalize_output=lambda text: normalize_translation_output(text, self.translation_target_language),
                 raw_translation=raw_translation, shadow_events=shadow_events))
@@ -1056,6 +1086,7 @@ class LLMClient():
         translation_task._transport_failed = False
         translation_task._attempt_validation = ()
         translation_task._attempt_shadow_events = []
+        translation_task._mt3_unfolded = None
         translation_task._attempt_raw_output = None
         translation_task._attempt_prompt_text = ""
         translation_task._attempt_finish_reason = None

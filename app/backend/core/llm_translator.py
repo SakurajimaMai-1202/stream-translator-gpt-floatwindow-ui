@@ -355,6 +355,7 @@ def create_family_preview_client(args: Dict[str, Any], optimized: bool):
     return LLMClient(
         llm_type=LLMClient.LLM_TYPE.GPT, model=args.get('gpt_model'),
         prompt=args.get('translation_prompt') or '',
+        hy_mt2_native_mt3=args.get('hy_mt2_native_mt3', False),
         translation_target_language=args.get('translation_target_language'),
         history_size=int(args.get('translation_history_size') or 0), proxy=args.get('processing_proxy') or None,
         use_json_result=False, model_family=args.get('translation_model_family', 'auto'),

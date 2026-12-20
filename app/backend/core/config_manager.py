@@ -1657,6 +1657,8 @@ class ConfigManager:
                     from backend.core.model_identity import family_probe_target
                     _, fallback_model = family_probe_target(backend, config, args)
                 identified_model = served_model or fallback_model or args.get('gpt_model') or ''
+            if search(r'hy[-_ ]?mt3', identified_model, IGNORECASE):
+                args['hy_mt2_native_mt3'] = True
             if search(r'hy[-_ ]?mt3[-_ .]*1[._]?8b', identified_model, IGNORECASE):
                 args['hy_mt2_context_window'] = 0
                 getLogger(__name__).info('Previous-sentence context turned off for Hy-MT3 1.8B')

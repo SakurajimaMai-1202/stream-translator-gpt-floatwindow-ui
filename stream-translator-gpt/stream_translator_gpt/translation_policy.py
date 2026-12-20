@@ -6,6 +6,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from .qwen3_asr_postprocess import is_traditional_chinese_target
 from .translation_glossary_auditor import _normalize as _normalize_glossary_text
 
 
@@ -37,6 +38,7 @@ class TranslationRequest:
     repair: bool = False
     session_id: int = 0
     residual_kana: tuple[str, ...] = ()
+    mt3_context_terms: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,7 @@ def resolve_model_family(requested: str | None, model: str, provider: str) -> st
     aliases = {
         "hymt2": "hy_mt2",
         "hymt3": "hy_mt2",
+        "hy_mt3": "hy_mt2",
         "hy_mt": "hy_mt2",
         "generic": "generic_chat",
         "chat": "generic_chat",
@@ -158,10 +161,7 @@ def _matching_glossary(source_text: str, glossary: dict[str, str], limit: int = 
 
 
 def residual_kana_runs(request: TranslationRequest, translation: str) -> tuple[str, ...]:
-    remainder = translation
-    for element in (*request.preserve_elements, *(request.glossary or {}).values()):
-        if element:
-            remainder = remainder.replace(element, "")
+    remainder = " ".join(_residual_kana_parts(request, translation)[::2])
     return tuple(dict.fromkeys(re.findall(r"[\u3041-\u3096]+", remainder)))
 
 
@@ -393,9 +393,18 @@ def _localize_kana_run(run: str) -> str:
     return _romanize_hiragana(run)
 
 
+_QUOTED = re.compile(r'《[^《》\r\n]+》|『[^『』\r\n]+』|「[^「」\r\n]+」|“[^“”\r\n]+”|"[^"\r\n]+"')
+
+
+def _preserved_quotes(source, translation):
+    titles = {m[0][1:-1] for m in _QUOTED.finditer(source)}
+    return {m[0] for m in _QUOTED.finditer(translation) if m[0][1:-1] in titles}
+
+
 def _residual_kana_parts(request: TranslationRequest, translation: str) -> list[str]:
     protected = [element for element in (*request.preserve_elements, *(request.glossary or {}).values())
                  if element]
+    protected.extend(_preserved_quotes(request.source_text, translation))
     if protected:
         pattern = "(" + "|".join(re.escape(e) for e in sorted(set(protected), key=len, reverse=True)) + ")"
         return re.split(pattern, translation)
@@ -465,6 +474,15 @@ class HyMT2PromptStrategy(TranslationPromptStrategy):
     optimizer_settings = None
 
     def prepare(self, request: TranslationRequest) -> PreparedPrompt:
+        if request.mt3_context_terms is not None:
+            from .hy_mt3 import native_prompt
+            return PreparedPrompt(
+                system_instruction=None,
+                user_content=native_prompt(request, self.optimizer_settings, _kana_repair_line(request), self.prompt),
+                output_format="text", temperature=self.capabilities.temperature,
+                top_p=self.capabilities.top_p, top_k=self.capabilities.top_k,
+                repetition_penalty=self.capabilities.repetition_penalty,
+            )
         if self.optimizer_settings is not None:
             from .hy_mt2_optimizer import build_prompt
             prompt = build_prompt(request.source_text, self.prompt,
@@ -522,7 +540,7 @@ class IndexTranslatePromptStrategy(TranslationPromptStrategy):
     def prepare(self, request: TranslationRequest) -> PreparedPrompt:
         settings = self.optimizer_settings
         target = request.target_language or "Traditional Chinese"
-        if target.lower().replace("_", "-") in {"traditional chinese", "zh-tw", "zh-hant"}:
+        if is_traditional_chinese_target(target):
             target = "繁體中文（台灣用語）"
         constraints = []
         if settings is not None:
@@ -625,15 +643,18 @@ def validate_translation(request: TranslationRequest, translation: str,
     if not str(translation or "").strip():
         return (ValidationIssue("empty_output"),)
     leak_text = translation if raw_translation is None else str(raw_translation or "")
+    native_markers = ("背景术语（仅供理解）：", "背景術語（僅供理解）：", "【背景信息】", "【待翻译文本】", "【翻译任务】", "参考下面的翻译：",
+                      "【背景資訊】", "【待翻譯文本】", "【翻譯任務】", "參考下面的翻譯：")
     if any(marker in leak_text and marker not in request.source_text
-           for marker in ("【源文】", "【约束要求】", "【硬性要求】", "〖背景資訊", "<think>")):
+           for marker in ("【源文】", "【约束要求】", "【硬性要求】", "〖背景資訊", "<think>")
+           + (native_markers if request.mt3_context_terms is not None else ())):
         issues.append(ValidationIssue("prompt_leakage"))
     elif (any(note in leak_text for note in ("前文仅供理解", "前文僅供理解"))
           and not any(note in request.source_text for note in ("前文仅供理解", "前文僅供理解"))):
         # The context note, echoed in either script; the source may legitimately say it.
         issues.append(ValidationIssue("prompt_leakage"))
     if normalize_output is None:
-        from .qwen3_asr_postprocess import is_traditional_chinese_target, normalize_translation_script
+        from .qwen3_asr_postprocess import normalize_translation_script
         normalize_output = lambda text: (normalize_translation_script(text, "zh-tw")
             if is_traditional_chinese_target(request.target_language) else text)
     translation = normalize_output(translation)
@@ -643,7 +664,8 @@ def validate_translation(request: TranslationRequest, translation: str,
     request = replace(request, glossary={source: normalize_output(target) if target else target
                       for source, target in (request.glossary or {}).items()})
     target_language = str(request.target_language or "").strip().lower().replace("_", "-")
-    if target_language in {"traditional chinese", "simplified chinese", "chinese", "zh", "zh-tw", "zh-hant", "zh-cn", "zh-hans", "繁體中文", "繁体中文", "简体中文"}:
+    if is_traditional_chinese_target(target_language) or target_language in {
+            "simplified chinese", "chinese", "zh", "zh-cn", "zh-hans", "简体中文", "簡體中文"}:
         # Only reject exact Japanese copies. Names and explicitly preserved spans
         # can legitimately retain kana; Chinese-only phrases can match the source.
         source = request.source_text.strip()
@@ -656,13 +678,7 @@ def validate_translation(request: TranslationRequest, translation: str,
                 remainder = remainder.replace(term, "")
         if translation.strip() == source and re.search(r"[\u3041-\u3096]", remainder):
             issues.append(ValidationIssue("untranslated_source"))
-        output_remainder = translation
-        for element in request.preserve_elements:
-            if element:
-                output_remainder = output_remainder.replace(element, "")
-        for fixed in (request.glossary or {}).values():
-            if fixed:
-                output_remainder = output_remainder.replace(fixed, "")
+        output_remainder = " ".join(_residual_kana_parts(request, translation)[::2])
         kana_count = len(re.findall(r"[\u3041-\u3096]", output_remainder))
         if kana_count >= 3 and kana_count / max(1, len(output_remainder.strip())) >= 0.25:
             issues.append(ValidationIssue("target_language_mismatch"))
@@ -721,7 +737,13 @@ def validate_translation(request: TranslationRequest, translation: str,
         if not any(issue.code == "context_echo_rejected" for issue in issues):
             issues.append(ValidationIssue("context_echo_rejected"))
     glossary = request.glossary or {}
-    targets = _matching_glossary(request.source_text, glossary, len(glossary)).values()
+    if request.mt3_context_terms is not None:
+        # Already selected against source spans. Apply the same script and width
+        # normalization as audit, without adding history-only terms.
+        normalized = _normalize_glossary_text(translation)
+        targets = [t for t in glossary.values() if t and _normalize_glossary_text(t) not in normalized]
+    else:
+        targets = _matching_glossary(request.source_text, glossary, len(glossary)).values()
     if any(target not in translation for target in targets if target):
         issues.append(ValidationIssue("fixed_term_missing"))
         if shadow_events is not None:

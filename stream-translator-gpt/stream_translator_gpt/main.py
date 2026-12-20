@@ -600,6 +600,7 @@ def cli():
         type=int,
         default=128,
         help='Maximum generated tokens for each subtitle translation.')
+    parser.add_argument('--hy_mt2_native_mt3', action='store_true')
     parser.add_argument('--hy_mt2_optimizer_enabled', action='store_true')
     parser.add_argument('--hy_mt2_context_window', type=int, default=3)
     parser.add_argument('--hy_mt2_max_context_chars', type=int, default=1000)

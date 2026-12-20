@@ -42,7 +42,9 @@ class TranslationGlossaryAuditor:
         audit_log_path: str | Path | None = None,
         issues_path: str | Path | None = None,
         normalize_output=None,
+        term_index=None,
     ) -> None:
+        self.term_index = term_index
         self.normalize_output = normalize_output or (lambda text: text)
         self.enabled = bool(enabled and glossary)
         self.glossary = {
@@ -96,7 +98,12 @@ class TranslationGlossaryAuditor:
         timestamp = datetime.now(timezone.utc).isoformat()
 
         with self._lock:
-            for source_term, expected in self.glossary.items():
+            terms = self.glossary
+            if self.term_index is not None:
+                request = getattr(task, "_family_request", None)
+                terms = (request.glossary if request is not None else
+                         self.term_index.match(source_text, len(self.glossary)))
+            for source_term, expected in terms.items():
                 normalized_source = _normalize(source_term)
                 if not normalized_source or normalized_source not in normalized_source_text:
                     continue

@@ -21,21 +21,26 @@ def strip_unknown_token(text: object) -> str:
     return re.sub(r"<unk>", "", str(text or ""), flags=re.IGNORECASE).strip()
 
 _TRADITIONAL_CHINESE = {
-    "zh-tw", "zh-hant", "traditional chinese", "繁體中文", "繁体中文",
+    "zh-tw", "zh-hant", "zh-tr", "traditional-chinese", "正體中文", "繁中", "繁體中文", "繁体中文",
 }
 _SIMPLIFIED_CHINESE = {
-    "zh-cn", "zh-hans", "simplified chinese", "簡體中文", "简体中文",
+    "zh-cn", "zh-hans", "simplified-chinese", "簡體中文", "简体中文",
 }
+
+
+def normalize_language_tag(language: str | None) -> str:
+    return re.sub(r"[\s_-]+", "-", str(language or "").strip().casefold())
 
 
 def is_traditional_chinese_target(language: str | None) -> bool:
     """Recognize Traditional Chinese names and regional/script tags."""
-    language = str(language or "").strip().lower().replace("_", "-")
+    language = normalize_language_tag(language)
     return (
         language in _TRADITIONAL_CHINESE
         or language.startswith(("zh-hant", "zh-tw", "zh-hk", "zh-mo"))
         or "hant" in language.split("-")
-        or "traditional chinese" in language
+        or language.startswith("zh-tr-")
+        or "traditional-chinese" in language
         or "繁體" in language or "繁体" in language
     )
 
@@ -69,7 +74,7 @@ def normalize_chinese_script(text: object, output_language: str | None) -> str:
     """Deterministically enforce the Chinese script selected for ASR output."""
     normalized = str(text or "").strip()
 
-    language = str(output_language or "").strip().lower().replace("_", "-")
+    language = normalize_language_tag(output_language)
     if is_traditional_chinese_target(language):
         return _opencc("s2twp").convert(normalized)
     if language in _SIMPLIFIED_CHINESE:
@@ -80,7 +85,7 @@ def normalize_chinese_script(text: object, output_language: str | None) -> str:
 def normalize_translation_script(text: object, output_language: str | None) -> str:
     """Enforce Chinese script without localizing translation vocabulary."""
     normalized = str(text or "").strip()
-    language = str(output_language or "").strip().lower().replace("_", "-")
+    language = normalize_language_tag(output_language)
     if is_traditional_chinese_target(language):
         converted = _opencc("s2tw").convert(normalized)
         if len(converted) != len(normalized):

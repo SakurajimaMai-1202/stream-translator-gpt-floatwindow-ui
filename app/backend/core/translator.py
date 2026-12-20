@@ -895,7 +895,7 @@ class TranslationContext:
             'translation_timeout', 'gpt_base_url', 'gemini_base_url', 'processing_proxy',
             'translation_model_family', 'translation_output_format',
             'translation_max_concurrency', 'translation_max_output_tokens',
-            'hy_mt2_optimizer_enabled', 'hy_mt2_context_window',
+            'hy_mt2_native_mt3', 'hy_mt2_optimizer_enabled', 'hy_mt2_context_window',
             'hy_mt2_max_context_chars', 'hy_mt2_max_terms', 'hy_mt2_style', 'hy_mt2_debug',
             'hy_mt2_aliases',
             'hy_mt2_preferences',

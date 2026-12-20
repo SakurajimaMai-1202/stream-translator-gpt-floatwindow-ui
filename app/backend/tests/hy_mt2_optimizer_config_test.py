@@ -3,6 +3,21 @@ import json
 from backend.core.config_manager import ConfigManager
 
 
+def test_mt3_alias_reaches_preview(tmp_path, monkeypatch):
+    from backend.core import model_identity
+    from backend.core.llm_translator import create_family_preview_client
+
+    manager = ConfigManager(tmp_path / "config.yaml")
+    config = manager.get_config()
+    config["translation"].update(backend="llama", gpt_model="localllm", enabled=True)
+    monkeypatch.setattr(model_identity, "detect_served_family", lambda *args: ("hy_mt2", "Hy-MT3-7B"))
+    args = manager.to_main_args(config)
+    assert args["hy_mt2_native_mt3"]
+    client = create_family_preview_client(args, True)
+    assert "【待翻译文本】" in client.prepare_translation_request("こんにちは")[1].user_content
+    client.close()
+
+
 def test_optimizer_aliases_and_options_reach_translator(tmp_path):
     manager = ConfigManager(tmp_path / "config.yaml")
     config = manager.get_config()

@@ -29,7 +29,7 @@ def test_optimizer_aliases_and_options_reach_translator(tmp_path):
         "hy_mt2_context_window": 2,
     })
     config["terminology"].update({
-        "use_terminology_glossary": True,
+        "use_terminology_glossary": True, "active_categories": [],
         "glossary_list": [{"original": "星街すいせい", "translated": "Suisei",
                            "aliases": ["すいちゃん"]}],
     })
@@ -90,7 +90,7 @@ def test_opt_in_glossary_preset_switches_without_replacing_user_terms(tmp_path):
     config = manager.get_config()
     config["translation"].update({"enabled": True, "family_optimizer_auto": False, "hy_mt2_optimizer_enabled": True})
     config["terminology"].update({
-        "use_terminology_glossary": True,
+        "use_terminology_glossary": True, "active_categories": [],
         "glossary_list": [{"original": "ホロメン", "translated": "我的譯法", "aliases": []}],
     })
     assert json.loads(manager.to_main_args(config)["hy_mt2_aliases"]) == {"ホロメン": "我的譯法"}
@@ -113,7 +113,7 @@ def test_glossary_scope_keeps_legacy_global_and_prefers_current_profile(tmp_path
     config = manager.get_config()
     config["translation"].update({"enabled": True, "family_optimizer_auto": False, "hy_mt2_optimizer_enabled": True})
     config["terminology"].update({
-        "use_terminology_glossary": True,
+        "use_terminology_glossary": True, "active_categories": [],
         "glossary_list": [
             {"original": "ホロメン", "translated": "原有全域譯法", "aliases": ["ホロのメンバー"]},
             {"original": "ホロメン", "translated": "情境譯法", "scope": "hololive_vtuber", "aliases": ["ホロのメンバー"]},

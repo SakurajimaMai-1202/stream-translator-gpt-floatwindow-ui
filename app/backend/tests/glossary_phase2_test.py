@@ -17,13 +17,15 @@ def test_hololive_audited_expansion():
     }.items() <= terms.items()
 
     variants = PRESET_ASR_VARIANTS[HOLO]
-    assert len(variants) == 25
+    assert len(variants) == 24
     assert variants.keys() <= terms.keys()
-    assert variants["さくらみこ"] == ["みこさん"]
+    # みこさん / まいくら would rewrite ふみこさん / うまいくらい on any stream.
+    assert "さくらみこ" not in variants
+    assert variants["マイクラ"] == ["マインクラフト"]
     assert variants["すいこパス"] == ["スイコパス", "水子パス"]
     assert variants["0期生"] == ["ゼロ期生", "れいきせい"]
     aliases = [alias for group in variants.values() for alias in group]
-    assert len(aliases) == len(set(aliases)) == 37
+    assert len(aliases) == len(set(aliases)) == 35
     assert terms.keys().isdisjoint(aliases)
     session = session_vocabulary({"terminology": {"active_categories": [HOLO]}})
     for source, group in variants.items():

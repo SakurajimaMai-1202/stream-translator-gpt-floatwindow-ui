@@ -170,7 +170,7 @@ def test_new_installs_ship_general_livestream_terms(tmp_path):
     shutil.copy(example, tmp_path / "config.yaml")
     manager = ConfigManager(tmp_path / "config.yaml")
     config = manager.get_config()
-    assert config["terminology"]["active_categories"] == ["general_chat"]
+    assert config["terminology"]["active_categories"] == ["general_chat", "hololive_vtuber"]
     assert config["transcription"]["asr_corrections_enabled"] is True
     args = manager.to_main_args(config)
     rules = json.loads(args["asr_correction_rules"])

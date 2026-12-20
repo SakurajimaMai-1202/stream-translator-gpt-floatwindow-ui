@@ -171,7 +171,7 @@ translation:
   smart_prompt_enabled: true
 terminology:
   use_terminology_glossary: true
-  active_categories: [general_chat]
+  active_categories: [general_chat, hololive_vtuber]
   builtin_disabled: []
   schema_version: 2
   custom_glossary_scopes: []

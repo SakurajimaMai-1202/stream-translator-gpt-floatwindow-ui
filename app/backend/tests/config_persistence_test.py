@@ -506,6 +506,7 @@ def test_custom_prompt_keeps_enabled_glossary_and_audit_setting(tmp_path):
     })
     config["terminology"].update({
         "use_terminology_glossary": True,
+        "active_categories": [],
         "translation_glossary_audit_enabled": True,
         "glossary_list": [{"original": "スイちゃん", "translated": "Suisei醬"}],
     })
@@ -729,7 +730,7 @@ def test_terminology_v2_defaults_and_alias_persistence(tmp_path):
     manager = ConfigManager(tmp_path / "config.yaml")
     defaults = manager.get_config()["terminology"]
     assert defaults["schema_version"] == 2
-    assert defaults["active_categories"] == []
+    assert defaults["active_categories"] == ["hololive_vtuber"]
     assert defaults["builtin_disabled"] == []
     assert defaults["use_terminology_glossary"] is True
     manager.update_section("terminology", {"glossary_list": [

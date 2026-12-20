@@ -101,7 +101,7 @@ def test_family_auth_header_is_isolated_and_preview_off_switch_has_alias_data(tm
         'index_translate_lm_studio_model': 'Index-Translate-2B',
         'index_translate_lm_studio_api_key': 'test-local-secret',
         'index_translate_optimizer_enabled': False}, 'terminology': {
-        'use_terminology_glossary': True, 'glossary_list': [
+        'use_terminology_glossary': True, 'active_categories': [], 'glossary_list': [
         {'original': 'すいちゃん', 'translated': '小彗', 'aliases': ['すい']} ]}})
     args = api._resolve_preview_args(request)
     assert json.loads(args['index_translate_aliases']) == {'すいちゃん': '小彗', 'すい': '小彗'}

@@ -78,7 +78,7 @@ def test_migration_preserves_explicit_categories_and_reports_changes(tmp_path):
     config["translation"]["translation_glossary_scope"] = "cosplay"
     migrated, changed = manager._migrate_legacy_config(config)
     assert changed is True
-    assert migrated["terminology"]["active_categories"] == []
+    assert migrated["terminology"]["active_categories"] == ["hololive_vtuber"]
     assert manager._migrate_legacy_config(migrated)[1] is False
 
 

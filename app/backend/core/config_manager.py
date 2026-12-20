@@ -443,7 +443,8 @@ class ConfigManager:
         },
         'terminology': {
             'use_terminology_glossary': True,
-            'active_categories': [],
+            # New installs start with the built-in Hololive／VTuber terms on.
+            'active_categories': ['hololive_vtuber'],
             'builtin_disabled': [],
             'schema_version': 2,
             'translation_glossary_audit_enabled': False,

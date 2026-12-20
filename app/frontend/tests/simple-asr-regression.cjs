@@ -90,7 +90,7 @@ assert.equal(stale.nemo_asr_model, haas);
 assert.equal(stale.language, 'en');
 const qwen06 = 'Qwen/Qwen3-ASR-0.6B';
 
-assert.equal(simpleAsrModel('ja'), cohere2b);
+assert.equal(simpleAsrModel('ja'), haas);
 assert.equal(simpleAsrModel('ko'), cohere2b);
 assert.equal(simpleAsrModel('zh'), 'iic/SenseVoiceSmall');
 assert.equal(simpleAsrModel('zh-tw'), 'iic/SenseVoiceSmall');

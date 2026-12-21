@@ -516,6 +516,8 @@ class ConfigManager:
             },
             'blur_enabled': False,
             'bg_opacity': 75,
+            'active_session_preset': '',
+            'session_presets': [],
             'windows': {
                 'home': {'x': 100, 'y': 100, 'width': 600, 'height': 500, 'visible': True},
                 'main_window': {'width': 1287, 'height': 917},

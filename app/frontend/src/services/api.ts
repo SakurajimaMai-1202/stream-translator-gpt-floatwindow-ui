@@ -258,8 +258,66 @@ export const configApi = {
 
   invalidateCache(): void {
     cachedConfig = null;
+  },
+
+  async getSessionPresets(): Promise<{ active_session_preset: string; presets: SessionPreset[] }> {
+    const response = await axios.get(`${API_BASE}/config/session-presets`);
+    return {
+      active_session_preset: response.data?.active_session_preset || '',
+      presets: Array.isArray(response.data?.presets) ? response.data.presets : [],
+    };
+  },
+
+  async saveSessionPreset(payload: { name: string; description?: string; id?: string }): Promise<{ preset: SessionPreset; active_session_preset: string; presets: SessionPreset[] }> {
+    const response = await axios.post(`${API_BASE}/config/session-presets`, payload);
+    return {
+      preset: response.data.preset,
+      active_session_preset: response.data?.active_session_preset || '',
+      presets: Array.isArray(response.data?.presets) ? response.data.presets : [],
+    };
+  },
+
+  async deleteSessionPreset(presetId: string): Promise<{ active_session_preset: string; presets: SessionPreset[] }> {
+    const response = await axios.delete(`${API_BASE}/config/session-presets/${encodeURIComponent(presetId)}`);
+    return {
+      active_session_preset: response.data?.active_session_preset || '',
+      presets: Array.isArray(response.data?.presets) ? response.data.presets : [],
+    };
+  },
+
+  async applySessionPreset(presetId: string): Promise<{ preset: SessionPreset; active_session_preset: string; config: Config }> {
+    const response = await axios.post(`${API_BASE}/config/session-presets/${encodeURIComponent(presetId)}/apply`);
+    const updated = response.data.config as Config;
+    cachedConfig = updated;
+    return {
+      preset: response.data.preset,
+      active_session_preset: response.data?.active_session_preset || presetId,
+      config: updated,
+    };
   }
 };
+
+export interface SessionPreset {
+  id: string;
+  name: string;
+  description?: string;
+  builtin: boolean;
+  settings: {
+    transcription?: { language?: string };
+    translation?: {
+      target_language?: string;
+      provisional_translation_mode?: string;
+      startup_audio_buffer_mode?: string;
+      hy_mt2_style_text?: string;
+      index_translate_style_text?: string;
+    };
+    terminology?: {
+      use_terminology_glossary?: boolean;
+      active_categories?: string[];
+      contextual_disambiguation?: boolean;
+    };
+  };
+}
 
 export const serverApi = {
   async getInfo(): Promise<ServerInfo> {

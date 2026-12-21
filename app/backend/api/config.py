@@ -403,6 +403,156 @@ async def test_connection(request: TestConnectionRequest):
 
 
 
+class SessionPresetCreateRequest(BaseModel):
+    name: str
+    description: str = ""
+    id: str | None = None
+    settings: Dict[str, Any] | None = None
+
+
+@router.get("/session-presets")
+async def get_session_presets():
+    """取得內建與使用者自訂的場次快速設定檔清單"""
+    from backend.core.session_presets import list_all_presets
+
+    config = await asyncio.to_thread(_read_config)
+    ui = config.get("ui", {}) if isinstance(config, dict) else {}
+    return {
+        "success": True,
+        "active_session_preset": str(ui.get("active_session_preset") or ""),
+        "presets": list_all_presets(config),
+    }
+
+
+@router.post("/session-presets")
+async def save_session_preset(request: SessionPresetCreateRequest):
+    """將目前設定（或指定安全欄位）儲存為自訂場次設定檔"""
+    from backend.core.session_presets import (
+        list_all_presets,
+        make_custom_preset,
+        normalize_custom_presets,
+    )
+
+    def _save():
+        manager = get_config_manager()
+        current = manager.get_config()
+        preset = make_custom_preset(
+            request.name,
+            current,
+            description=request.description,
+            preset_id=request.id,
+            settings=request.settings,
+        )
+        ui = current.get("ui", {}) if isinstance(current, dict) else {}
+        existing = normalize_custom_presets(ui.get("session_presets"))
+        replaced = False
+        for idx, item in enumerate(existing):
+            if item["id"] == preset["id"]:
+                existing[idx] = preset
+                replaced = True
+                break
+        if not replaced:
+            existing.append(preset)
+        manager.update_section(
+            "ui",
+            {
+                "session_presets": existing,
+                "active_session_preset": preset["id"],
+            },
+        )
+        updated_ui = manager.get_config().get("ui", {})
+        return preset, updated_ui
+
+    try:
+        preset, updated_ui = await asyncio.to_thread(_save)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    config = await asyncio.to_thread(_read_config)
+    publish_app_event("config_updated", {"sections": {"ui": updated_ui}})
+    return {
+        "success": True,
+        "preset": preset,
+        "active_session_preset": preset["id"],
+        "presets": list_all_presets(config),
+    }
+
+
+@router.delete("/session-presets/{preset_id}")
+async def delete_session_preset(preset_id: str):
+    """刪除使用者自訂場次設定檔（內建不可刪除）"""
+    from backend.core.session_presets import (
+        BUILTIN_PRESET_IDS,
+        list_all_presets,
+        normalize_custom_presets,
+    )
+
+    if preset_id in BUILTIN_PRESET_IDS:
+        raise HTTPException(status_code=400, detail="無法刪除內建場次設定檔")
+
+    def _delete():
+        manager = get_config_manager()
+        current = manager.get_config()
+        ui = current.get("ui", {}) if isinstance(current, dict) else {}
+        existing = normalize_custom_presets(ui.get("session_presets"))
+        remaining = [item for item in existing if item["id"] != preset_id]
+        if len(remaining) == len(existing):
+            return False, "", {}
+        next_active = (
+            "" if str(ui.get("active_session_preset") or "") == preset_id
+            else str(ui.get("active_session_preset") or "")
+        )
+        manager.update_section(
+            "ui",
+            {
+                "session_presets": remaining,
+                "active_session_preset": next_active,
+            },
+        )
+        updated_ui = manager.get_config().get("ui", {})
+        return True, next_active, updated_ui
+
+    found, next_active, updated_ui = await asyncio.to_thread(_delete)
+    if not found:
+        raise HTTPException(status_code=404, detail="找不到指定的場次設定檔")
+    config = await asyncio.to_thread(_read_config)
+    publish_app_event("config_updated", {"sections": {"ui": updated_ui}})
+    return {
+        "success": True,
+        "active_session_preset": next_active,
+        "presets": list_all_presets(config),
+    }
+
+
+@router.post("/session-presets/{preset_id}/apply")
+async def apply_session_preset(preset_id: str):
+    """一鍵套用指定的場次設定檔（僅更新非敏感場次設定）"""
+    from backend.core.session_presets import find_preset, sanitize_preset_settings
+
+    def _apply():
+        manager = get_config_manager()
+        current = manager.get_config()
+        preset = find_preset(current, preset_id)
+        if preset is None:
+            return None, None
+        safe_patch = sanitize_preset_settings(preset.get("settings"))
+        for section, values in safe_patch.items():
+            manager.update_section(section, dict(values))
+        manager.update_section("ui", {"active_session_preset": preset["id"]})
+        return preset, manager.get_config()
+
+    preset, updated_config = await asyncio.to_thread(_apply)
+    if preset is None:
+        raise HTTPException(status_code=404, detail="找不到指定的場次設定檔")
+    masked = mask_secrets(updated_config)
+    publish_app_event("config_updated", {"config": masked})
+    return {
+        "success": True,
+        "preset": preset,
+        "active_session_preset": preset["id"],
+        "config": masked,
+    }
+
+
 # Keep terminology administration under the same app registration/auth as config.
 _config_router = router
 router = APIRouter()

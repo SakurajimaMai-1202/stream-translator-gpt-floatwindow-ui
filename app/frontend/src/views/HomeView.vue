@@ -8,6 +8,7 @@ import HomeConfigWarnings from '../components/home/HomeConfigWarnings.vue';
 import HomeErrorNotice from '../components/home/HomeErrorNotice.vue';
 import HomeStatusNotice from '../components/home/HomeStatusNotice.vue';
 import HomeAudioSource from '../components/home/HomeAudioSource.vue';
+import HomeSessionPresets from '../components/home/HomeSessionPresets.vue';
 import HomeLanguageSettings from '../components/home/HomeLanguageSettings.vue';
 import HomeModelDownload from '../components/home/HomeModelDownload.vue';
 import HomeDesktopActions from '../components/home/HomeDesktopActions.vue';
@@ -1440,6 +1441,8 @@ provideHomeContext({
           <div class="fw-panel rounded-2xl border border-white/10 bg-slate-950/90 p-4 shadow-sm sm:p-5">
 
             <HomeAudioSource />
+
+            <HomeSessionPresets />
 
             <HomeLanguageSettings />
 

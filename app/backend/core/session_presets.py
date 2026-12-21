@@ -1,0 +1,219 @@
+"""Channel / session quick-switch presets (built-in + user-defined).
+
+Presets intentionally allowlist only non-secret session settings (language,
+style, terminology categories, provisional/buffer modes) so API keys, cookies,
+and passwords are never stored inside presets.
+"""
+from __future__ import annotations
+
+import copy
+import re
+import time
+from typing import Any
+
+PRESET_ALLOWED_FIELDS: dict[str, tuple[str, ...]] = {
+    "transcription": ("language",),
+    "translation": (
+        "target_language",
+        "provisional_translation_mode",
+        "startup_audio_buffer_mode",
+        "hy_mt2_style_text",
+        "index_translate_style_text",
+    ),
+    "terminology": (
+        "use_terminology_glossary",
+        "active_categories",
+        "contextual_disambiguation",
+    ),
+}
+
+BUILTIN_SESSION_PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "vtuber_chat",
+        "name": "VTuber 雜談",
+        "description": "日→繁中、Hololive 術語、情境消歧、即時原文預覽",
+        "builtin": True,
+        "settings": {
+            "transcription": {"language": "ja"},
+            "translation": {
+                "target_language": "Traditional Chinese",
+                "provisional_translation_mode": "original_preview",
+                "startup_audio_buffer_mode": "low_latency",
+                "hy_mt2_style_text": "自然、簡潔、口語化的台灣繁體中文直播字幕",
+            },
+            "terminology": {
+                "use_terminology_glossary": True,
+                "active_categories": ["general_chat", "hololive_vtuber"],
+                "contextual_disambiguation": True,
+            },
+        },
+    },
+    {
+        "id": "fps_collab",
+        "name": "FPS / 多人聯動",
+        "description": "快速報點口吻、情境術語消歧、低延遲預覽",
+        "builtin": True,
+        "settings": {
+            "transcription": {"language": "ja"},
+            "translation": {
+                "target_language": "Traditional Chinese",
+                "provisional_translation_mode": "original_preview",
+                "startup_audio_buffer_mode": "low_latency",
+                "hy_mt2_style_text": "簡潔俐落的台灣繁體中文遊戲直播字幕，保留報點、方向、數量與語氣，不補完未說出的主詞。",
+            },
+            "terminology": {
+                "use_terminology_glossary": True,
+                "active_categories": ["general_chat", "hololive_vtuber"],
+                "contextual_disambiguation": True,
+            },
+        },
+    },
+    {
+        "id": "singing_stream",
+        "name": "歌枠 / 音樂雜談",
+        "description": "關閉暫譯避免歌詞閃爍，保留 Hololive 術語與情境消歧",
+        "builtin": True,
+        "settings": {
+            "transcription": {"language": "ja"},
+            "translation": {
+                "target_language": "Traditional Chinese",
+                "provisional_translation_mode": "off",
+                "startup_audio_buffer_mode": "off",
+                "hy_mt2_style_text": "自然、簡潔、口語化的台灣繁體中文直播字幕",
+            },
+            "terminology": {
+                "use_terminology_glossary": True,
+                "active_categories": ["general_chat", "hololive_vtuber"],
+                "contextual_disambiguation": True,
+            },
+        },
+    },
+    {
+        "id": "general_video",
+        "name": "一般影片 / 節目",
+        "description": "通用術語、關閉暫譯、完整開頭緩衝不漏句",
+        "builtin": True,
+        "settings": {
+            "transcription": {"language": "ja"},
+            "translation": {
+                "target_language": "Traditional Chinese",
+                "provisional_translation_mode": "off",
+                "startup_audio_buffer_mode": "full_capture",
+                "hy_mt2_style_text": "使用自然、簡潔的台灣繁體中文直播字幕；保留原文語氣，不要補充原文沒有的資訊；只輸出譯文。",
+            },
+            "terminology": {
+                "use_terminology_glossary": True,
+                "active_categories": ["general_chat"],
+                "contextual_disambiguation": False,
+            },
+        },
+    },
+)
+
+BUILTIN_PRESET_IDS = frozenset(item["id"] for item in BUILTIN_SESSION_PRESETS)
+_ID_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+
+
+def sanitize_preset_settings(raw_settings: Any) -> dict[str, dict[str, Any]]:
+    """Keep only allowlisted non-secret session fields."""
+    if not isinstance(raw_settings, dict):
+        return {}
+    cleaned: dict[str, dict[str, Any]] = {}
+    for section, allowed_keys in PRESET_ALLOWED_FIELDS.items():
+        source = raw_settings.get(section)
+        if not isinstance(source, dict):
+            continue
+        section_out: dict[str, Any] = {}
+        for key in allowed_keys:
+            if key not in source:
+                continue
+            value = source[key]
+            if key == "active_categories":
+                if isinstance(value, list):
+                    section_out[key] = [str(item).strip() for item in value if str(item).strip()]
+            elif key in ("use_terminology_glossary", "contextual_disambiguation"):
+                section_out[key] = bool(value)
+            elif value is not None:
+                section_out[key] = str(value).strip()
+        if section_out:
+            cleaned[section] = section_out
+    return cleaned
+
+
+def snapshot_current_session_settings(config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Extract a safe preset snapshot from the current saved config."""
+    return sanitize_preset_settings(config)
+
+
+def normalize_custom_presets(raw_list: Any) -> list[dict[str, Any]]:
+    """Normalize persisted custom presets from config.ui.session_presets."""
+    if not isinstance(raw_list, list):
+        return []
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set(BUILTIN_PRESET_IDS)
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        raw_id = str(item.get("id") or "").strip()
+        preset_id = _ID_SAFE_RE.sub("_", raw_id).strip("_")
+        if not preset_id or preset_id in seen:
+            continue
+        seen.add(preset_id)
+        result.append({
+            "id": preset_id,
+            "name": name[:40],
+            "description": str(item.get("description") or "").strip()[:120],
+            "builtin": False,
+            "settings": sanitize_preset_settings(item.get("settings")),
+        })
+    return result
+
+
+def list_all_presets(config: dict[str, Any]) -> list[dict[str, Any]]:
+    ui = config.get("ui") if isinstance(config, dict) else {}
+    custom = normalize_custom_presets((ui or {}).get("session_presets"))
+    return [copy.deepcopy(item) for item in BUILTIN_SESSION_PRESETS] + custom
+
+
+def find_preset(config: dict[str, Any], preset_id: str) -> dict[str, Any] | None:
+    target = str(preset_id or "").strip()
+    if not target:
+        return None
+    for preset in list_all_presets(config):
+        if preset["id"] == target:
+            return preset
+    return None
+
+
+def make_custom_preset(
+    name: str,
+    config: dict[str, Any],
+    *,
+    description: str = "",
+    preset_id: str | None = None,
+    settings: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    clean_name = str(name or "").strip()
+    if not clean_name:
+        raise ValueError("場次名稱不可為空白")
+    if preset_id:
+        clean_id = _ID_SAFE_RE.sub("_", str(preset_id).strip()).strip("_")
+        if not clean_id or clean_id in BUILTIN_PRESET_IDS:
+            raise ValueError("不可覆蓋內建場次設定檔")
+    else:
+        clean_id = f"custom_{int(time.time() * 1000)}"
+    preset_settings = (
+        sanitize_preset_settings(settings)
+        if settings is not None
+        else snapshot_current_session_settings(config)
+    )
+    return {
+        "id": clean_id,
+        "name": clean_name[:40],
+        "description": str(description or "").strip()[:120],
+        "builtin": False,
+        "settings": preset_settings,
+    }

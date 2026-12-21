@@ -241,6 +241,8 @@ ui:
     custom: rgba(0, 0, 0, 1)
   blur_enabled: false
   bg_opacity: 75
+  active_session_preset: ''
+  session_presets: []
   windows:
     home:
       x: 100

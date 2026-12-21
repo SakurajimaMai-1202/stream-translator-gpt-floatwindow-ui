@@ -137,11 +137,20 @@ def term_candidates_path():
     return (Path(log_dir).expanduser() if log_dir else resolve_log_dir()) / "glossary_term_candidates.json"
 
 
+def _candidate_stopwords():
+    try:
+        from stream_translator_gpt.glossary_optimizer import _KATAKANA_STOPWORDS, _ENGLISH_STOPWORDS
+        return {_normalize(w) for w in _KATAKANA_STOPWORDS} | {_normalize(w) for w in _ENGLISH_STOPWORDS}
+    except Exception:
+        return set()
+
+
 def read_term_candidates():
     from backend.core.hy_mt2_glossary_presets import PRESETS
     config = _read_config()
     terminology = config.get("terminology") or {}
     ignored = {_normalize(item) for item in _list(terminology.get("ignored_term_candidates")) if isinstance(item, str) and item.strip()}
+    stopwords = _candidate_stopwords()
     known = set()
     for row in _list(terminology.get("glossary_list")):
         if isinstance(row, dict):
@@ -164,7 +173,7 @@ def read_term_candidates():
         except (TypeError, ValueError):
             continue
         norm = _normalize(term)
-        if count < 2 or not norm or norm in known or norm in ignored:
+        if count < 3 or not norm or norm in known or norm in ignored or norm in stopwords:
             continue
         examples = [
             {"source": str(ex.get("source") or ""), "translated": str(ex.get("translated") or "")}
@@ -178,7 +187,7 @@ def read_term_candidates():
             "last_seen": str(record.get("last_seen") or ""),
         })
     candidates.sort(key=lambda row: (row["count"], row["last_seen"]), reverse=True)
-    return {"updated_at": payload.get("updated_at"), "candidates": candidates[:30]}
+    return {"updated_at": payload.get("updated_at"), "candidates": candidates[:15]}
 
 
 @router.get("/term-candidates")

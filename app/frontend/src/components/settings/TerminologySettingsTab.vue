@@ -18,8 +18,12 @@ interface TermCandidateItem {
 }
 const termCandidates = ref<TermCandidateItem[]>([]);
 const termCandidatesExpanded = ref(false);
+const termCandidatesShowAll = ref(false);
 const termCandidatesBusy = ref(false);
 const candidateTranslations = reactive<Record<string, string>>({});
+const visibleTermCandidates = computed(() =>
+  termCandidatesShowAll.value ? termCandidates.value : termCandidates.value.slice(0, 5)
+);
 
 async function refreshTermCandidates() {
   try {
@@ -203,20 +207,28 @@ const asrPromptSupport = computed(() => {
     <section v-if="termCandidates.length" class="commercial-panel term-panel suggestion-panel">
       <button type="button" class="suggestion-heading" :aria-expanded="termCandidatesExpanded" aria-controls="term-candidate-content" @click="termCandidatesExpanded = !termCandidatesExpanded">{{ termCandidatesExpanded ? '▾' : '▸' }} 本場新詞建議（{{ termCandidates.length }}）</button>
       <div v-if="termCandidatesExpanded" id="term-candidate-content" class="suggestion-content">
-        <p class="field-hint">直播中重複出現但尚未收錄的專有名詞，確認後才會加入術語表。</p>
-        <article v-for="item in termCandidates" :key="item.term" class="suggestion-row">
+        <p class="field-hint">直播中重複出現（3 次以上）但尚未收錄的專有名詞，可對照原文與目前譯文決定是否固定譯法。</p>
+        <article v-for="item in visibleTermCandidates" :key="item.term" class="suggestion-row">
           <div class="term-wrap">
             <strong>{{ item.term }}</strong>
-            <span>{{ item.count }} 次</span>
+            <span>出現 {{ item.count }} 次</span>
           </div>
-          <p v-for="(example, idx) in item.examples.slice(0, 2)" :key="idx" class="suggestion-example">{{ example.source }}<template v-if="example.translated"> → {{ example.translated }}</template></p>
+          <div v-for="(example, idx) in item.examples.slice(0, 2)" :key="idx" class="suggestion-example">
+            <div>原文：<template v-for="(part, partIndex) in exampleParts(example.source, item.term)" :key="partIndex"><mark v-if="part.highlight">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></div>
+            <div v-if="example.translated">目前譯文：{{ example.translated }}</div>
+          </div>
           <div class="term-wrap">
-            <input v-model="candidateTranslations[item.term]" type="text" placeholder="譯文（可留空保留原詞）" aria-label="建議新詞譯文" />
+            <input v-model="candidateTranslations[item.term]" type="text" placeholder="輸入固定譯法（例：深淵傳奇）" aria-label="建議新詞譯文" />
             <button type="button" :disabled="termCandidatesBusy" @click="acceptTermCandidate(item)">加入術語表</button>
             <button type="button" :disabled="termCandidatesBusy" @click="ignoreTermCandidate(item)">忽略</button>
           </div>
         </article>
-        <button type="button" :disabled="termCandidatesBusy" @click="clearTermCandidates">清除全部新詞建議</button>
+        <div class="term-wrap">
+          <button v-if="termCandidates.length > 5" type="button" @click="termCandidatesShowAll = !termCandidatesShowAll">
+            {{ termCandidatesShowAll ? '收合清單' : `顯示全部（${termCandidates.length}）` }}
+          </button>
+          <button type="button" :disabled="termCandidatesBusy" @click="clearTermCandidates">清除全部新詞建議</button>
+        </div>
       </div>
     </section>
     <p v-if="removedGlossaryTerm" role="status">已刪除「{{ removedGlossaryTerm.term.original }}」 <button type="button" @click="undoRemovedGlossaryTerm">復原</button></p>

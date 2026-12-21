@@ -74,7 +74,8 @@ def create_provisional_controller(options, translator, emit_fn, *, primary_queue
             return None
 
         def translate_fn(text):
-            return translator.llm_client.translate_preview(text)["translation"]
+            result = translator.llm_client.translate_preview(text)
+            return str((result or {}).get("translation") or "").strip()
 
     def is_primary_busy():
         return bool(getattr(translator, "_in_flight", None)) or (
@@ -476,7 +477,7 @@ def run_inprocess_pipeline(url: str,
             options, translator, emit_subtitle_event, primary_queue=segmenter_to_translator_queue)
         if provisional is not None:
             segmenter.on_provisional_candidate = provisional.submit
-            segmenter.on_segment_finalized = provisional.mark_finalized
+            exporter.on_segment_finalized = provisional.mark_finalized
             provisional.start()
         report_startup(options, transcriber, slicer, segmenter, translator, exporter, timings)
         if buffered_queue is None:

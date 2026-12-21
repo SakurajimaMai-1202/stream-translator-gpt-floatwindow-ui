@@ -326,6 +326,15 @@ class SubtitleSegmenter(LoopWorkerBase):
                     pending = None
                     continue
 
+                if self.on_provisional_candidate is not None:
+                    if pending.segment_id is None:
+                        self._provisional_seq += 1
+                        pending.segment_id = self._provisional_seq
+                    try:
+                        self.on_provisional_candidate(pending.segment_id, pending.transcript)
+                    except Exception:
+                        pass
+
                 remaining = max(0.0, self.assembler_wait_seconds -
                                 (time.perf_counter() - pending.latency_trace.assembler_received_at))
                 # Check completed results last so an ASR handoff cannot hide a merge.
@@ -335,16 +344,6 @@ class SubtitleSegmenter(LoopWorkerBase):
                     self._emit(pending, output_queue, 'idle')
                     pending = None
                     continue
-                if remaining > 0 and self.on_provisional_candidate is not None:
-                    if pending.segment_id is None:
-                        self._provisional_seq += 1
-                        pending.segment_id = self._provisional_seq
-                    try:
-                        self.on_provisional_candidate(pending.segment_id, pending.transcript)
-                    except Exception:
-                        pass
-                    remaining = max(0.0, self.assembler_wait_seconds -
-                                    (time.perf_counter() - pending.latency_trace.assembler_received_at))
                 wait_started = time.perf_counter()
                 try:
                     task = input_queue.get(timeout=remaining)

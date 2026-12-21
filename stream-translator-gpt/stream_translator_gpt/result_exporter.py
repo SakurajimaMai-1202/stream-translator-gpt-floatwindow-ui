@@ -113,6 +113,7 @@ class ResultExporter(LoopWorkerBase):
         self.gui_callback = gui_callback  # GUI 回呼函式
         self.require_translation = require_translation
         self.emit_json_events = emit_json_events
+        self.on_segment_finalized = None
         self.latency_window = LatencyWindow(maxlen=50)
 
         if subtitle_share_push_url and self.subtitle_share_push_url != subtitle_share_push_url:
@@ -342,6 +343,11 @@ class ResultExporter(LoopWorkerBase):
                     subtitle_event_data["translation_status"] = "timeout"
                 elif task.translation_failed:
                     subtitle_event_data["translation_status"] = "failed"
+            if self.on_segment_finalized is not None and task.segment_id is not None:
+                try:
+                    self.on_segment_finalized(task.segment_id)
+                except Exception:
+                    pass
             if self.emit_json_events:
                 emit_subtitle_event(subtitle_event_data)
 

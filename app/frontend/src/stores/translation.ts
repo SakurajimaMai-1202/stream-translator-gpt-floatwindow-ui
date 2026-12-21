@@ -18,6 +18,9 @@ export interface HomeInputState {
 export interface SubtitleLine {
   id: string;
   segment_id?: number | string;
+  session_id?: string;
+  revision?: number;
+  state?: 'provisional' | 'final' | 'cancelled';
   original: string;
   translated: string;
   timestamp: number; // 前端接收時間
@@ -453,11 +456,58 @@ export const useTranslationStore = defineStore('translation', () => {
           }
         }
 
+        const incomingState =
+          data.state === 'provisional' || data.state === 'final' || data.state === 'cancelled'
+            ? data.state
+            : undefined;
+        const incomingRevision =
+          typeof data.revision === 'number' && Number.isFinite(data.revision)
+            ? data.revision
+            : undefined;
+        const incomingSessionId =
+          typeof data.session_id === 'string' && data.session_id
+            ? data.session_id
+            : undefined;
+
+        if (incomingState === 'cancelled') {
+          if (existingIdx !== -1) {
+            const existing = subtitles.value[existingIdx];
+            const revOk =
+              existing.revision === undefined ||
+              incomingRevision === undefined ||
+              incomingRevision >= existing.revision;
+            if (existing.state === 'provisional' && revOk) {
+              subtitles.value.splice(existingIdx, 1);
+              broadcastSubtitle({
+                ...existing,
+                state: 'cancelled',
+                revision: incomingRevision ?? existing.revision,
+                session_id: incomingSessionId ?? existing.session_id,
+              });
+            }
+          }
+          return;
+        }
+
         if (existingIdx !== -1) {
+          const existing = subtitles.value[existingIdx];
+          if (existing.state === 'final' && incomingState === 'provisional') {
+            return;
+          }
+          if (
+            existing.revision !== undefined &&
+            incomingRevision !== undefined &&
+            incomingRevision < existing.revision
+          ) {
+            return;
+          }
           // 直接更新該筆（原文或翻譯擴充）
           (subtitles.value[existingIdx] as any).original = data.original || '';
           (subtitles.value[existingIdx] as any).translated = data.translated || '';
           (subtitles.value[existingIdx] as any).segment_id = data.segment_id ?? (subtitles.value[existingIdx] as any).segment_id;
+          (subtitles.value[existingIdx] as any).session_id = incomingSessionId ?? existing.session_id;
+          (subtitles.value[existingIdx] as any).revision = incomingRevision ?? existing.revision;
+          (subtitles.value[existingIdx] as any).state = incomingState ?? existing.state;
           (subtitles.value[existingIdx] as any).backend_timestamp = backendTs || (subtitles.value[existingIdx] as any).backend_timestamp;
           (subtitles.value[existingIdx] as any).asr_latency_ms = data.asr_latency_ms ?? null;
           (subtitles.value[existingIdx] as any).llm_latency_ms = data.llm_latency_ms ?? null;
@@ -478,6 +528,9 @@ export const useTranslationStore = defineStore('translation', () => {
           const newSubtitle: SubtitleLine = {
             id: `${Date.now()}-${Math.random()}`,
             segment_id: data.segment_id,
+            session_id: incomingSessionId,
+            revision: incomingRevision,
+            state: incomingState,
             original: data.original || '',
             translated: data.translated || '',
             timestamp: Date.now(),

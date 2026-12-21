@@ -50,6 +50,7 @@ const { subtitles, status, statusText, typingItemIds, hasPendingText, connect, d
   transport: 'sse', maxItems: () => maxItems.value, typingEffect,
   queueLatency: false, trimBeforeTyping: true, scrollDuringTyping: false,
   shouldScroll: () => isAutoScroll.value, scrollToBottom,
+  retention: { minHoldMs: 800, maxHoldMs: 1500, respectSingleLine: true },
 });
 
 let wakeLock: WakeLockSentinel | null = null;

@@ -201,6 +201,8 @@ const asrPromptSupport = computed(() => {
         <label><input v-model="localConfig.transcription.asr_correction_log_enabled" type="checkbox" />記錄修正 log</label>
         <label><input v-model="localConfig.transcription.asr_correction_learning_enabled" type="checkbox" />收集未命中詞</label>
         <label><input v-model="localConfig.terminology.translation_glossary_audit_enabled" type="checkbox" />記錄術語遵循狀況</label>
+        <label><input v-model="localConfig.terminology.contextual_disambiguation" type="checkbox" />情境式術語消歧（實驗）</label>
+        <p>依最近的日文對話自動辨識遊戲或直播情境（FPS、RPG、VTuber），改善多義詞的翻譯（如 ピーク→探頭、チーム→小隊）。個人詞庫永遠優先，僅適用於 Hy-MT / Index 翻譯最佳化路徑。</p>
       </div>
     </details>
   </div>

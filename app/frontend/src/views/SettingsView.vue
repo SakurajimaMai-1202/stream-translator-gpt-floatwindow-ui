@@ -252,6 +252,7 @@ const localConfig = ref<any>({
   terminology: {
     use_terminology_glossary: true,
     translation_glossary_audit_enabled: false,
+    contextual_disambiguation: true,
     glossary: '',
     glossary_list: [],
     custom_glossary_scopes: [],

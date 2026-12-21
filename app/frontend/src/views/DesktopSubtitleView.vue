@@ -56,6 +56,7 @@ const { subtitles, status, statusText, typingItemIds, hasPendingText, connect, d
   transport: 'sse', maxItems: () => maxItems.value, typingEffect,
   queueLatency: true, trimBeforeTyping: false, scrollDuringTyping: true,
   shouldScroll: () => isAutoScroll.value, scrollToBottom,
+  retention: { minHoldMs: 800, maxHoldMs: 1500, respectSingleLine: true },
 });
 
 function saveSettings() {

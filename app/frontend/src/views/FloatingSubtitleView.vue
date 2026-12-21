@@ -50,6 +50,7 @@ const { subtitles: subtitleHistory, typingItemIds, connect: initSubtitleChannel,
   transport: 'broadcast', maxItems: () => 50, queueLatency: true, typingEffect,
   trimAll: true, scrollOnReplacement: true, scrollDuringTyping: true,
   shouldScroll: () => autoScroll.value && !isUserScrolling.value, scrollToBottom,
+  retention: { minHoldMs: 800, maxHoldMs: 1500, respectSingleLine: true },
 });
 
 const scrollContainer = ref<HTMLElement | null>(null);

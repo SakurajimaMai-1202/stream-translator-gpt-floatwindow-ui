@@ -192,14 +192,14 @@ onUnmounted(() => {
           v-for="(sub, idx) in subtitles"
           :key="sub.id"
           class="subtitle-item"
-          :class="{ latest: idx === subtitles.length - 1 }"
+          :class="{ latest: idx === subtitles.length - 1, 'is-provisional': sub.state === 'provisional' }"
         >
           <!-- 原文：正在打字時顯示游標（原文未打完） -->
           <div
             v-if="showOriginal && sub.original"
             class="sub-original"
             :style="{ fontSize: fontSize + 'px' }"
-          >{{ sub.displayOriginal }}<span
+          ><span v-if="sub.state === 'provisional'" class="provisional-badge">暫</span>{{ sub.displayOriginal }}<span
               v-if="typingItemIds.includes(sub.id) && hasPendingText(sub.displayOriginal, sub.original)"
               class="typing-cursor"
             >|</span></div>
@@ -604,5 +604,8 @@ onUnmounted(() => {
 :is(.settings-btn,.theme-btn,.panel-close):active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .status-dot, .spinner { animation: none !important; } .settings-btn,.theme-btn,.panel-close { transition: none; transform: none; } }
 @media (prefers-reduced-transparency: reduce) { .settings-panel { backdrop-filter: none; background: var(--bg); } }
+
+.is-provisional { opacity: 0.72; font-style: italic; }
+.provisional-badge { display: inline-block; font-style: normal; font-size: 0.65em; line-height: 1.2; padding: 0.05em 0.35em; margin-right: 0.35em; border-radius: 4px; background: rgba(251, 191, 36, 0.24); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.5); vertical-align: middle; }
 
 </style>

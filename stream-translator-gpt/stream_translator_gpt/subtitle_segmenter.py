@@ -315,6 +315,15 @@ class SubtitleSegmenter(LoopWorkerBase):
                     if pending is None:
                         continue
 
+                if self.on_provisional_candidate is not None:
+                    if pending.segment_id is None:
+                        self._provisional_seq += 1
+                        pending.segment_id = self._provisional_seq
+                    try:
+                        self.on_provisional_candidate(pending.segment_id, pending.transcript)
+                    except Exception:
+                        pass
+
                 if not self.assembler_enabled or self._is_task_complete(pending):
                     self._emit(pending, output_queue, 'complete' if self.assembler_enabled else 'disabled')
                     pending = None
@@ -325,15 +334,6 @@ class SubtitleSegmenter(LoopWorkerBase):
                     self._emit(pending, output_queue, 'max_span')
                     pending = None
                     continue
-
-                if self.on_provisional_candidate is not None:
-                    if pending.segment_id is None:
-                        self._provisional_seq += 1
-                        pending.segment_id = self._provisional_seq
-                    try:
-                        self.on_provisional_candidate(pending.segment_id, pending.transcript)
-                    except Exception:
-                        pass
 
                 remaining = max(0.0, self.assembler_wait_seconds -
                                 (time.perf_counter() - pending.latency_trace.assembler_received_at))

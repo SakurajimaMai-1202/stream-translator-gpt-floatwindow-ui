@@ -224,12 +224,12 @@ function latencyLabel(sub: DesktopSubtitle): string {
             v-for="(sub, idx) in subtitles"
             :key="sub.id"
             class="subtitle-card"
-            :class="{ latest: idx === subtitles.length - 1 }"
+            :class="{ latest: idx === subtitles.length - 1, 'is-provisional': sub.state === 'provisional' }"
           >
             <div v-if="showOriginal && sub.original"
               class="sub-line original"
               :style="{ '--subtitle-font-size': fontSize + 'px' }">
-              {{ sub.displayOriginal }}<span
+              <span v-if="sub.state === 'provisional'" class="provisional-badge">暫</span>{{ sub.displayOriginal }}<span
                 v-if="typingItemIds.includes(sub.id) && hasPendingText(sub.displayOriginal, sub.original)"
                 class="typing-cursor">|</span>
             </div>
@@ -793,5 +793,8 @@ function latencyLabel(sub: DesktopSubtitle): string {
 @media (max-width: 520px) { .top-bar { gap: .5rem; padding-inline: .75rem; } .brand-name { display: none; } .toolbar { gap: .25rem; } }
 @media (prefers-reduced-motion: reduce) { .status-indicator .dot, .spinner { animation: none !important; } .icon-btn,.close-btn,.layout-btn { transition: none; transform: none; } }
 @media (prefers-reduced-transparency: reduce) { .settings-aside { backdrop-filter: none; background: var(--bg); } }
+
+.is-provisional { opacity: 0.72; font-style: italic; }
+.provisional-badge { display: inline-block; font-style: normal; font-size: 0.65em; line-height: 1.2; padding: 0.05em 0.35em; margin-right: 0.35em; border-radius: 4px; background: rgba(251, 191, 36, 0.24); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.5); vertical-align: middle; }
 
 </style>

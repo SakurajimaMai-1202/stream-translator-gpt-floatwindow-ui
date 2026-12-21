@@ -523,7 +523,7 @@ async function stopTranslation() {
       class="subtitle-scroll-shell absolute left-0 right-0 top-0 bottom-0 px-4 py-2 transition-all duration-300 rounded-lg overflow-y-auto"
     >
       <TransitionGroup name="subtitle-flow" tag="div" class="subtitle-list space-y-3" :class="autoScroll ? 'scroll-smooth' : ''">
-        <div v-for="sub in displaySubtitles" :key="sub.id" class="subtitle-flow-item text-left leading-relaxed">
+        <div v-for="sub in displaySubtitles" :key="sub.id" class="subtitle-flow-item text-left leading-relaxed" :class="{ 'is-provisional': sub.state === 'provisional' }">
           <!-- 時間戳 -->
           <div
             v-if="showTimestamp || (showLatency && latencyParts(sub).length)"
@@ -558,7 +558,7 @@ async function stopTranslation() {
                 textShadow: '2px 2px 4px rgba(0,0,0,0.9)',
                 transition: 'color 0.3s ease'
               }"
-            >{{ sub.displayOriginal }}<span
+            ><span v-if="sub.state === 'provisional'" class="provisional-badge">暫</span>{{ sub.displayOriginal }}<span
               v-if="typingItemIds.includes(sub.id) && sub.displayOriginal.length < sub.original.length"
               class="typing-cursor"
             >|</span></span>
@@ -910,5 +910,8 @@ async function stopTranslation() {
 :is(.subtitle-floating-controls,.subtitle-settings-panel) button:focus-visible { outline: 2px solid var(--fw-primary, #7297f5); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .typing-cursor { animation: none; } .subtitle-flow-enter-from,.subtitle-flow-leave-to { transform: none; } .subtitle-floating-controls button,.subtitle-settings-panel button { transform: none; transition: none; } }
 @media (prefers-reduced-transparency: reduce) { .subtitle-settings-panel { backdrop-filter: none; } .subtitle-floating-controls button { background: #101a2a; backdrop-filter: none; } }
+
+.is-provisional { opacity: 0.72; font-style: italic; }
+.provisional-badge { display: inline-block; font-style: normal; font-size: 0.65em; line-height: 1.2; padding: 0.05em 0.35em; margin-right: 0.35em; border-radius: 4px; background: rgba(251, 191, 36, 0.24); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.5); vertical-align: middle; }
 
 </style>

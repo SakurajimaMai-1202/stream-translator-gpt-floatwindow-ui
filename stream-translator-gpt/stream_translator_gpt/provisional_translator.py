@@ -48,7 +48,8 @@ class ProvisionalTranslatorController:
     """
 
     def __init__(self, *, mode: ProvisionalMode = "off", session_id: str = "session-1",
-                 translate_fn=None, is_primary_busy=None, emit_fn=None, min_chars: int = 4):
+                 translate_fn=None, is_primary_busy=None, emit_fn=None, min_chars: int = 4,
+                 emit_original_immediately: bool = False):
         if mode not in ("off", "original_preview", "provisional_translate"):
             raise ValueError("Unknown provisional mode: %r" % mode)
         self._mode = mode
@@ -57,6 +58,7 @@ class ProvisionalTranslatorController:
         self._busy = is_primary_busy
         self._emit = emit_fn
         self._min_chars = min_chars
+        self._emit_original_immediately = bool(emit_original_immediately)
         self._cv = threading.Condition()
         self._counts = vars(ProvisionalStats()).copy()
         self._finalized = OrderedDict()
@@ -108,6 +110,10 @@ class ProvisionalTranslatorController:
             if segment_id in self._finalized:
                 self._counts["dropped_stale"] += 1
                 return False
+            if self._mode == "provisional_translate" and self._emit_original_immediately:
+                preview = ProvisionalEvent(self._session, segment_id, self._next(segment_id),
+                                           "provisional", text, "")
+                self._deliver(preview)
             if self._blocked():
                 return False
             self._counts["submitted"] += 1

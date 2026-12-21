@@ -85,7 +85,8 @@ def create_provisional_controller(options, translator, emit_fn, *, primary_queue
         emit_fn({**event.to_payload(), "timestamp": f"provisional:{event.segment_id}"})
 
     return ProvisionalTranslatorController(mode=mode, translate_fn=translate_fn,
-                                           is_primary_busy=is_primary_busy, emit_fn=emit)
+                                           is_primary_busy=is_primary_busy, emit_fn=emit,
+                                           emit_original_immediately=True)
 
 
 class PipelineController:

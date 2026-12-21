@@ -16,7 +16,7 @@ from .ja_boundary import decide_japanese_boundary, is_japanese_incomplete_clause
 _SENTENCE_END_RE = re.compile(r"[。！？!?…．.][」』”’）)\]]?$")
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _JAPANESE_RE = re.compile(r'[\u3040-\u30ff]')
-_DEPENDENT_JAPANESE_TAIL_RE = re.compile(r'(なんて|だって|って|[がを])$')
+_DEPENDENT_JAPANESE_TAIL_RE = re.compile(r'(なんて|だって|って|[がをにへ])$')
 
 
 OVERLAP_DEDUP_WINDOW_SECONDS = 1.5

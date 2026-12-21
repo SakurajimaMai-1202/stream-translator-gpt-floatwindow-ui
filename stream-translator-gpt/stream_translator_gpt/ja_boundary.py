@@ -33,12 +33,13 @@ _DEFAULT = BoundaryDecision('DEFAULT', 'no_strong_signal')
 
 
 _TENTATIVE = ('も', 'や', 'とか', 'たり', 'だり', 'ながら', 'を', 'が')
+_COMPLETE_SHORT = frozenset(('こんにちは', 'こんばんは', 'ちょっと', 'もっと', 'ずっと', 'きっと'))
 
 
 def is_japanese_incomplete_clause(text: str) -> bool:
     text = (text or '').strip()
     tail = text.rstrip(_PUNCT).rstrip()
-    if not _KANA.search(tail):
+    if not _KANA.search(tail) or tail in _COMPLETE_SHORT:
         return False
     ending = text[len(tail):]
     if any(mark in ending for mark in _TERMINALS):

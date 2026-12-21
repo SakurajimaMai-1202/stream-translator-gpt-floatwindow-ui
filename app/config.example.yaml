@@ -155,6 +155,8 @@ translation:
   paired_subtitle_mode: true
   deduplicate_asr_overlap: true
   subtitle_assembler_enabled: true
+  provisional_translation_mode: 'off'  # 暫時字幕：off 關閉、original_preview 預覽原文、provisional_translate 預覽譯文
+  startup_audio_buffer_mode: low_latency  # 啟動音訊緩衝：low_latency 低延遲、full_capture 完整擷取、'off' 關閉
   subtitle_assembler_wait_ms: 400
   subtitle_assembler_skip_idle_wait: true
   subtitle_assembler_max_duration: 6.0

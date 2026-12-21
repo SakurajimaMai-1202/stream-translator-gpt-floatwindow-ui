@@ -113,7 +113,12 @@ class SubtitleSegmenter(LoopWorkerBase):
         activity=None,
         assembler_skip_idle_wait: bool = True,
         min_next_audio_ms: float = 450,
+        on_provisional_candidate=None,
+        on_segment_finalized=None,
     ):
+        self.on_provisional_candidate = on_provisional_candidate
+        self.on_segment_finalized = on_segment_finalized
+        self._provisional_seq = 0
         self.activity = activity
         self.assembler_skip_idle_wait = assembler_skip_idle_wait
         self.min_next_audio_ms = min_next_audio_ms
@@ -236,6 +241,11 @@ class SubtitleSegmenter(LoopWorkerBase):
         return not self._complete_without_pair(first)
 
     def _emit(self, task: TranslationTask, output_queue: queue.SimpleQueue[TranslationTask], reason: str = 'complete') -> None:
+        if self.on_segment_finalized is not None and task.segment_id is not None:
+            try:
+                self.on_segment_finalized(task.segment_id)
+            except Exception:
+                pass
         punct_log = ""
         if self.punctuator is not None:
             punct_started_at = time.perf_counter()
@@ -325,6 +335,16 @@ class SubtitleSegmenter(LoopWorkerBase):
                     self._emit(pending, output_queue, 'idle')
                     pending = None
                     continue
+                if remaining > 0 and self.on_provisional_candidate is not None:
+                    if pending.segment_id is None:
+                        self._provisional_seq += 1
+                        pending.segment_id = self._provisional_seq
+                    try:
+                        self.on_provisional_candidate(pending.segment_id, pending.transcript)
+                    except Exception:
+                        pass
+                    remaining = max(0.0, self.assembler_wait_seconds -
+                                    (time.perf_counter() - pending.latency_trace.assembler_received_at))
                 wait_started = time.perf_counter()
                 try:
                     task = input_queue.get(timeout=remaining)

@@ -758,7 +758,8 @@ class TranslationContext:
                 return
             if event.get("type") == "subtitle":
                 try:
-                    skip = self._summary.add(event["data"], defer_skip=True)
+                    if event["data"].get("state") not in ("provisional", "cancelled"):
+                        skip = self._summary.add(event["data"], defer_skip=True)
                 except Exception:
                     logger.debug("Subtitle summary update failed", exc_info=True)
             terminal = event["type"] == "status" and event["data"].get("status") in ("completed", "error")
@@ -909,6 +910,7 @@ class TranslationContext:
             'index_translate_glossary_folder',
             'disable_paired_subtitle_mode', 'translation_provider',
             'disable_asr_overlap_deduplication', 'disable_subtitle_assembler',
+            'provisional_translation_mode', 'startup_audio_buffer_mode',
             'subtitle_assembler_wait_ms', 'subtitle_assembler_max_duration',
             'subtitle_assembler_gap_threshold',
             'ja_punct_enabled', 'ja_punct_model_dir', 'disable_ja_filler_guard', 'asr_no_punctuation',

@@ -318,6 +318,7 @@ class ResultExporter(LoopWorkerBase):
             latency_trace = task.latency_trace.metrics()
             self.latency_window.add(latency_trace)
             subtitle_event_data = {
+                "state": "final",
                 "timestamp": subtitle_timestamp,
                 "original": task.transcript or "",
                 "translated": task.translation or "",

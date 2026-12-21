@@ -10,6 +10,9 @@ from .process_audio_capture import ProcessAudioGetter
 from .audio_slicer import AudioSlicer
 from .audio_preprocessor import build_audio_preprocessor
 from .common import AudioSourceQueue, ApiKeyPool, FRAME_DURATION, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, configure_utf8_stdio
+from .audio_ring_buffer import StartupAudioRingBuffer
+from .common import AUDIO_STREAM_GAP, emit_subtitle_event
+from .provisional_translator import ProvisionalTranslatorController
 from .result_exporter import ResultExporter
 from .ja_punctuator import JA_PUNCT_ENV_VAR, JapanesePunctuator, resolve_ja_punct_model_dir, should_preload_ja_punct
 from .subtitle_segmenter import SubtitleSegmenter, model_emits_punctuation
@@ -22,6 +25,63 @@ PIPELINE_DEFAULTS = {
     "slicing_mode": "omnivad_native", "gemini_model": "gemini-2.5-flash-lite",
     "gpt_model": "gpt-5-nano", "translation_model_family": "auto", "use_json_result": False,
 }
+
+
+class StartupBufferedAudioQueue:
+    def __init__(self, target, mode):
+        self._target = target
+        self._ring = StartupAudioRingBuffer(mode=mode, gap_sentinel=AUDIO_STREAM_GAP)
+        self._lock = threading.Lock()
+        self._buffering = True
+        self._cancelled = False
+
+    def put(self, item, block=True, timeout=None, *, timeline_advance=0.0):
+        with self._lock:
+            if self._cancelled:
+                return
+            if self._buffering:
+                if item is not None:
+                    self._ring.push(item)
+                    return
+                self._flush_locked()
+            return self._target.put(item, block=block, timeout=timeout, timeline_advance=timeline_advance)
+
+    def _flush_locked(self):
+        if self._buffering and not self._cancelled:
+            self._ring.drain_to_queue(self._target)
+            self._buffering = False
+
+    def flush_and_passthrough(self):
+        with self._lock:
+            self._flush_locked()
+
+    def cancel(self):
+        with self._lock:
+            self._cancelled = True
+            self._ring.cancel()
+
+
+def create_provisional_controller(options, translator, emit_fn, *, primary_queue=None):
+    mode = str(options.get("provisional_translation_mode") or "off").strip().lower()
+    if not options.get("emit_json_events") or mode not in ("original_preview", "provisional_translate"):
+        return None
+    translate_fn = None
+    if mode == "provisional_translate":
+        if translator is None:
+            return None
+
+        def translate_fn(text):
+            return translator.llm_client.translate_preview(text)["translation"]
+
+    def is_primary_busy():
+        return bool(getattr(translator, "_in_flight", None)) or (
+            primary_queue is not None and not primary_queue.empty())
+
+    def emit(event):
+        emit_fn({**event.to_payload(), "timestamp": f"provisional:{event.segment_id}"})
+
+    return ProvisionalTranslatorController(mode=mode, translate_fn=translate_fn,
+                                           is_primary_busy=is_primary_busy, emit_fn=emit)
 
 
 class PipelineController:
@@ -350,44 +410,74 @@ def run_inprocess_pipeline(url: str,
         timings[name] = (time.perf_counter() - start) * 1000
         return result
 
-    if transcriber is None:
-        if load_asr is None:
-            raise ValueError("A transcriber or ASR loader is required")
-        transcriber = timed("model", load_asr, options)
+    buffer_mode = str(options.get("startup_audio_buffer_mode") or "off").strip().lower()
+    early_capture = (
+        buffer_mode in ("low_latency", "full_capture") and transcriber is None
+        and load_asr is not None and (options.get("loopback") or
+        url.lower() in ("process_audio", "device", "loopback") or is_url(url))
+    )
+    audio_getter = buffered_queue = provisional = None
+    queues = ()
 
-    getter_to_slicer_queue = AudioSourceQueue()
-    slicer_to_transcriber_queue = ObservableTaskQueue(audio_source=getter_to_slicer_queue)
-    transcriber_to_segmenter_queue = queue.SimpleQueue()
-    segmenter_to_translator_queue = queue.SimpleQueue()
-    translator_to_exporter_queue = queue.SimpleQueue() if options.get("translation_prompt") else segmenter_to_translator_queue
+    def open_source():
+        source = timed("source", create_audio_getter, url, options)
+        if controller is not None:
+            controller.set_audio_getter(source)
+        return source
 
-    backlog_monitors = create_pipeline_backlog_monitors(
-        getter_to_slicer_queue, slicer_to_transcriber_queue,
-        transcriber_to_segmenter_queue, segmenter_to_translator_queue,
-        translator_to_exporter_queue)
-
-    slicer = timed("slicer", create_slicer, options)
-    translator = timed("translator", create_translator, options)
-    # Each invocation owns one source/session; reset before any worker starts.
-    if translator is not None:
-        translator.llm_client.reset_context()
-    segmenter = create_subtitle_segmenter(dict(options, url=url))
-    if hasattr(segmenter, "activity"):
-        segmenter.activity = slicer_to_transcriber_queue
-    # The segmenter decides which ASR results actually enter translation.
-    # Printing earlier leaves untranslated rows behind for discarded overlaps.
-    transcriber.print_result = False
-    exporter = create_exporter(options, subtitle_share_push_url, subtitle_share_token)
-
-    # Open native capture only after the other stages initialize successfully.
-    audio_getter = timed("source", create_audio_getter, url, options)
-    if controller is not None:
-        controller.set_audio_getter(audio_getter)
-
-    workers = PipelineWorkers()
     try:
+        if early_capture:
+            getter_to_slicer_queue = AudioSourceQueue()
+            buffered_queue = StartupBufferedAudioQueue(getter_to_slicer_queue, buffer_mode)
+            audio_getter = open_source()
+            workers = PipelineWorkers()
+            workers.start(audio_getter.loop, output_queue=buffered_queue)
+
+        if transcriber is None:
+            if load_asr is None:
+                raise ValueError("A transcriber or ASR loader is required")
+            transcriber = timed("model", load_asr, options)
+
+        if buffered_queue is None:
+            getter_to_slicer_queue = AudioSourceQueue()
+        slicer_to_transcriber_queue = ObservableTaskQueue(audio_source=getter_to_slicer_queue)
+        transcriber_to_segmenter_queue = queue.SimpleQueue()
+        segmenter_to_translator_queue = queue.SimpleQueue()
+        translator_to_exporter_queue = queue.SimpleQueue() if options.get("translation_prompt") else segmenter_to_translator_queue
+
+        backlog_monitors = create_pipeline_backlog_monitors(
+            getter_to_slicer_queue, slicer_to_transcriber_queue,
+            transcriber_to_segmenter_queue, segmenter_to_translator_queue,
+            translator_to_exporter_queue)
+
+        slicer = timed("slicer", create_slicer, options)
+        translator = timed("translator", create_translator, options)
+        # Each invocation owns one source/session; reset before any worker starts.
+        if translator is not None:
+            translator.llm_client.reset_context()
+        segmenter = create_subtitle_segmenter(dict(options, url=url))
+        if hasattr(segmenter, "activity"):
+            segmenter.activity = slicer_to_transcriber_queue
+        # The segmenter decides which ASR results actually enter translation.
+        # Printing earlier leaves untranslated rows behind for discarded overlaps.
+        transcriber.print_result = False
+        exporter = create_exporter(options, subtitle_share_push_url, subtitle_share_token)
+
+        if buffered_queue is None:
+            audio_getter = open_source()
+            workers = PipelineWorkers()
+        queues = (getter_to_slicer_queue, slicer_to_transcriber_queue,
+                  transcriber_to_segmenter_queue, segmenter_to_translator_queue,
+                  translator_to_exporter_queue)
+        provisional = create_provisional_controller(
+            options, translator, emit_subtitle_event, primary_queue=segmenter_to_translator_queue)
+        if provisional is not None:
+            segmenter.on_provisional_candidate = provisional.submit
+            segmenter.on_segment_finalized = provisional.mark_finalized
+            provisional.start()
         report_startup(options, transcriber, slicer, segmenter, translator, exporter, timings)
-        workers.start(audio_getter.loop, output_queue=getter_to_slicer_queue)
+        if buffered_queue is None:
+            workers.start(audio_getter.loop, output_queue=getter_to_slicer_queue)
         workers.start(slicer.loop, input_queue=getter_to_slicer_queue, output_queue=slicer_to_transcriber_queue)
         workers.start(transcriber.loop,
                             input_queue=slicer_to_transcriber_queue,
@@ -401,6 +491,12 @@ def run_inprocess_pipeline(url: str,
                                 output_queue=translator_to_exporter_queue)
         exporter_thread = workers.start(exporter.loop, input_queue=translator_to_exporter_queue)
 
+        if buffered_queue is not None:
+            if controller is not None and controller.stop_event.is_set():
+                buffered_queue.cancel()
+                getter_to_slicer_queue.put(None)
+            else:
+                buffered_queue.flush_and_passthrough()
         print("__ST_ASR_READY__", flush=True)
         print(f"{INFO}Initialization complete, starting up...", flush=True)
         if on_start:
@@ -415,11 +511,13 @@ def run_inprocess_pipeline(url: str,
             time.sleep(0.2)
         workers.raise_if_failed()
     finally:
+        if buffered_queue is not None:
+            buffered_queue.cancel()
+        if provisional is not None:
+            provisional.stop()
         if hasattr(audio_getter, "stop"):
             audio_getter.stop()
-        for pending in (getter_to_slicer_queue, slicer_to_transcriber_queue,
-                        transcriber_to_segmenter_queue, segmenter_to_translator_queue,
-                        translator_to_exporter_queue):
+        for pending in queues:
             pending.put(None)
     print(f"{INFO}All processing completed, program exits.")
     return 0

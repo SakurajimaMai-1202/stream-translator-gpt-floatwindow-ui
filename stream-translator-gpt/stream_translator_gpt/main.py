@@ -722,6 +722,10 @@ def cli():
                         action='store_true',
                         help='Keep the preloaded ASR model loaded and prompt for the next URL after each task.')
 
+    parser.add_argument('--provisional_translation_mode', default='off',
+                        choices=['off', 'original_preview', 'provisional_translate'])
+    parser.add_argument('--startup_audio_buffer_mode', default='off',
+                        choices=['off', 'low_latency', 'full_capture'])
     args = parser.parse_args().__dict__
     if args['runtime_profile'] == 'cpu':
         args['asr_compute_backend'] = 'cpu'

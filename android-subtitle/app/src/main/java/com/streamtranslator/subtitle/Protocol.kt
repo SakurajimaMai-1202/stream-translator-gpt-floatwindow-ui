@@ -77,10 +77,44 @@ object SubtitleHistory {
         }
         return -1
     }
+    private fun validState(value: Any?): String? =
+        value?.toString()?.takeIf { it == "provisional" || it == "final" || it == "cancelled" }
+
+    private fun validRevision(value: Any?): Double? = when (value) {
+        is Number -> value.toDouble().takeIf { it.isFinite() }
+        is String -> value.toDoubleOrNull()?.takeIf { it.isFinite() }
+        else -> null
+    }
+
     fun merge(lines: List<Subtitle>, incoming: Subtitle, limit: Int = 500): List<Subtitle> {
         val result = lines.toMutableList()
         val index = findIndex(result, incoming)
-        if (index < 0) result.add(incoming.toMap()) else result[index] = result[index] + incoming
+        val existing = if (index >= 0) result[index] else null
+        val incomingState = validState(incoming["state"])
+        val incomingRev = validRevision(incoming["revision"])
+
+        if (incomingState == "cancelled") {
+            if (existing != null && validState(existing["state"]) == "provisional") {
+                val existingRev = validRevision(existing["revision"])
+                if (existingRev == null || incomingRev == null || incomingRev >= existingRev) {
+                    result.removeAt(index)
+                }
+            }
+            return result.takeLast(limit)
+        }
+
+        if (existing != null) {
+            if (validState(existing["state"]) == "final" && incomingState == "provisional") {
+                return result.takeLast(limit)
+            }
+            val existingRev = validRevision(existing["revision"])
+            if (existingRev != null && incomingRev != null && incomingRev < existingRev) {
+                return result.takeLast(limit)
+            }
+            result[index] = existing + incoming
+        } else {
+            result.add(incoming.toMap())
+        }
         return result.takeLast(limit)
     }
 }

@@ -39,7 +39,7 @@ class SubtitleView(context: Context, overlay: Boolean = true) : View(context) {
     private var settings = SubtitleSettings()
     private var rows = emptyList<Subtitle>()
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-    private data class Line(val layout: StaticLayout, val color: Int, val row: Int)
+    private data class Line(val layout: StaticLayout, val color: Int, val row: Int, val provisional: Boolean = false)
     private var lines = emptyList<Line>()
     private var textHeight = 0
     private var oldestAlpha = 1f
@@ -111,21 +111,36 @@ class SubtitleView(context: Context, overlay: Boolean = true) : View(context) {
         layoutKey = key
         val available = (width - inset * 2).coerceAtLeast(1)
         val result = mutableListOf<Line>()
-        fun line(text: String, color: Int, size: Float, row: Int) {
+        fun line(text: String, color: Int, size: Float, row: Int, provisional: Boolean = false) {
             if (text.isBlank()) return
-            paint.textSize = size * scaledDensity
-            val layout = StaticLayout.Builder.obtain(text, 0, text.length, TextPaint(paint), available)
+            val linePaint = TextPaint(paint)
+            linePaint.textSize = size * scaledDensity
+            if (provisional) {
+                linePaint.typeface = if (settings.bold) Typeface.defaultFromStyle(Typeface.BOLD_ITALIC) else Typeface.defaultFromStyle(Typeface.ITALIC)
+            }
+            val layout = StaticLayout.Builder.obtain(text, 0, text.length, linePaint, available)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(true).build()
             layout.paint.strokeJoin = Paint.Join.ROUND
             layout.paint.strokeWidth = stroke
             if (shadow > 0) layout.paint.setShadowLayer(shadow, 0f, density, Color.BLACK)
-            result += Line(layout, color, row)
+            result += Line(layout, color, row, provisional)
         }
         rows.forEachIndexed { index, row ->
-            if (settings.showOriginal) line(row["original"]?.toString().orEmpty(), originalColor, settings.fontSize.toFloat(), index)
-            if (settings.showTranslated) line(row["translated"]?.toString().orEmpty(), translatedColor, settings.translatedFontSize.toFloat(), index)
+            val isProvisional = row["state"]?.toString() == "provisional"
+            val originalText = row["original"]?.toString().orEmpty()
+            val translatedText = row["translated"]?.toString().orEmpty()
+            val showOrigLine = settings.showOriginal && originalText.isNotBlank()
+            val showTransLine = settings.showTranslated && translatedText.isNotBlank()
+            if (showOrigLine) {
+                val decorated = if (isProvisional) "[暫] $originalText" else originalText
+                line(decorated, originalColor, settings.fontSize.toFloat(), index, isProvisional)
+            }
+            if (showTransLine) {
+                val decorated = if (isProvisional && !showOrigLine) "[暫] $translatedText" else translatedText
+                line(decorated, translatedColor, settings.translatedFontSize.toFloat(), index, isProvisional)
+            }
             if (settings.showLatency) row["total_latency_ms"]?.let {
-                line(context.getString(R.string.latency_value, it.toString()), Color.WHITE, 12f, index)
+                line(context.getString(R.string.latency_value, it.toString()), Color.WHITE, 12f, index, isProvisional)
             }
         }
         lines = result
@@ -147,8 +162,10 @@ class SubtitleView(context: Context, overlay: Boolean = true) : View(context) {
         var index = 0
         while (index < lines.size) {
             val row = lines[index].row
+            val isProvisionalRow = lines[index].provisional
             // Composite the whole row (outline, shadow and fill) before fading it.
-            val rowAlpha = if (row == 0) (oldestAlpha * 255).toInt() else 255
+            val baseAlpha = if (row == 0) oldestAlpha else 1f
+            val rowAlpha = (baseAlpha * (if (isProvisionalRow) 0.72f else 1f) * 255).toInt().coerceIn(0, 255)
             val layer = if (rowAlpha < 255) canvas.saveLayerAlpha(null, rowAlpha) else canvas.save()
             var rowHeight = 0
             while (index < lines.size && lines[index].row == row) {

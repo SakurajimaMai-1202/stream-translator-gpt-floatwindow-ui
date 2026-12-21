@@ -206,4 +206,60 @@ class ProtocolTest {
         assertEquals(891, overlayWidthPx(2780, 1100, 47, 1264))
         assertEquals(594, overlayWidthPx(1264, 2600, 47, 1264))
     }
+    @Test fun mergeHandlesProvisionalRevisionsFinalProtectionAndCancellation() {
+        var rows = SubtitleHistory.merge(
+            emptyList(),
+            mapOf("segment_id" to 10, "state" to "provisional", "revision" to 1, "original" to "うまそう", "translated" to "")
+        )
+        assertEquals(1, rows.size)
+        assertEquals("provisional", rows[0]["state"])
+
+        // Higher revision provisional updates in place.
+        rows = SubtitleHistory.merge(
+            rows,
+            mapOf("segment_id" to 10, "state" to "provisional", "revision" to 2, "original" to "うまそう。", "translated" to "看起來好好吃")
+        )
+        assertEquals(1, rows.size)
+        assertEquals("看起來好好吃", rows[0]["translated"])
+
+        // Stale revision must not overwrite newer provisional.
+        rows = SubtitleHistory.merge(
+            rows,
+            mapOf("segment_id" to 10, "state" to "provisional", "revision" to 1, "original" to "stale", "translated" to "stale")
+        )
+        assertEquals("看起來好好吃", rows[0]["translated"])
+
+        // Final overrides provisional.
+        rows = SubtitleHistory.merge(
+            rows,
+            mapOf("segment_id" to 10, "state" to "final", "original" to "うまそう。", "translated" to "好好吃。")
+        )
+        assertEquals("final", rows[0]["state"])
+        assertEquals("好好吃。", rows[0]["translated"])
+
+        // Late provisional or cancel must not alter finalized row.
+        rows = SubtitleHistory.merge(
+            rows,
+            mapOf("segment_id" to 10, "state" to "provisional", "revision" to 9, "original" to "late", "translated" to "late")
+        )
+        rows = SubtitleHistory.merge(
+            rows,
+            mapOf("segment_id" to 10, "state" to "cancelled", "revision" to 10, "original" to "", "translated" to "")
+        )
+        assertEquals(1, rows.size)
+        assertEquals("好好吃。", rows[0]["translated"])
+
+        // Cancelled removes an active provisional row cleanly.
+        rows = SubtitleHistory.merge(
+            rows,
+            mapOf("segment_id" to 11, "state" to "provisional", "revision" to 1, "original" to "テスト", "translated" to "")
+        )
+        assertEquals(2, rows.size)
+        rows = SubtitleHistory.merge(
+            rows,
+            mapOf("segment_id" to 11, "state" to "cancelled", "revision" to 2, "original" to "", "translated" to "")
+        )
+        assertEquals(1, rows.size)
+        assertEquals(10, rows[0]["segment_id"])
+    }
 }

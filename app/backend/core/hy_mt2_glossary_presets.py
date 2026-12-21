@@ -189,6 +189,56 @@ PRESETS: dict[str, dict[str, str]] = {
         "宅コス": "居家 Cosplay",
         "コスイベ": "Cosplay 活動",
     },
+    "tech_keynote": {
+        # AI / Models / Compute
+        "LLM": "大型語言模型",
+        "inference": "推論",
+        "fine-tuning": "微調",
+        "pre-training": "預訓練",
+        "quantization": "量化",
+        "context window": "上下文視窗",
+        "multimodal": "多模態",
+        "agentic": "代理式",
+        "on-device": "裝置端",
+        "edge AI": "邊緣 AI",
+        "Neural Engine": "神經網路引擎",
+        "Tensor Core": "Tensor 核心",
+        "benchmark": "基準測試",
+        "throughput": "吞吐量",
+        "latency": "延遲",
+        "tokens per second": "每秒 Token 數",
+        # Silicon / GPU / Hardware
+        "silicon": "晶片",
+        "chipset": "晶片組",
+        "SoC": "系統單晶片",
+        "unified memory": "統一記憶體",
+        "memory bandwidth": "記憶體頻寬",
+        "VRAM": "視訊記憶體",
+        "ray tracing": "光線追蹤",
+        "path tracing": "路徑追蹤",
+        "frame generation": "畫格生成",
+        "upscaling": "超解析度",
+        "shader": "著色器",
+        "transistor": "電晶體",
+        "nanometer": "奈米",
+        "wafer": "晶圓",
+        "chiplets": "小晶片",
+        "vapor chamber": "均熱板",
+        "thermal design power": "熱設計功耗",
+        # Display / Product / Keynote
+        "refresh rate": "更新率",
+        "nits": "尼特",
+        "keynote": "主題演講",
+        "roadmap": "產品路線圖",
+        "open-source": "開源",
+        "developer preview": "開發者預覽版",
+        "public beta": "公開測試版",
+        "general availability": "正式推出",
+        "pre-order": "預購",
+        "battery life": "電池續航力",
+        "form factor": "外觀尺寸",
+        "ecosystem": "生態系",
+    },
 }
 
 
@@ -200,6 +250,7 @@ CATEGORY_LABELS = {
     "general_chat": "一般直播",
     "hololive_vtuber": "Hololive／VTuber",
     "cosplay": "Cosplay",
+    "tech_keynote": "科技發表會",
 }
 
 
@@ -258,6 +309,7 @@ PRESET_ASR_VARIANTS: dict[str, dict[str, list[str]]] = {
         "0期生": ["ゼロ期生", "れいきせい"],
     },
     "cosplay": {},
+    "tech_keynote": {},
 }
 PRESET_ASR_VARIANTS_FLAT = frozenset(
     alias for variants in PRESET_ASR_VARIANTS.values()

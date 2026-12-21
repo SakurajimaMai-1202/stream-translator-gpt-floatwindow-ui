@@ -86,13 +86,15 @@ def test_session_presets_crud_and_apply_preserve_api_keys(tmp_path, monkeypatch)
     assert res.status_code == 200
     applied = res.json()
     assert applied["active_session_preset"] == "general_video"
-    assert applied["config"]["translation"]["provisional_translation_mode"] == "off"
-    assert applied["config"]["translation"]["startup_audio_buffer_mode"] == "full_capture"
+    assert applied["config"]["translation"]["provisional_translation_mode"] == "original_preview"
+    assert applied["config"]["translation"]["startup_audio_buffer_mode"] == "off"
 
-    # 3b. Apply English tech keynote switches transcription language to English
+    # 3b. Apply English tech keynote switches language to English and enables tech_keynote glossary
     res = client.post("/api/config/session-presets/en_tech_keynote/apply")
     assert res.status_code == 200
-    assert res.json()["config"]["transcription"]["language"] == "en"
+    en_cfg = res.json()["config"]
+    assert en_cfg["transcription"]["language"] == "en"
+    assert "tech_keynote" in en_cfg["terminology"]["active_categories"]
     # Secrets remain untouched on disk
     disk_cfg = manager.get_config()
     assert disk_cfg["translation"]["openai_api_key"] == "sk-keep-me-safe"

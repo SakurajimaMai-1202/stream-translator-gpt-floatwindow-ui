@@ -146,8 +146,8 @@ def test_api_categories_are_ordered_and_independent():
     from backend.api.config import get_hy_mt2_glossary_presets
     result = asyncio.run(get_hy_mt2_glossary_presets())
     assert list(result) == ["categories"]
-    assert [row["id"] for row in result["categories"]] == ["general_chat", "hololive_vtuber", "cosplay"]
-    assert [row["label"] for row in result["categories"]] == ["一般直播", "Hololive／VTuber", "Cosplay"]
+    assert [row["id"] for row in result["categories"]] == ["general_chat", "hololive_vtuber", "cosplay", "tech_keynote"]
+    assert [row["label"] for row in result["categories"]] == ["一般直播", "Hololive／VTuber", "Cosplay", "科技發表會"]
     seen = set()
     for category in result["categories"]:
         name = category["id"]

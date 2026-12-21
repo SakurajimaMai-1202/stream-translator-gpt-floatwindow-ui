@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .qwen3_asr_postprocess import is_traditional_chinese_target
+from .semantic_validation import check_semantic_consistency, valid_text_pairs
 from .translation_glossary_auditor import _normalize as _normalize_glossary_text
 
 
@@ -638,7 +639,7 @@ def echoes_history(request, translation, history):
 def validate_translation(request: TranslationRequest, translation: str,
                          history: tuple[tuple[str, str], ...] = (),
                          normalize_output=None, raw_translation=None, *,
-                         shadow_events=None) -> tuple[ValidationIssue, ...]:
+                         shadow_events=None, semantic_check_mode: str = "shadow") -> tuple[ValidationIssue, ...]:
     issues = []
     if not str(translation or "").strip():
         return (ValidationIssue("empty_output"),)
@@ -664,8 +665,9 @@ def validate_translation(request: TranslationRequest, translation: str,
     request = replace(request, glossary={source: normalize_output(target) if target else target
                       for source, target in (request.glossary or {}).items()})
     target_language = str(request.target_language or "").strip().lower().replace("_", "-")
-    if is_traditional_chinese_target(target_language) or target_language in {
-            "simplified chinese", "chinese", "zh", "zh-cn", "zh-hans", "简体中文", "簡體中文"}:
+    chinese_target = is_traditional_chinese_target(target_language) or target_language in {
+        "simplified chinese", "chinese", "zh", "zh-cn", "zh-hans", "简体中文", "簡體中文"}
+    if chinese_target:
         # Only reject exact Japanese copies. Names and explicitly preserved spans
         # can legitimately retain kana; Chinese-only phrases can match the source.
         source = request.source_text.strip()
@@ -717,6 +719,7 @@ def validate_translation(request: TranslationRequest, translation: str,
             # A single live segment has no requested line layout. Multiple lines
             # in a contextual reply can be a translation of the context.
             issues.append(ValidationIssue('unexpected_multiline_output'))
+    history = tuple(valid_text_pairs(history))
     if echoes_history(request, translation, history):
         issues.append(ValidationIssue("context_echo_rejected"))
     # A slash-joined reply to a contextual request is the context line echoed as
@@ -737,13 +740,15 @@ def validate_translation(request: TranslationRequest, translation: str,
         if not any(issue.code == "context_echo_rejected" for issue in issues):
             issues.append(ValidationIssue("context_echo_rejected"))
     glossary = request.glossary or {}
+    matched = glossary
     if request.mt3_context_terms is not None:
         # Already selected against source spans. Apply the same script and width
         # normalization as audit, without adding history-only terms.
         normalized = _normalize_glossary_text(translation)
         targets = [t for t in glossary.values() if t and _normalize_glossary_text(t) not in normalized]
     else:
-        targets = _matching_glossary(request.source_text, glossary, len(glossary)).values()
+        matched = _matching_glossary(request.source_text, glossary, len(glossary))
+        targets = matched.values()
     if any(target not in translation for target in targets if target):
         issues.append(ValidationIssue("fixed_term_missing"))
         if shadow_events is not None:
@@ -769,6 +774,22 @@ def validate_translation(request: TranslationRequest, translation: str,
     source_run = max_run(re.sub(r"[\W_]+", "", request.source_text))
     if translation_run >= 12 and translation_run > 2 * source_run:
         issues.append(ValidationIssue("repetition_loop"))
+    if chinese_target and semantic_check_mode in ("shadow", "enforce"):
+        try:
+            seen = {issue.code for issue in issues}
+            for item in check_semantic_consistency(
+                    request.source_text, translation, fixed_terms=tuple(matched.items()), history=history):
+                if shadow_events is not None:
+                    shadow_events.append({"event": item.code, "term": item.reason})
+                if item.code == "protected_name_missing" and "fixed_term_missing" in seen:
+                    continue
+                if semantic_check_mode == "enforce" and item.code not in seen:
+                    issues.append(ValidationIssue(code=item.code, severity="error"))
+                    seen.add(item.code)
+        except Exception:
+            # Shadow diagnostics must never interrupt caption delivery.
+            if semantic_check_mode != "shadow":
+                raise
     return tuple(issues)
 
 

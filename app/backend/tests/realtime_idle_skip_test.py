@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,7 @@ for path in (APP_DIR, ENGINE_DIR):
         sys.path.insert(0, str(path))
 
 from backend.core.config_manager import ConfigManager  # noqa: E402
+from stream_translator_gpt.main import _add_audio_arguments  # noqa: E402
 from stream_translator_gpt.pipeline_runner import create_subtitle_segmenter  # noqa: E402
 
 
@@ -21,6 +23,12 @@ class RealtimeIdleSkipWiringTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         return ConfigManager(Path(tmp.name) / "config.yaml")
+
+    def test_cli_parser_accepts_realtime_processing(self):
+        parser = argparse.ArgumentParser()
+        _add_audio_arguments(parser)
+        parsed = parser.parse_args(["--realtime_processing"])
+        self.assertTrue(parsed.realtime_processing)
 
     def test_url_source_enables_realtime_processing_and_idle_skip(self):
         manager = self._make_manager()

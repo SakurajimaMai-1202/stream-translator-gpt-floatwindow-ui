@@ -278,6 +278,7 @@ def _add_audio_arguments(parser, **kwargs):
     parser.add_argument('--loopback', action='store_true', help='Directly capture system audio output (Windows WASAPI loopback).')
     parser.add_argument('--process_id', type=int, default=None, help='Target PID for process_audio source (Windows process tree).')
     parser.add_argument('--process_start_time', type=str, default=None, help='Target process creation FILETIME; prevents PID reuse.')
+    parser.add_argument('--realtime_processing', action='store_true', default=kwargs.get('realtime_processing', False), help='Throttle URL/file audio input to realtime pace and enable assembler idle skip.')
 
     parser.add_argument('--min_audio_length', type=float, default=kwargs.get('min_audio_length', 0.7), help='Minimum slice audio length in seconds.')
     parser.add_argument('--max_audio_length', type=float, default=kwargs.get('max_audio_length', 6.0), help='Maximum slice audio length in seconds.')

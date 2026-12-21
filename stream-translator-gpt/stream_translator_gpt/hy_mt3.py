@@ -2,7 +2,9 @@
 import re
 import unicodedata
 from collections import defaultdict
+from typing import Mapping
 
+from .context_glossary import DEFAULT_CONTEXT_RULES, SessionContextTracker, resolve_contextual_terms
 from .hy_mt3_languages import language_name
 from .qwen3_asr_postprocess import is_traditional_chinese_target
 
@@ -88,9 +90,20 @@ def context_lines(previous, settings):
     return lines
 
 
-def select_terms(index, source, previous, settings, repair, protected):
+def select_terms(index, source, previous, settings, repair, protected, *,
+                 contextual_disambiguation: bool = False,
+                 session_glossary: Mapping[str, str] | None = None, context_rules=None,
+                 context_tracker: SessionContextTracker | None = None):
     limit = settings.max_terms if settings else 20
+    if contextual_disambiguation and not repair:
+        protected = tuple(protected)
     hits = index.match(source, limit, protected)
+    if contextual_disambiguation and not repair and len(hits) < limit:
+        hits.update(resolve_contextual_terms(
+            source, previous, existing_hits=hits, session_glossary=session_glossary,
+            context_tracker=context_tracker,
+            rules=DEFAULT_CONTEXT_RULES if context_rules is None else context_rules,
+            limit=limit - len(hits), protected=protected))
     background = {}
     spare = min(2, limit - len(hits))
     if not repair and spare > 0:

@@ -10,7 +10,7 @@ from PyQt6.QtCore import QDateTime, QEasingCurve, QElapsedTimer, QPoint, QRect, 
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
 
-from subtitle_history import entries_fitting_height, find_subtitle_index
+from subtitle_history import classify_subtitle_update, entries_fitting_height, find_subtitle_index
 from ui_perf import SubtitlePaintMonitor, perf_enabled
 
 
@@ -300,11 +300,27 @@ class NativeSubtitleWindow(QWidget):
             logger.warning("原生字幕收到非物件 JSON")
             return
         index = find_subtitle_index(self._lines, data)
-        if index >= 0:
-            previous = self._lines[index]
+        previous = self._lines[index] if index >= 0 else None
+        action = classify_subtitle_update(previous, data)
+        if action == "ignore":
+            return
+        if action == "remove":
+            self._lines.pop(index)
+            self._history_offset = min(self._history_offset, self._max_history_offset())
+            if not self._has_pending_typing():
+                self._typing_timer.stop()
+            self.update()
+            return
+        if action == "update" and previous is not None:
             data["_received_at_ms"] = previous.get(
                 "_received_at_ms", QDateTime.currentMSecsSinceEpoch()
             )
+            if "state" not in data and "state" in previous:
+                data["state"] = previous["state"]
+            if "revision" not in data and "revision" in previous:
+                data["revision"] = previous["revision"]
+            if "session_id" not in data and "session_id" in previous:
+                data["session_id"] = previous["session_id"]
             data["_display_original"] = self._reconcile_display(
                 str(previous.get("_display_original", "")), str(data.get("original", ""))
             )
@@ -538,17 +554,40 @@ class NativeSubtitleWindow(QWidget):
         if separator:
             painter.setPen(QColor(255, 255, 255, 28))
             painter.drawLine(margin, y - 5, self.width() - margin, y - 5)
+        is_provisional = bool(entry.get("is_provisional"))
+        if is_provisional:
+            painter.save()
+            painter.setOpacity(painter.opacity() * 0.72)
         metadata = entry["metadata"]
-        if metadata:
+        badge_width = int(entry.get("provisional_badge_width", 0))
+        if metadata or is_provisional:
             painter.setFont(metadata_font)
             timestamp = entry["metadata_timestamp"]
             latency = entry["metadata_latency"]
             metadata_x = margin
+            metadata_height = entry["metadata_height"]
+            if is_provisional and badge_width > 0:
+                badge_rect = QRect(metadata_x, y, badge_width, metadata_height)
+                badge_path = QPainterPath()
+                badge_path.addRoundedRect(
+                    float(badge_rect.x()),
+                    float(badge_rect.y()),
+                    float(badge_rect.width()),
+                    float(badge_rect.height()),
+                    4.0,
+                    4.0,
+                )
+                painter.fillPath(badge_path, QColor(245, 158, 11, 72))
+                painter.setPen(QColor(251, 191, 36, 170))
+                painter.drawPath(badge_path)
+                painter.setPen(QColor("#FDE68A"))
+                painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, "暫")
+                metadata_x += badge_width + 6
             if timestamp:
                 timestamp_width = entry["metadata_timestamp_width"]
                 painter.setPen(QColor(str(self.settings.get("timestampColor", "#FF5500"))))
                 painter.drawText(
-                    QRect(metadata_x, y, timestamp_width, entry["metadata_height"]),
+                    QRect(metadata_x, y, timestamp_width, metadata_height),
                     Qt.TextFlag.TextWordWrap,
                     timestamp,
                 )
@@ -557,36 +596,48 @@ class NativeSubtitleWindow(QWidget):
                 latency_text = f" · {latency}" if timestamp else latency
                 painter.setPen(QColor(str(self.settings.get("latencyColor", "#AAFF00"))))
                 painter.drawText(
-                    QRect(metadata_x, y, max(1, content_width - (metadata_x - margin)), entry["metadata_height"]),
+                    QRect(metadata_x, y, max(1, content_width - (metadata_x - margin)), metadata_height),
                     Qt.TextFlag.TextWordWrap,
                     latency_text,
                 )
-            y += entry["metadata_height"] + 4
+            y += metadata_height + 4
+        row_font = QFont(text_font)
+        if is_provisional:
+            row_font.setItalic(True)
         for text, color, height in entry["rows"]:
             painter.fillRect(QRect(margin, y + 2, 4, max(8, height - 4)), color)
             text_rect = QRect(margin + 10, y, content_width - 10, height)
-            painter.setFont(text_font)
+            painter.setFont(row_font)
             painter.setPen(QColor(0, 0, 0, 220))
             painter.drawText(text_rect.translated(2, 2), Qt.TextFlag.TextWordWrap, text)
             painter.setPen(color)
             painter.drawText(text_rect, Qt.TextFlag.TextWordWrap, text)
             y += height + 4
+        if is_provisional:
+            painter.restore()
         return y + 6
 
     def _layout_line(self, line: dict[str, Any], text_font: QFont, metadata_font: QFont, width: int, line_index: int) -> dict[str, Any]:
-        text_metrics = QFontMetrics(text_font)
+        is_provisional = line.get("state") == "provisional"
+        row_font = QFont(text_font)
+        if is_provisional:
+            row_font.setItalic(True)
+        text_metrics = QFontMetrics(row_font)
         metadata_metrics = QFontMetrics(metadata_font)
         metadata_timestamp, metadata_latency = self._metadata_parts(line)
         metadata = " · ".join(part for part in (metadata_timestamp, metadata_latency) if part)
+        provisional_badge_width = (metadata_metrics.horizontalAdvance("暫") + 10) if is_provisional else 0
         metadata_timestamp_width = 0
         metadata_height = 0
-        if metadata:
+        if metadata or is_provisional:
+            badge_offset = (provisional_badge_width + 6) if provisional_badge_width else 0
+            remaining_width = max(1, width - badge_offset)
             if metadata_timestamp:
-                metadata_timestamp_width = min(width, metadata_metrics.horizontalAdvance(metadata_timestamp) + 2)
+                metadata_timestamp_width = min(remaining_width, metadata_metrics.horizontalAdvance(metadata_timestamp) + 2)
             latency_text = f" · {metadata_latency}" if metadata_timestamp and metadata_latency else metadata_latency
-            latency_width = max(1, width - metadata_timestamp_width)
+            latency_width = max(1, remaining_width - metadata_timestamp_width)
             metadata_height = max(
-                metadata_metrics.height() if metadata_timestamp else 0,
+                metadata_metrics.height() if (metadata_timestamp or is_provisional) else 0,
                 metadata_metrics.boundingRect(
                     QRect(0, 0, latency_width, 1000), Qt.TextFlag.TextWordWrap, latency_text
                 ).height() if latency_text else 0,
@@ -600,14 +651,17 @@ class NativeSubtitleWindow(QWidget):
             text = str(line.get("_display_translated", line["translated"]))
             height = max(text_metrics.height(), text_metrics.boundingRect(QRect(0, 0, width - 10, 4000), Qt.TextFlag.TextWordWrap, text).height())
             rows.append((text, QColor(str(self.settings.get("translatedColor", "#FFDD00"))), height))
+        has_header = bool(metadata or is_provisional)
         return {
+            "is_provisional": is_provisional,
+            "provisional_badge_width": provisional_badge_width,
             "metadata": metadata,
             "metadata_timestamp": metadata_timestamp,
             "metadata_timestamp_width": metadata_timestamp_width,
             "metadata_latency": metadata_latency,
             "metadata_height": metadata_height,
             "rows": rows,
-            "height": metadata_height + (4 if metadata else 0) + sum(row[2] + 4 for row in rows) + ENTRY_TRAILING_GAP,
+            "height": metadata_height + (4 if has_header else 0) + sum(row[2] + 4 for row in rows) + ENTRY_TRAILING_GAP,
             "line_index": line_index,
         }
 

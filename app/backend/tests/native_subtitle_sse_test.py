@@ -596,3 +596,48 @@ def test_parser_commits_id_only_for_complete_blocks():
     assert parser.last_event_id == "6"
     assert parser.feed(b"id:\n\n") == []
     assert parser.last_event_id == ""
+
+
+def test_native_subtitle_provisional_badge_and_lifecycle():
+    app = QApplication.instance() or QApplication([])
+    window = NativeSubtitleWindow(_LegacySubtitleConfig())
+    try:
+        font = QFont("Microsoft JhengHei UI")
+        window.update_subtitle_json(
+            '{"segment_id": 7, "state": "provisional", "revision": 1, "original": "うまそう。", "translated": ""}'
+        )
+        entries = window._layout_entries(font, font, 726)
+        assert len(entries) == 1
+        assert entries[0]["is_provisional"] is True
+        assert entries[0]["provisional_badge_width"] > 0
+
+        # Final overrides provisional and clears the provisional badge.
+        window.update_subtitle_json(
+            '{"segment_id": 7, "state": "final", "original": "うまそう。", "translated": "好好吃。"}'
+        )
+        entries = window._layout_entries(font, font, 726)
+        assert len(entries) == 1
+        assert entries[0]["is_provisional"] is False
+        assert entries[0]["provisional_badge_width"] == 0
+        assert entries[0]["rows"][1][0] == "好好吃。"
+
+        # Late provisional must not overwrite final.
+        window.update_subtitle_json(
+            '{"segment_id": 7, "state": "provisional", "revision": 9, "original": "うまそう。", "translated": "舊暫譯"}'
+        )
+        assert window._lines[0]["state"] == "final"
+        assert window._lines[0]["translated"] == "好好吃。"
+
+        # Cancelled removes an active provisional row cleanly.
+        window.update_subtitle_json(
+            '{"segment_id": 8, "state": "provisional", "revision": 1, "original": "テスト", "translated": ""}'
+        )
+        assert len(window._lines) == 2
+        window.update_subtitle_json(
+            '{"segment_id": 8, "state": "cancelled", "revision": 2, "original": "", "translated": ""}'
+        )
+        assert len(window._lines) == 1
+        assert window._lines[0]["segment_id"] == 7
+    finally:
+        window.close()
+        app.processEvents()

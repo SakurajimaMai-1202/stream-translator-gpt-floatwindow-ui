@@ -100,6 +100,55 @@ def find_subtitle_index(lines: list[dict[str, Any]], incoming: dict[str, Any]) -
     return -1
 
 
+def _valid_state(value: Any) -> str | None:
+    if value in ("provisional", "final", "cancelled"):
+        return str(value)
+    return None
+
+
+def _valid_revision(value: Any) -> int | float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    return None
+
+
+def classify_subtitle_update(
+    existing: dict[str, Any] | None,
+    incoming: dict[str, Any],
+) -> str:
+    """Decide how an incoming subtitle payload should update an existing row.
+
+    Returns one of: ``"insert"``, ``"update"``, ``"remove"``, or ``"ignore"``.
+    """
+    incoming_state = _valid_state(incoming.get("state"))
+    incoming_rev = _valid_revision(incoming.get("revision"))
+
+    if incoming_state == "cancelled":
+        if existing is None:
+            return "ignore"
+        if _valid_state(existing.get("state")) != "provisional":
+            return "ignore"
+        existing_rev = _valid_revision(existing.get("revision"))
+        if existing_rev is not None and incoming_rev is not None and incoming_rev < existing_rev:
+            return "ignore"
+        return "remove"
+
+    if existing is None:
+        return "insert"
+
+    existing_state = _valid_state(existing.get("state"))
+    if existing_state == "final" and incoming_state == "provisional":
+        return "ignore"
+
+    existing_rev = _valid_revision(existing.get("revision"))
+    if existing_rev is not None and incoming_rev is not None and incoming_rev < existing_rev:
+        return "ignore"
+
+    return "update"
+
+
 def entries_fitting_height(entries: list[dict[str, Any]], available_height: int) -> list[dict[str, Any]]:
     """Keep the newest entries that fit, while always returning at least one."""
     if not entries:

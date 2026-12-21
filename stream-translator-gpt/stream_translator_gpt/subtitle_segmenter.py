@@ -10,12 +10,13 @@ from dataclasses import dataclass
 
 from .asr_postprocessor import asr_drops
 from .common import LoopWorkerBase, TranslationTask, sec2str
+from .ja_boundary import decide_japanese_boundary, is_japanese_incomplete_clause
 
 
 _SENTENCE_END_RE = re.compile(r"[。！？!?…．.][」』”’）)\]]?$")
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _JAPANESE_RE = re.compile(r'[\u3040-\u30ff]')
-_DEPENDENT_JAPANESE_TAIL_RE = re.compile(r'(なんて|だって|って|[がをにへ])$')
+_DEPENDENT_JAPANESE_TAIL_RE = re.compile(r'(なんて|だって|って|[がを])$')
 
 
 OVERLAP_DEDUP_WINDOW_SECONDS = 1.5
@@ -145,6 +146,10 @@ class SubtitleSegmenter(LoopWorkerBase):
         return bool(_SENTENCE_END_RE.search(text))
 
     def _is_task_complete(self, task: TranslationTask) -> bool:
+        return not is_japanese_incomplete_clause(task.transcript) and self._complete_without_pair(task)
+
+    def _complete_without_pair(self, task: TranslationTask) -> bool:
+        # Waiting for a possible MERGE should not force one on DEFAULT.
         if self.emits_punctuation:
             return self._is_complete(task)
         tail = re.sub(r'[。！？!?…．.」』”’）)\]]+$', '', str(task.transcript or '').strip())
@@ -191,7 +196,9 @@ class SubtitleSegmenter(LoopWorkerBase):
     def _merge(self, first: TranslationTask, second: TranslationTask) -> TranslationTask:
         left = first.transcript
         tail = re.sub(r'[。！？!?…．.」』”’）)\]]+$', '', str(left or '').strip())
-        if self.emits_punctuation and _JAPANESE_RE.search(tail) and _DEPENDENT_JAPANESE_TAIL_RE.search(tail):
+        if left.endswith('。') and is_japanese_incomplete_clause(left):
+            left = tail
+        elif self.emits_punctuation and _JAPANESE_RE.search(tail) and _DEPENDENT_JAPANESE_TAIL_RE.search(tail):
             left = tail
         if (not self.emits_punctuation and self.punctuator is None
                 and getattr(first, 'audio_boundary', None) not in _CONTINUATION_BOUNDARIES):
@@ -214,12 +221,19 @@ class SubtitleSegmenter(LoopWorkerBase):
     def _can_merge(self, first: TranslationTask, second: TranslationTask) -> bool:
         duration = second.time_range[1] - first.time_range[0]
         gap = max(0.0, second.time_range[0] - first.time_range[1])
-        return (
-            not second.reset_context
-            and not self._is_task_complete(first)
-            and duration <= self.assembler_max_duration
-            and gap <= self.assembler_gap_threshold
+        if second.reset_context or not (
+            duration <= self.assembler_max_duration and gap <= self.assembler_gap_threshold
+        ):
+            return False
+        ja_decision = decide_japanese_boundary(
+            first.transcript, second.transcript, gap_ms=round(gap * 1000.0, 6),
+            audio_boundary=getattr(first, 'audio_boundary', None),
         )
+        if ja_decision.decision == 'SPLIT':
+            return False
+        if ja_decision.decision == 'MERGE':
+            return True
+        return not self._complete_without_pair(first)
 
     def _emit(self, task: TranslationTask, output_queue: queue.SimpleQueue[TranslationTask], reason: str = 'complete') -> None:
         punct_log = ""

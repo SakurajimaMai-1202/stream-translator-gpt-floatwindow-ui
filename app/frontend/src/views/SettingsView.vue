@@ -243,7 +243,7 @@ const localConfig = ref<any>({
     subtitle_assembler_max_duration: 6.0,
     subtitle_assembler_gap_threshold: 0.8,
     provisional_translation_mode: 'off',
-    startup_audio_buffer_mode: 'low_latency',
+    startup_audio_buffer_mode: 'off',
     ja_punct_enabled: true,
     disable_ja_filler_guard: false,
     use_smart_prompt: true,

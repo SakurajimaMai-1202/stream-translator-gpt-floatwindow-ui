@@ -756,10 +756,13 @@ class TranslationContext:
         with self._subscriber_lock:
             if self._terminal:
                 return
-            if event.get("type") == "subtitle":
+            is_provisional = (
+                event.get("type") == "subtitle"
+                and event["data"].get("state") in ("provisional", "cancelled")
+            )
+            if event.get("type") == "subtitle" and not is_provisional:
                 try:
-                    if event["data"].get("state") not in ("provisional", "cancelled"):
-                        skip = self._summary.add(event["data"], defer_skip=True)
+                    skip = self._summary.add(event["data"], defer_skip=True)
                 except Exception:
                     logger.debug("Subtitle summary update failed", exc_info=True)
             terminal = event["type"] == "status" and event["data"].get("status") in ("completed", "error")
@@ -775,9 +778,10 @@ class TranslationContext:
                         logger.warning("Task %s subtitle event_seq %s: %d after %d", self.task_id,
                                        "duplicate" if seq == self._last_seq else "regression",
                                        seq, self._last_seq)
-                self._sse_id += 1
-                event = dict(event, id=self._sse_id)
-                self._history.append(event)
+                if not is_provisional:
+                    self._sse_id += 1
+                    event = dict(event, id=self._sse_id)
+                    self._history.append(event)
             if terminal:
                 self._terminal = event
                 self.running = self.asr_ready = False

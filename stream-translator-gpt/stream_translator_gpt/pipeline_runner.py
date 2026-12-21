@@ -35,6 +35,9 @@ class StartupBufferedAudioQueue:
         self._buffering = True
         self._cancelled = False
 
+    def __getattr__(self, name):
+        return getattr(self._target, name)
+
     def put(self, item, block=True, timeout=None, *, timeline_advance=0.0):
         with self._lock:
             if self._cancelled:

@@ -21,9 +21,29 @@ const termCandidatesExpanded = ref(false);
 const termCandidatesShowAll = ref(false);
 const termCandidatesBusy = ref(false);
 const candidateTranslations = reactive<Record<string, string>>({});
+const candidateScopes = reactive<Record<string, string>>({});
+const candidateNotice = ref('');
 const visibleTermCandidates = computed(() =>
   termCandidatesShowAll.value ? termCandidates.value : termCandidates.value.slice(0, 5)
 );
+
+function defaultCandidateScope(): string {
+  const activeCustom = glossaryScopeOptions.value.find(
+    opt => opt.value !== 'all' && isActive(opt.value)
+  );
+  return activeCustom ? activeCustom.value : 'all';
+}
+
+function getCandidateScope(term: string): string {
+  if (!candidateScopes[term]) {
+    candidateScopes[term] = defaultCandidateScope();
+  }
+  return candidateScopes[term];
+}
+
+function setCandidateScope(term: string, value: string | number | null) {
+  candidateScopes[term] = String(value || 'all');
+}
 
 async function refreshTermCandidates() {
   try {
@@ -36,13 +56,30 @@ async function refreshTermCandidates() {
 
 async function acceptTermCandidate(item: TermCandidateItem) {
   if (termCandidatesBusy.value) return;
+  const translated = (candidateTranslations[item.term] || '').trim();
+  if (!translated) return;
   termCandidatesBusy.value = true;
   try {
-    newTermOriginal.value = item.term;
-    newTermTranslated.value = (candidateTranslations[item.term] || '').trim();
-    newTermAliases.value = '';
-    addTerm();
+    const scope = getCandidateScope(item.term);
+    const list = Array.isArray(localConfig.value.terminology.glossary_list)
+      ? localConfig.value.terminology.glossary_list
+      : [];
+    const existing = list.find(
+      (row: { original: string; scope?: string }) =>
+        row.original === item.term && (row.scope || 'all') === scope
+    );
+    if (existing) {
+      existing.translated = translated;
+    } else {
+      localConfig.value.terminology.glossary_list = [
+        ...list,
+        { original: item.term, translated, aliases: [], scope },
+      ];
+    }
+    const scopeLabel = glossaryScopeOptions.value.find(o => o.value === scope)?.label || '一般';
+    candidateNotice.value = `已加入「${item.term} → ${translated}」（${scopeLabel}）`;
     delete candidateTranslations[item.term];
+    delete candidateScopes[item.term];
     termCandidates.value = termCandidates.value.filter(c => c.term !== item.term);
   } finally {
     termCandidatesBusy.value = false;
@@ -207,7 +244,8 @@ const asrPromptSupport = computed(() => {
     <section v-if="termCandidates.length" class="commercial-panel term-panel suggestion-panel">
       <button type="button" class="suggestion-heading" :aria-expanded="termCandidatesExpanded" aria-controls="term-candidate-content" @click="termCandidatesExpanded = !termCandidatesExpanded">{{ termCandidatesExpanded ? '▾' : '▸' }} 本場新詞建議（{{ termCandidates.length }}）</button>
       <div v-if="termCandidatesExpanded" id="term-candidate-content" class="suggestion-content">
-        <p class="field-hint">直播中重複出現（3 次以上）但尚未收錄的專有名詞，可對照原文與目前譯文決定是否固定譯法。</p>
+        <p class="field-hint">直播中重複出現（3 次以上）但尚未收錄的專有名詞，請先填入想要的固定譯法再加入術語表。</p>
+        <p v-if="candidateNotice" class="active-badge" role="status">{{ candidateNotice }}</p>
         <article v-for="item in visibleTermCandidates" :key="item.term" class="suggestion-row">
           <div class="term-wrap">
             <strong>{{ item.term }}</strong>
@@ -217,9 +255,10 @@ const asrPromptSupport = computed(() => {
             <div>原文：<template v-for="(part, partIndex) in exampleParts(example.source, item.term)" :key="partIndex"><mark v-if="part.highlight">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></div>
             <div v-if="example.translated">目前譯文：{{ example.translated }}</div>
           </div>
-          <div class="term-wrap">
-            <input v-model="candidateTranslations[item.term]" type="text" placeholder="輸入固定譯法（例：深淵傳奇）" aria-label="建議新詞譯文" />
-            <button type="button" :disabled="termCandidatesBusy" @click="acceptTermCandidate(item)">加入術語表</button>
+          <div class="term-wrap candidate-actions">
+            <input v-model="candidateTranslations[item.term]" type="text" placeholder="請先輸入固定譯法（例：深淵傳奇）" aria-label="建議新詞譯文" @keydown.enter.prevent="acceptTermCandidate(item)" />
+            <UiSelect :model-value="getCandidateScope(item.term)" :options="glossaryScopeOptions" aria-label="建議新詞分類" @update:model-value="setCandidateScope(item.term, $event)" />
+            <button type="button" :disabled="termCandidatesBusy || !(candidateTranslations[item.term] || '').trim()" :title="!(candidateTranslations[item.term] || '').trim() ? '請先輸入固定譯法' : undefined" @click="acceptTermCandidate(item)">加入術語表</button>
             <button type="button" :disabled="termCandidatesBusy" @click="ignoreTermCandidate(item)">忽略</button>
           </div>
         </article>
@@ -322,6 +361,7 @@ h3 { font-weight: 600; }
 .category-chip { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid #ffffff25; border-radius: 20px; max-width: 100%; }
 .terminology-page input:not([type=checkbox]) { width: 100%; min-width: 0; box-sizing: border-box; background: #ffffff08; border: 1px solid #ffffff30; border-radius: 8px; padding: 8px 10px; color: inherit; }
 .terminology-page input.category-name { flex: 1 1 140px; width: auto; }
+.terminology-page .candidate-actions > input { flex: 1 1 200px; width: auto; }
 .terminology-page button { padding: 8px 10px; border-radius: 8px; background: #ffffff0d; color: #bfdbfe; white-space: normal; }
 .terminology-page button:disabled { opacity: .4; }
 .terminology-page :is(button,input):focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }

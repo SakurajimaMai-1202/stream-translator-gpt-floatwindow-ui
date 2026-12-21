@@ -490,6 +490,30 @@ onUnmounted(() => {
                 </template>
 
                 <div class="md:col-span-2">
+                  <label for="provisional-translation-mode" class="block text-white/70 font-semibold mb-2">長句即時暫譯（可撤銷）</label>
+                  <select id="provisional-translation-mode" v-model="localConfig.translation.provisional_translation_mode"
+                    aria-describedby="provisional-translation-mode-help"
+                    class="w-full px-4 py-2 bg-white/5 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-400">
+                    <option value="off">關閉（僅顯示正式定稿字幕）</option>
+                    <option value="original_preview">僅原文預覽（長句未說完前先顯示原文，不額外耗用翻譯模型）</option>
+                    <option value="provisional_translate">即時暫譯（長句停頓時先翻草稿，定稿抵達後覆寫且不寫入字幕檔）</option>
+                  </select>
+                  <p id="provisional-translation-mode-help" class="text-white/50 text-sm mt-1">正式譯文會取代原文預覽與暫譯。預覽與暫譯皆不會納入 SRT／ASS 匯出或翻譯歷史。</p>
+                </div>
+
+                <div class="md:col-span-2">
+                  <label for="startup-audio-buffer-mode" class="block text-white/70 font-semibold mb-2">啟動開頭音訊緩衝保護</label>
+                  <select id="startup-audio-buffer-mode" v-model="localConfig.translation.startup_audio_buffer_mode"
+                    aria-describedby="startup-audio-buffer-mode-help"
+                    class="w-full px-4 py-2 bg-white/5 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-400">
+                    <option value="low_latency">低延遲緩衝（最多 5 秒，優先追上直播）</option>
+                    <option value="full_capture">完整保留緩衝（最多 30 秒，盡量避免開頭漏聽）</option>
+                    <option value="off">關閉</option>
+                  </select>
+                  <p id="startup-audio-buffer-mode-help" class="text-white/50 text-sm mt-1">語音辨識（ASR）初始化期間，將直播開頭的音訊暫存在記憶體中，以減少漏聽開頭的情況。</p>
+                </div>
+
+                <div class="md:col-span-2">
                   <label class="block text-white/70 font-semibold mb-2 flex items-center gap-1.5">
                     處理代理伺服器 <span class="text-white/40 text-xs">(選填)</span>
                     <span class="tooltip-container text-white/40 hover:text-blue-300 transition text-sm">

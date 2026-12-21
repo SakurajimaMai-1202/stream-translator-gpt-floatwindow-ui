@@ -1311,6 +1311,11 @@ class ConfigManager:
             'process_id': input_config.get('process_id') if audio_source == 'process_audio' else None,
             'process_start_time': str(input_config.get('process_start_time') or '') if audio_source == 'process_audio' else '',
             'device_recording_interval': input_config.get('device_recording_interval', 0.1),
+            'realtime_processing': (
+                bool(input_config.get('realtime_processing', True))
+                if audio_source == 'url'
+                else bool(input_config.get('realtime_processing', False))
+            ),
             'runtime_profile': runtime_capabilities.profile,
             'asr_compute_backend': configured_asr_compute_backend,
             'cpu_asr_threads': config['transcription'].get('cpu_asr_threads', 0),

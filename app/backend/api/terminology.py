@@ -129,6 +129,101 @@ async def delete_alias_suggestions():
     return {"success": True}
 
 
+def term_candidates_path():
+    configured = os.environ.get("STREAM_TRANSLATOR_TERM_CANDIDATE_PATH", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    log_dir = os.environ.get("STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR", "").strip()
+    return (Path(log_dir).expanduser() if log_dir else resolve_log_dir()) / "glossary_term_candidates.json"
+
+
+def read_term_candidates():
+    from backend.core.hy_mt2_glossary_presets import PRESETS
+    config = _read_config()
+    terminology = config.get("terminology") or {}
+    ignored = {_normalize(item) for item in _list(terminology.get("ignored_term_candidates")) if isinstance(item, str) and item.strip()}
+    known = set()
+    for row in _list(terminology.get("glossary_list")):
+        if isinstance(row, dict):
+            known.add(_normalize(row.get("original")))
+    for terms in PRESETS.values():
+        known.update(_normalize(src) for src in terms.keys())
+    try:
+        payload = json.loads(term_candidates_path().read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            payload = {}
+    except (OSError, ValueError):
+        payload = {}
+    candidates = []
+    for record in _list(payload.get("records")):
+        if not isinstance(record, dict):
+            continue
+        term = str(record.get("term") or "").strip()
+        try:
+            count = int(record.get("count", 0))
+        except (TypeError, ValueError):
+            continue
+        norm = _normalize(term)
+        if count < 2 or not norm or norm in known or norm in ignored:
+            continue
+        examples = [
+            {"source": str(ex.get("source") or ""), "translated": str(ex.get("translated") or "")}
+            for ex in _list(record.get("examples"))
+            if isinstance(ex, dict) and ex.get("source")
+        ][:2]
+        candidates.append({
+            "term": term,
+            "count": count,
+            "examples": examples,
+            "last_seen": str(record.get("last_seen") or ""),
+        })
+    candidates.sort(key=lambda row: (row["count"], row["last_seen"]), reverse=True)
+    return {"updated_at": payload.get("updated_at"), "candidates": candidates[:30]}
+
+
+@router.get("/term-candidates")
+async def get_term_candidates():
+    return await asyncio.to_thread(read_term_candidates)
+
+
+@router.delete("/term-candidates")
+async def delete_term_candidates():
+    def clear():
+        path = term_candidates_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        now = datetime.now(timezone.utc).isoformat()
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".term-candidates-clear-", delete=False) as output:
+            temporary = Path(output.name)
+            json.dump({"version": 1, "cleared_at": now, "updated_at": now, "records": []}, output)
+        try:
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    await asyncio.to_thread(clear)
+    return {"success": True, "candidates": []}
+
+
+@router.post("/term-candidates/ignore")
+async def ignore_term_candidate(payload: dict):
+    term = str((payload or {}).get("term") or "").strip()
+    if not term:
+        raise HTTPException(status_code=400, detail="請提供要忽略的詞彙")
+    from backend.api.config import get_config_manager
+
+    def _ignore():
+        manager = get_config_manager()
+        current = manager.get_config()
+        terminology = current.get("terminology") or {}
+        existing = [str(item).strip() for item in _list(terminology.get("ignored_term_candidates")) if str(item).strip()]
+        if _normalize(term) not in {_normalize(item) for item in existing}:
+            existing.append(term)
+            manager.update_section("terminology", {"ignored_term_candidates": existing})
+        return read_term_candidates()
+
+    return await asyncio.to_thread(_ignore)
+
+
 @router.get("/reading-addon")
 async def get_reading_addon():
     return await asyncio.to_thread(reading_addon_installer.status)

@@ -1,18 +1,80 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue';
+import { computed, reactive, ref, onMounted, onUnmounted } from 'vue';
+import axios from 'axios';
 import UiSelect from '../UiSelect.vue';
 import { useSettingsTabBindings } from '../../composables/settings/settingsContext';
 import { asrEngineLabel } from '../../utils/asrModelLabels';
 const { aliasSuggestions, suggestionsError, addonError, readingAddon, suggestionActionBusy, addonActionBusy, addonRunning, suggestionsVisible, startSuggestionReview, stopSuggestionReview, refreshAliasSuggestions, refreshReadingAddon, changeReadingAddon, acceptAliasSuggestion, ignoreAliasSuggestion, clearAliasSuggestions, localConfig, presetLoadError, glossaryImporting, newTermOriginal, newTermTranslated, newTermAliases, newTermScope, newGlossaryScopeName, termSearchQuery, glossaryListMode, editingGlossaryScope, editingGlossaryScopeName, deletingScope, highlightedTerm, removedGlossaryTerm, expandedGroups, groupLimits, glossaryScopeOptions, groups, categoryCounts, isActive, isBuiltinEnabled, toggleCategory, toggleBuiltin, addGlossaryScope, renameGlossaryScope, removeGlossaryScope, addTerm, setTermOriginal, setTermScope, setTermAliases, registerTermRow, customizePresetTerm, removeTermEntry, undoRemovedGlossaryTerm, importGlossary, exportGlossary, normalizeTermAliases } = useSettingsTabBindings();
 const suggestionsExpanded = ref(false);
+interface TermCandidateExample {
+  source: string;
+  translated: string;
+}
+interface TermCandidateItem {
+  term: string;
+  count: number;
+  examples: TermCandidateExample[];
+  last_seen?: string;
+}
+const termCandidates = ref<TermCandidateItem[]>([]);
+const termCandidatesExpanded = ref(false);
+const termCandidatesBusy = ref(false);
+const candidateTranslations = reactive<Record<string, string>>({});
+
+async function refreshTermCandidates() {
+  try {
+    const res = await axios.get('/api/terminology/term-candidates');
+    termCandidates.value = Array.isArray(res.data?.candidates) ? res.data.candidates : [];
+  } catch {
+    // Non-blocking: terminology editor works without candidate suggestions.
+  }
+}
+
+async function acceptTermCandidate(item: TermCandidateItem) {
+  if (termCandidatesBusy.value) return;
+  termCandidatesBusy.value = true;
+  try {
+    newTermOriginal.value = item.term;
+    newTermTranslated.value = (candidateTranslations[item.term] || '').trim();
+    newTermAliases.value = '';
+    addTerm();
+    delete candidateTranslations[item.term];
+    termCandidates.value = termCandidates.value.filter(c => c.term !== item.term);
+  } finally {
+    termCandidatesBusy.value = false;
+  }
+}
+
+async function ignoreTermCandidate(item: TermCandidateItem) {
+  if (termCandidatesBusy.value) return;
+  termCandidatesBusy.value = true;
+  try {
+    const res = await axios.post('/api/terminology/term-candidates/ignore', { term: item.term });
+    termCandidates.value = Array.isArray(res.data?.candidates) ? res.data.candidates : [];
+  } finally {
+    termCandidatesBusy.value = false;
+  }
+}
+
+async function clearTermCandidates() {
+  if (termCandidatesBusy.value) return;
+  termCandidatesBusy.value = true;
+  try {
+    await axios.delete('/api/terminology/term-candidates');
+    termCandidates.value = [];
+  } finally {
+    termCandidatesBusy.value = false;
+  }
+}
 // Records collected before the reading add-on (or without it) carry no reading
 // verdict; they are glyph matches and often false positives (お姉ちゃん ↔ 水ちゃん).
 const isLegacySuggestion = (suggestion: { reading_match: boolean | null }) =>
   !!readingAddon.value?.installed && suggestion.reading_match === null;
 const legacySuggestionCount = computed(() => aliasSuggestions.value.filter(isLegacySuggestion).length);
 onMounted(async () => {
-  await startSuggestionReview();
+  await Promise.all([startSuggestionReview(), refreshTermCandidates()]);
   suggestionsExpanded.value = aliasSuggestions.value.length > 0;
+  termCandidatesExpanded.value = termCandidates.value.length > 0;
 });
 onUnmounted(stopSuggestionReview);
 function exampleParts(sentence: string, alias: string) {
@@ -136,6 +198,25 @@ const asrPromptSupport = computed(() => {
           </div>
         </article>
         <button v-if="aliasSuggestions.length" type="button" :disabled="suggestionActionBusy" @click="clearAliasSuggestions">清除全部建議</button>
+      </div>
+    </section>
+    <section v-if="termCandidates.length" class="commercial-panel term-panel suggestion-panel">
+      <button type="button" class="suggestion-heading" :aria-expanded="termCandidatesExpanded" aria-controls="term-candidate-content" @click="termCandidatesExpanded = !termCandidatesExpanded">{{ termCandidatesExpanded ? '▾' : '▸' }} 本場新詞建議（{{ termCandidates.length }}）</button>
+      <div v-if="termCandidatesExpanded" id="term-candidate-content" class="suggestion-content">
+        <p class="field-hint">直播中重複出現但尚未收錄的專有名詞，確認後才會加入術語表。</p>
+        <article v-for="item in termCandidates" :key="item.term" class="suggestion-row">
+          <div class="term-wrap">
+            <strong>{{ item.term }}</strong>
+            <span>{{ item.count }} 次</span>
+          </div>
+          <p v-for="(example, idx) in item.examples.slice(0, 2)" :key="idx" class="suggestion-example">{{ example.source }}<template v-if="example.translated"> → {{ example.translated }}</template></p>
+          <div class="term-wrap">
+            <input v-model="candidateTranslations[item.term]" type="text" placeholder="譯文（可留空保留原詞）" aria-label="建議新詞譯文" />
+            <button type="button" :disabled="termCandidatesBusy" @click="acceptTermCandidate(item)">加入術語表</button>
+            <button type="button" :disabled="termCandidatesBusy" @click="ignoreTermCandidate(item)">忽略</button>
+          </div>
+        </article>
+        <button type="button" :disabled="termCandidatesBusy" @click="clearTermCandidates">清除全部新詞建議</button>
       </div>
     </section>
     <p v-if="removedGlossaryTerm" role="status">已刪除「{{ removedGlossaryTerm.term.original }}」 <button type="button" @click="undoRemovedGlossaryTerm">復原</button></p>

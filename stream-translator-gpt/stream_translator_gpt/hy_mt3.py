@@ -31,7 +31,7 @@ class TermIndex:
                 term = _fold(key)
                 self.by_initial[term[0]].setdefault(term, {})[key] = target
 
-    def match(self, text, limit, protected=()):
+    def match(self, text, limit, protected=(), hit_scores=None):
         if limit <= 0:
             return {}
         # Keep offsets even when half-width voiced kana compose or Latin letters expand.
@@ -67,16 +67,26 @@ class TermIndex:
             if token:
                 for m in re.finditer(re.escape(token), text):
                     used.update(range(*m.span()))
-        hits = {}
+        matched_items = []
+        seen_keys = set()
         for _, start, end, key, target in sorted(spans):
             if not used.isdisjoint(range(start, end)):
                 continue
             used.update(range(start, end))
-            if key not in hits:
-                hits[key] = target
-                if len(hits) == limit:
+            if key not in seen_keys:
+                seen_keys.add(key)
+                matched_items.append((key, target))
+                if hit_scores is None and len(matched_items) == limit:
                     break
-        return hits
+        if hit_scores is not None and len(matched_items) > limit:
+            ranked = sorted(
+                enumerate(matched_items),
+                key=lambda item: (*hit_scores(item[1][0]), -item[0]),
+                reverse=True,
+            )[:limit]
+            ranked.sort(key=lambda item: item[0])
+            matched_items = [pair for _, pair in ranked]
+        return dict(matched_items[:limit])
 
 
 def context_lines(previous, settings):
@@ -95,11 +105,12 @@ def context_lines(previous, settings):
 def select_terms(index, source, previous, settings, repair, protected, *,
                  contextual_disambiguation: bool = False,
                  session_glossary: Mapping[str, str] | None = None, context_rules=None,
-                 context_tracker: SessionContextTracker | None = None):
+                 context_tracker: SessionContextTracker | None = None,
+                 hit_scores=None):
     limit = settings.max_terms if settings else 20
     if contextual_disambiguation and not repair:
         protected = tuple(protected)
-    hits = index.match(source, limit, protected)
+    hits = index.match(source, limit, protected, hit_scores=hit_scores)
     if contextual_disambiguation and not repair and len(hits) < limit:
         hits.update(resolve_contextual_terms(
             source, previous, existing_hits=hits, session_glossary=session_glossary,
@@ -109,12 +120,24 @@ def select_terms(index, source, previous, settings, repair, protected, *,
     background = {}
     spare = min(2, limit - len(hits))
     if not repair and spare > 0:
+        bg_candidates = []
+        bg_seen = set()
         for line in context_lines(previous, settings):
-            for key, value in index.match(line, limit).items():
-                if key not in hits and key not in background:
-                    background[key] = value
-                    if len(background) == spare:
-                        return hits, background
+            for key, value in index.match(line, limit, hit_scores=hit_scores).items():
+                if key not in hits and key not in bg_seen:
+                    bg_seen.add(key)
+                    bg_candidates.append((key, value))
+                    if hit_scores is None and len(bg_candidates) == spare:
+                        return hits, dict(bg_candidates)
+        if hit_scores is not None and len(bg_candidates) > spare:
+            ranked_bg = sorted(
+                enumerate(bg_candidates),
+                key=lambda item: (*hit_scores(item[1][0]), -item[0]),
+                reverse=True,
+            )[:spare]
+            ranked_bg.sort(key=lambda item: item[0])
+            bg_candidates = [pair for _, pair in ranked_bg]
+        background = dict(bg_candidates[:spare])
     return hits, background
 
 

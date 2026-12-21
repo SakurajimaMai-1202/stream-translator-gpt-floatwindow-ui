@@ -183,6 +183,7 @@ terminology:
   glossary: ''
   glossary_list: []
   ignored_alias_suggestions: []
+  ignored_term_candidates: []
   glossary_to_asr_prompt: false
 output:
   output_file: ''

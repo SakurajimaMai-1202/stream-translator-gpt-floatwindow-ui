@@ -359,6 +359,13 @@ class LLMClient():
         self._shadow_counts = Counter()
         self._shadow_counts_lock = threading.RLock()
         self._shadow_attempts = 0
+        from .glossary_optimizer import GlossaryHitTracker, TermCandidateCollector
+        self._glossary_hit_tracker = GlossaryHitTracker()
+        candidate_path = os.environ.get("STREAM_TRANSLATOR_TERM_CANDIDATE_PATH", "").strip() or None
+        self._term_candidate_collector = TermCandidateCollector(
+            known_terms=self.glossary.keys(),
+            persist_path=candidate_path,
+        )
         print(
             f"{INFO}Translation policy: provider={provider}, family={self.model_family}, "
             f"format={self.output_format}, max_tokens={self.max_output_tokens}"
@@ -409,10 +416,14 @@ class LLMClient():
                     glossary, context_terms = select_terms(
                         self.mt3_terms, source_text, previous_sources, settings, repair, preserve_elements,
                         contextual_disambiguation=True, session_glossary=self.session_glossary,
-                        context_tracker=self._context_tracker)
+                        context_tracker=self._context_tracker,
+                        hit_scores=self._glossary_hit_tracker.score)
             else:
                 glossary, context_terms = select_terms(self.mt3_terms, source_text, previous_sources,
-                                                       settings, repair, preserve_elements)
+                                                       settings, repair, preserve_elements,
+                                                       hit_scores=self._glossary_hit_tracker.score)
+            if not repair and glossary:
+                self._glossary_hit_tracker.record_hits(glossary)
         elif self.family_optimizer_enabled:
             glossary = _matching_glossary(source_text, glossary, settings.max_terms)
             if self.contextual_disambiguation and not repair:
@@ -1141,6 +1152,13 @@ class LLMClient():
                 translation_task.translation = normalize_translation_output(
                     translation_task.translation, self.translation_target_language,
                 )
+                if not hasattr(translation_task, "_preview_deadline") and not translation_task.translation_failed:
+                    try:
+                        self._term_candidate_collector.record_pair(
+                            translation_task.transcript or "", translation_task.translation
+                        )
+                    except Exception:
+                        pass
             if not translation_task.translation_failed and not (translation_task.translation or "").strip():
                 self._record_translation_failure(translation_task, ValueError("empty_output"))
         except Exception as exc:

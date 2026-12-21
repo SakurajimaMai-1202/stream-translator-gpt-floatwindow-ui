@@ -1073,6 +1073,7 @@ class TranslationContext:
                 env['SHERPA_ONNX_NUM_THREADS'] = str(threads)
             _apply_source_pythonpath(env, str(cwd))
             env['STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR'] = os.environ.get('STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR', '').strip() or str(resolve_log_dir())
+            env['STREAM_TRANSLATOR_TERM_CANDIDATE_PATH'] = str(Path(env['STREAM_TRANSLATOR_ASR_CORRECTION_LOG_DIR']) / 'glossary_term_candidates.json')
             from backend.core.reading_addon_installer import apply_reading_addon_environment
             apply_reading_addon_environment(env)
             from backend.core.ja_punct_addon_installer import apply_ja_punct_addon_environment

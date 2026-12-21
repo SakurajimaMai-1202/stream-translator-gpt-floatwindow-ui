@@ -520,6 +520,13 @@ def run_inprocess_pipeline(url: str,
             buffered_queue.cancel()
         if provisional is not None:
             provisional.stop()
+        if translator is not None and hasattr(translator, "llm_client"):
+            collector = getattr(translator.llm_client, "_term_candidate_collector", None)
+            if collector is not None:
+                try:
+                    collector.flush()
+                except Exception:
+                    pass
         if hasattr(audio_getter, "stop"):
             audio_getter.stop()
         for pending in queues:

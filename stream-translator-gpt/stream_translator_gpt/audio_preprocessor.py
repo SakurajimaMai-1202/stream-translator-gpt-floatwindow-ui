@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import bisect
 import collections
 import math
@@ -21,6 +23,9 @@ class AudioPreprocessor:
         agc_noise_ceiling_dbfs: float = -50.0,
         agc_noise_window_s: float = 10.0,
         agc_noise_percentile: float = 10.0,
+        agc_silence_recover_delay_s: float = 1.5,
+        agc_silence_recover_tau_s: float = 2.0,
+        agc_silence_recover_floor_dbfs: float | None = None,
         highpass_enabled: bool = False,
         highpass_cutoff_hz: float = 80.0,
     ) -> None:
@@ -35,6 +40,13 @@ class AudioPreprocessor:
         self.agc_noise_ceiling_dbfs = float(agc_noise_ceiling_dbfs)
         self.agc_noise_window_s = max(0.0, float(agc_noise_window_s))
         self.agc_noise_percentile = min(max(float(agc_noise_percentile), 0.0), 100.0)
+        self.agc_silence_recover_delay_s = max(0.0, float(agc_silence_recover_delay_s))
+        self.agc_silence_recover_tau_s = max(0.0, float(agc_silence_recover_tau_s))
+        self.agc_silence_recover_floor_dbfs = (
+            self.agc_target_dbfs
+            if agc_silence_recover_floor_dbfs is None
+            else float(agc_silence_recover_floor_dbfs)
+        )
         self.highpass_enabled = bool(highpass_enabled)
         self.highpass_cutoff_hz = float(highpass_cutoff_hz)
 
@@ -45,6 +57,7 @@ class AudioPreprocessor:
         self._hp_prev_y = 0.0
         self._level_db = self.agc_target_dbfs
         self._prev_lin = 1.0
+        self._silence_duration_s = 0.0
         self._noise_window: collections.deque[tuple[float, float]] = collections.deque()
         self._noise_levels: list[float] = []
         self._noise_window_duration_s = 0.0
@@ -55,6 +68,7 @@ class AudioPreprocessor:
         self._hp_prev_y = 0.0
         self._level_db = self.agc_target_dbfs
         self._prev_lin = 1.0
+        self._silence_duration_s = 0.0
         self._noise_window.clear()
         self._noise_levels.clear()
         self._noise_window_duration_s = 0.0
@@ -125,10 +139,20 @@ class AudioPreprocessor:
         db = 10.0 * math.log10(mean_sq + 1e-12)
 
         if db > self.agc_floor_dbfs:
+            self._silence_duration_s = 0.0
             a_up = 1.0 - math.exp(-1.0 / (self.agc_rise_s * fps)) if self.agc_rise_s > 0 else 1.0
             a_down = 1.0 - math.exp(-1.0 / (self.agc_fall_s * fps)) if self.agc_fall_s > 0 else 1.0
             alpha = a_up if db > self._level_db else a_down
             self._level_db += alpha * (db - self._level_db)
+        else:
+            self._silence_duration_s += frame_dur_s
+            if (
+                self.agc_silence_recover_tau_s > 0
+                and self._silence_duration_s >= self.agc_silence_recover_delay_s
+                and self._level_db > self.agc_silence_recover_floor_dbfs
+            ):
+                alpha_rec = 1.0 - math.exp(-frame_dur_s / self.agc_silence_recover_tau_s)
+                self._level_db += alpha_rec * (self.agc_silence_recover_floor_dbfs - self._level_db)
 
         noise_db = self._update_noise_floor(frame_dur_s, max(db, -100.0))
 

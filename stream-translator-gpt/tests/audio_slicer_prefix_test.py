@@ -216,3 +216,39 @@ def test_task_overlap_tracks_hard_cut_prefix_and_reconnect(slicer, gap):
     normal = outgoing.get_nowait()
     assert normal.audio_overlap_ms == 0
     assert outgoing.get_nowait() is None
+
+
+def test_native_silence_vad_reset_is_conservative_and_preserves_preroll(monkeypatch):
+    slicer = long_slicer(monkeypatch)
+    resets = []
+    slicer.vad.reset_states = lambda: resets.append("reset")
+    silence = np.zeros(FRAME, dtype=np.float32)
+
+    # Less than 4.0s (400 frames of 10ms) of silence must not reset VAD.
+    slicer.vad.event = None
+    for _ in range(399):
+        slicer.put(silence)
+    assert resets == []
+    assert sum(map(len, slicer.audio_buffer)) == PREFIX
+
+    # Reaching 4.0s triggers exactly one conservative reset and preserves pre-roll.
+    slicer.put(silence)
+    assert len(resets) == 1
+    assert slicer._native_vad_silence_resets == 1
+    assert sum(map(len, slicer.audio_buffer)) == PREFIX
+
+    # Continuing silence to 10.0s does not repeatedly reset VAD.
+    for _ in range(600):
+        slicer.put(silence)
+    assert len(resets) == 1
+    assert sum(map(len, slicer.audio_buffer)) == PREFIX
+
+    # After new speech ends, another 4.0s silence can trigger one fresh reset.
+    slicer.vad.event = SimpleNamespace(is_speech_start=True, is_speech=True, is_speech_end=True)
+    slicer.put(np.ones(FRAME, dtype=np.float32))
+    slicer.slice()
+    slicer.vad.event = None
+    for _ in range(400):
+        slicer.put(silence)
+    assert len(resets) == 2
+

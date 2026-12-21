@@ -349,3 +349,39 @@ def test_sliding_noise_floor_matches_numpy_after_expiry_and_reset(percentile):
         if i == 60:
             pre.reset()
             assert pre._update_noise_floor(0.032, -36.25) == -36.25
+
+
+def test_agc_silence_soft_recovery_after_loud_intro_boosts_quiet_reply():
+    loud_op = _sine(1000.0, 3.0, -6.0)
+    silence = np.zeros(int(4.5 * SAMPLE_RATE), dtype=np.float32)
+    quiet_reply = _sine(1000.0, 1.0, -45.0)
+
+    proc_recover = AudioPreprocessor(agc_enabled=True, agc_max_gain_db=30.0)
+    proc_no_recover = AudioPreprocessor(
+        agc_enabled=True, agc_max_gain_db=30.0, agc_silence_recover_tau_s=0.0
+    )
+
+    _process_frames(proc_recover, loud_op)
+    _process_frames(proc_no_recover, loud_op)
+    assert proc_recover._level_db > -10.0
+
+    # Short pause (< 1.5s) does not alter _level_db.
+    short_pause = np.zeros(int(1.0 * SAMPLE_RATE), dtype=np.float32)
+    level_before_pause = proc_recover._level_db
+    _process_frames(proc_recover, short_pause)
+    assert proc_recover._level_db == pytest.approx(level_before_pause, abs=1e-6)
+
+    # Sustained silence softens _level_db back toward target without clearing noise window
+    # and never drops below agc_target_dbfs (preventing loud tail amplification).
+    _process_frames(proc_recover, silence)
+    _process_frames(proc_no_recover, silence)
+    assert proc_recover._level_db >= proc_recover.agc_target_dbfs - 1e-6
+    assert proc_recover._level_db < -15.0
+    assert proc_no_recover._level_db > -10.0
+    assert len(proc_recover._noise_window) > 0
+
+    out_recover = _process_frames(proc_recover, quiet_reply)
+    out_no_recover = _process_frames(proc_no_recover, quiet_reply)
+    assert _rms_dbfs(out_no_recover) == pytest.approx(-45.0, abs=0.1)
+    assert _rms_dbfs(out_recover) > _rms_dbfs(out_no_recover) + 2.5
+

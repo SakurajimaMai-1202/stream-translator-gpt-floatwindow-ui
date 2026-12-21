@@ -199,7 +199,8 @@ class AudioSlicer(LoopWorkerBase):
                  preprocessor=None,
                  omnivad_adaptive_cut_enabled: bool = False,
                  omnivad_adaptive_cut_max_audio_length: float = 14,
-                 omnivad_adaptive_cut_depth_db: float = 12):
+                 omnivad_adaptive_cut_depth_db: float = 12,
+                 native_silence_vad_reset_s: float = 4.0):
         self.preprocessor = preprocessor
         self.min_audio_length = min_audio_length
         self.max_audio_length = max_audio_length
@@ -253,6 +254,14 @@ class AudioSlicer(LoopWorkerBase):
         self._native_buffer_samples = 0
         self._native_prefix_frames = max(0, math.ceil(prefix_retention_length * SAMPLE_RATE /
                                                        FIRERED_FRAME_LENGTH))
+        self._native_silence_reset_threshold = (
+            max(0, round(float(native_silence_vad_reset_s) * SAMPLE_RATE))
+            if native_silence_vad_reset_s and float(native_silence_vad_reset_s) > 0
+            else 0
+        )
+        self._native_silence_samples = 0
+        self._native_silence_reset_done = False
+        self._native_vad_silence_resets = 0
 
         self.disable_vad = disable_vad
         if not self.disable_vad:
@@ -353,6 +362,8 @@ class AudioSlicer(LoopWorkerBase):
                 self._recent_native.append((event is not None and event.is_speech,
                                             frame_received_at, self.last_speech_at))
             if event is not None and event.is_speech_start:
+                self._native_silence_samples = 0
+                self._native_silence_reset_done = False
                 self._native_active = True
                 self._native_end_pending = False
                 self._native_end_sample = None
@@ -362,6 +373,8 @@ class AudioSlicer(LoopWorkerBase):
                 if self.capture_started_at is None:
                     self.capture_started_at = frame_received_at
             if event is not None and event.is_speech:
+                self._native_silence_samples = 0
+                self._native_silence_reset_done = False
                 self._record_speech_energy(chunk)
                 self.speech_count = max(1, self.speech_count)
                 self.last_speech_at = frame_received_at
@@ -376,6 +389,17 @@ class AudioSlicer(LoopWorkerBase):
                 self.last_slice_second = (self._timeline_offset
                                           + (self._native_total_samples - self._native_buffer_samples) / SAMPLE_RATE)
                 self.capture_started_at = frame_received_at
+                if not self._native_active and self._native_silence_reset_threshold > 0:
+                    self._native_silence_samples += len(chunk)
+                    if (
+                        not self._native_silence_reset_done
+                        and self._native_silence_samples >= self._native_silence_reset_threshold
+                    ):
+                        reset_fn = getattr(self.vad, 'reset_states', None)
+                        if callable(reset_fn):
+                            reset_fn()
+                        self._native_silence_reset_done = True
+                        self._native_vad_silence_resets += 1
 
     def _at_length_limit(self, duration):
         if self._adaptive_start is not None:
@@ -590,6 +614,8 @@ class AudioSlicer(LoopWorkerBase):
                     self._last_speech_prob = 0.0
                     self._native_active = False
                     self._native_end_pending = False
+                    self._native_silence_samples = 0
+                    self._native_silence_reset_done = False
                     self.speech_count = 0
                 if activity is not None:
                     activity.set_speech_pending(False)

@@ -71,14 +71,14 @@ BUILTIN_SESSION_PRESETS: tuple[dict[str, Any], ...] = (
     {
         "id": "general_video",
         "name": "一般影片",
-        "description": "通用術語、即時原文預覽、不開開頭緩衝",
+        "description": "通用術語、即時原文預覽、低延遲開頭緩衝",
         "builtin": True,
         "settings": {
             "transcription": {"language": "ja"},
             "translation": {
                 "target_language": "Traditional Chinese",
                 "provisional_translation_mode": "original_preview",
-                "startup_audio_buffer_mode": "off",
+                "startup_audio_buffer_mode": "low_latency",
                 "hy_mt2_style_text": "使用自然、簡潔的台灣繁體中文直播字幕；保留原文語氣，不要補充原文沒有的資訊；只輸出譯文。",
             },
             "terminology": {

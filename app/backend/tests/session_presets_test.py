@@ -87,7 +87,7 @@ def test_session_presets_crud_and_apply_preserve_api_keys(tmp_path, monkeypatch)
     applied = res.json()
     assert applied["active_session_preset"] == "general_video"
     assert applied["config"]["translation"]["provisional_translation_mode"] == "original_preview"
-    assert applied["config"]["translation"]["startup_audio_buffer_mode"] == "off"
+    assert applied["config"]["translation"]["startup_audio_buffer_mode"] == "low_latency"
 
     # 3b. Apply English tech keynote switches language to English and enables tech_keynote glossary
     res = client.post("/api/config/session-presets/en_tech_keynote/apply")

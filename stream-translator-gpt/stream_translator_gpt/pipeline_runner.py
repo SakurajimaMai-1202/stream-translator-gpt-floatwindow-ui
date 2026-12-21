@@ -421,7 +421,7 @@ def run_inprocess_pipeline(url: str,
         and load_asr is not None and (options.get("loopback") or
         url.lower() in ("process_audio", "device", "loopback") or is_url(url))
     )
-    audio_getter = buffered_queue = provisional = None
+    audio_getter = buffered_queue = provisional = translator = None
     queues = ()
 
     def open_source():

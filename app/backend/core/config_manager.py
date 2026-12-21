@@ -448,6 +448,7 @@ class ConfigManager:
             'builtin_disabled': [],
             'schema_version': 2,
             'translation_glossary_audit_enabled': False,
+            'contextual_disambiguation': True,
             'terminology_glossary': {},
             'glossary': '',
             'glossary_list': [],
@@ -1507,6 +1508,7 @@ class ConfigManager:
             translation_provider = 'openai'
         args.update({
             'translation_glossary_audit_enabled': config.get('terminology', {}).get('translation_glossary_audit_enabled', False),
+            'contextual_disambiguation': bool(config.get('terminology', {}).get('contextual_disambiguation', True)),
             'translation_provider': translation_provider,
             'translation_history_size': translation_config.get('translation_history_size', 0),
             'translation_timeout': translation_config.get('translation_timeout', 10),

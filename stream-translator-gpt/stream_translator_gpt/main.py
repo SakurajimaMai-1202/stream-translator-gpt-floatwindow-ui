@@ -559,6 +559,11 @@ def cli():
         help='Terminology glossary as a JSON string, e.g. \'{"FPS":"每秒幀數","CPU":"中央處理器"}\'.'
     )
     parser.add_argument(
+        '--contextual_disambiguation',
+        action='store_true',
+        help='Enable context-aware glossary disambiguation (FPS/RPG/VTuber) using recent Japanese utterances.',
+    )
+    parser.add_argument(
         '--translation_glossary_audit_enabled',
         action='store_true',
         help='Audit glossary compliance and aggregate repeated missing terminology.',

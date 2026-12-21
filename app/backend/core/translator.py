@@ -891,7 +891,7 @@ class TranslationContext:
             'asr_correction_rules', 'asr_corrections_case_sensitive',
             'gpt_model', 'gemini_model', 'translation_prompt', 'translation_glossary',
             'translation_target_language',
-            'translation_glossary_audit_enabled', 'translation_history_size',
+            'translation_glossary_audit_enabled', 'contextual_disambiguation', 'translation_history_size',
             'translation_timeout', 'gpt_base_url', 'gemini_base_url', 'processing_proxy',
             'translation_model_family', 'translation_output_format',
             'translation_max_concurrency', 'translation_max_output_tokens',

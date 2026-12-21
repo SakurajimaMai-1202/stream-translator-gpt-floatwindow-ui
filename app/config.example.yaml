@@ -176,6 +176,7 @@ terminology:
   schema_version: 2
   custom_glossary_scopes: []
   translation_glossary_audit_enabled: false
+  contextual_disambiguation: true  # 依近期日語對話判斷多義詞的譯法
   terminology_glossary: {}
   glossary: ''
   glossary_list: []

@@ -3,9 +3,9 @@ import unittest
 from stream_translator_gpt.llm_translator import LLMClient
 
 
-def make_client(**options):
+def make_client(model="Hy-MT3", **options):
     return LLMClient(
-        llm_type="GPT", model="Hy-MT3", model_family="hy_mt2",
+        llm_type="GPT", model=model, model_family="hy_mt2",
         prompt="Translate to Traditional Chinese", history_size=3, proxy="",
         use_json_result=False, api_key="dummy", base_url="https://example.invalid/v1",
         **options)
@@ -22,6 +22,23 @@ def prime_fps(client):
 
 
 class ContextWiringTests(unittest.TestCase):
+    def test_hy_mt2_context(self):
+        options = dict(model="tencent/HY-MT1.5-7B", hy_mt2_optimizer_enabled=True,
+                       hy_mt2_native_mt3=False, contextual_disambiguation=True)
+        client = make_client(**options)
+        self.assertIsNone(client.mt3_terms)
+        terms(client, "敵が見えた", repair=True)
+        self.assertIsNone(client._context_tracker)
+        prime_fps(client)
+        self.assertEqual(terms(client, "ピークしよう")["ピーク"], "探頭")
+        self.assertNotIn("ピーク", terms(client, "ピークしよう", repair=True))
+        client.reset_context()
+        self.assertNotIn("ピーク", terms(client, "ピークしよう"))
+
+        personal = make_client(glossary={"ピーク": "高峰"}, **options)
+        prime_fps(personal)
+        self.assertEqual(terms(personal, "ピークしよう")["ピーク"], "高峰")
+
     def test_default_off(self):
         client = make_client()
         self.assertIsNotNone(client.mt3_terms)

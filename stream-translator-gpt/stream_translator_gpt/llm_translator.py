@@ -415,6 +415,19 @@ class LLMClient():
                                                        settings, repair, preserve_elements)
         elif self.family_optimizer_enabled:
             glossary = _matching_glossary(source_text, glossary, settings.max_terms)
+            if self.contextual_disambiguation and not repair:
+                from .context_glossary import SessionContextTracker, resolve_contextual_terms
+                with self._history_lock:
+                    if self._context_tracker is None:
+                        self._context_tracker = SessionContextTracker()
+                    self._context_tracker.update(source_text)
+                    resolved = resolve_contextual_terms(
+                        source_text, previous_sources, existing_hits=glossary,
+                        session_glossary=self.session_glossary,
+                        limit=max(0, settings.max_terms - len(glossary)),
+                        context_tracker=self._context_tracker)
+                if resolved:
+                    glossary = {**resolved, **glossary}
         request = TranslationRequest(
             segment_id=segment_id, source_text=source_text,
             previous_sources=tuple(previous_sources), glossary=glossary,

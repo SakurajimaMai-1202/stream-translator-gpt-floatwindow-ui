@@ -49,9 +49,9 @@ BUILTIN_SESSION_PRESETS: tuple[dict[str, Any], ...] = (
         },
     },
     {
-        "id": "fps_collab",
-        "name": "FPS / 多人聯動",
-        "description": "快速報點口吻、情境術語消歧、低延遲預覽",
+        "id": "cosplay_chat",
+        "name": "Cosplay 雜談",
+        "description": "日→繁中、Cosplay 與活動術語、情境消歧、即時原文預覽",
         "builtin": True,
         "settings": {
             "transcription": {"language": "ja"},
@@ -59,38 +59,18 @@ BUILTIN_SESSION_PRESETS: tuple[dict[str, Any], ...] = (
                 "target_language": "Traditional Chinese",
                 "provisional_translation_mode": "original_preview",
                 "startup_audio_buffer_mode": "low_latency",
-                "hy_mt2_style_text": "簡潔俐落的台灣繁體中文遊戲直播字幕，保留報點、方向、數量與語氣，不補完未說出的主詞。",
+                "hy_mt2_style_text": "自然、簡潔、口語化的台灣繁體中文直播字幕，適合 Coser 雜談與活動分享，保留口語與專有名詞。",
             },
             "terminology": {
                 "use_terminology_glossary": True,
-                "active_categories": ["general_chat", "hololive_vtuber"],
-                "contextual_disambiguation": True,
-            },
-        },
-    },
-    {
-        "id": "singing_stream",
-        "name": "歌枠 / 音樂雜談",
-        "description": "關閉暫譯避免歌詞閃爍，保留 Hololive 術語與情境消歧",
-        "builtin": True,
-        "settings": {
-            "transcription": {"language": "ja"},
-            "translation": {
-                "target_language": "Traditional Chinese",
-                "provisional_translation_mode": "off",
-                "startup_audio_buffer_mode": "off",
-                "hy_mt2_style_text": "自然、簡潔、口語化的台灣繁體中文直播字幕",
-            },
-            "terminology": {
-                "use_terminology_glossary": True,
-                "active_categories": ["general_chat", "hololive_vtuber"],
+                "active_categories": ["general_chat", "cosplay"],
                 "contextual_disambiguation": True,
             },
         },
     },
     {
         "id": "general_video",
-        "name": "一般影片 / 節目",
+        "name": "一般影片",
         "description": "通用術語、關閉暫譯、完整開頭緩衝不漏句",
         "builtin": True,
         "settings": {
@@ -100,6 +80,26 @@ BUILTIN_SESSION_PRESETS: tuple[dict[str, Any], ...] = (
                 "provisional_translation_mode": "off",
                 "startup_audio_buffer_mode": "full_capture",
                 "hy_mt2_style_text": "使用自然、簡潔的台灣繁體中文直播字幕；保留原文語氣，不要補充原文沒有的資訊；只輸出譯文。",
+            },
+            "terminology": {
+                "use_terminology_glossary": True,
+                "active_categories": ["general_chat"],
+                "contextual_disambiguation": False,
+            },
+        },
+    },
+    {
+        "id": "en_tech_keynote",
+        "name": "英文科技發表會",
+        "description": "英→繁中、保留產品型號與規格數字、即時原文預覽",
+        "builtin": True,
+        "settings": {
+            "transcription": {"language": "en"},
+            "translation": {
+                "target_language": "Traditional Chinese",
+                "provisional_translation_mode": "original_preview",
+                "startup_audio_buffer_mode": "low_latency",
+                "hy_mt2_style_text": "自然、專業、簡潔的台灣繁體中文科技發表會字幕，保留英文專有名詞、產品型號、規格數字與縮寫，不自行補充資訊。",
             },
             "terminology": {
                 "use_terminology_glossary": True,

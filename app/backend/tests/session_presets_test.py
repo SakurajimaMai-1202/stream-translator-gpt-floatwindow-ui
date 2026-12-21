@@ -82,12 +82,17 @@ def test_session_presets_crud_and_apply_preserve_api_keys(tmp_path, monkeypatch)
     assert saved["settings"]["translation"]["provisional_translation_mode"] == "provisional_translate"
 
     # 3. Apply a built-in preset updates session fields while keeping secrets intact
-    res = client.post("/api/config/session-presets/singing_stream/apply")
+    res = client.post("/api/config/session-presets/general_video/apply")
     assert res.status_code == 200
     applied = res.json()
-    assert applied["active_session_preset"] == "singing_stream"
+    assert applied["active_session_preset"] == "general_video"
     assert applied["config"]["translation"]["provisional_translation_mode"] == "off"
-    assert applied["config"]["translation"]["startup_audio_buffer_mode"] == "off"
+    assert applied["config"]["translation"]["startup_audio_buffer_mode"] == "full_capture"
+
+    # 3b. Apply English tech keynote switches transcription language to English
+    res = client.post("/api/config/session-presets/en_tech_keynote/apply")
+    assert res.status_code == 200
+    assert res.json()["config"]["transcription"]["language"] == "en"
     # Secrets remain untouched on disk
     disk_cfg = manager.get_config()
     assert disk_cfg["translation"]["openai_api_key"] == "sk-keep-me-safe"

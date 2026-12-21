@@ -61,10 +61,20 @@ DEFAULT_CONTEXT_RULES = (
 )
 
 
+_INDICATOR_EXCLUSIONS = {
+    "敵": ("素敵",),
+    "弾": ("弾き語り", "弾く", "弾け"),
+    "ダウン": ("ダウンロード", "カウントダウン"),
+    "リング": ("イヤリング", "ペアリング", "ヒーリング"),
+}
+
+
 def _matches_indicator(word: str, line: str) -> bool:
-    if word == "ダウン":
-        return word in line.replace("ダウンロード", " ")
-    return bool(word) and word in line
+    if not word:
+        return False
+    for excluded in _INDICATOR_EXCLUSIONS.get(word, ()):
+        line = line.replace(excluded, " ")
+    return word in line
 
 
 def detect_active_context(previous_sources: Sequence[str], current_source: str = "", *,

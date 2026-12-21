@@ -1,4 +1,6 @@
 """Hy-MT3 native user prompts and literal, span-aware term selection."""
+from __future__ import annotations
+
 import re
 import unicodedata
 from collections import defaultdict

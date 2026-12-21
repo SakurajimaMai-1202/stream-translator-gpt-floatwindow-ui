@@ -20,8 +20,8 @@ android {
         applicationId = "com.streamtranslator.subtitle"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.6.6"
+        versionCode = 5
+        versionName = "1.6.7"
     }
     signingConfigs {
         if (signingProps != null) {

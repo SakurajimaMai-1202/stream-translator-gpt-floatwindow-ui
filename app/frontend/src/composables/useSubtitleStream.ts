@@ -1,11 +1,15 @@
 import { ref, watch, type Ref } from 'vue';
-import { updateLine, trimLines, type SubtitleLine } from './subtitleStreamLogic';
+import {
+  updateLine, trimLines, trimLinesWithRetention, computeReadabilityHoldMs,
+  type SubtitleLine, type RetentionOptions,
+} from './subtitleStreamLogic';
 export interface SubtitleStreamOptions {
   transport: 'sse' | 'broadcast';
   maxItems: () => number;
   queueLatency: boolean;
   typingEffect?: Ref<boolean>;
   trimAll?: boolean;
+  retention?: RetentionOptions;
   trimBeforeTyping?: boolean;
   scrollOnReplacement?: boolean;
   scrollDuringTyping?: boolean;
@@ -107,6 +111,7 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
   let lastEventId = '';
   let sse: EventSource | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let retentionTimer: ReturnType<typeof setTimeout> | null = null;
 
   let discoveryController: AbortController | null = null;
   let connectionGeneration = 0;
@@ -122,6 +127,36 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
   function clearReconnectTimer() {
     if (reconnectTimer !== null) clearTimeout(reconnectTimer);
     reconnectTimer = null;
+  }
+
+  function clearRetentionTimer() {
+    if (retentionTimer !== null) clearTimeout(retentionTimer);
+    retentionTimer = null;
+  }
+
+  function scheduleRetentionTrim() {
+    clearRetentionTimer();
+    const retention = options.retention;
+    if (disposed || !retention) return;
+
+    const limit = options.maxItems();
+    const overflow = subtitles.value.length - Math.max(retention.respectSingleLine === false ? 1 : 0, limit);
+    const now = Date.now();
+    let delay = Infinity;
+    for (let index = 0; index < overflow; index++) {
+      const line = subtitles.value[index];
+      if (line.finalized_at === undefined) continue;
+      const holdMs = computeReadabilityHoldMs(line, retention);
+      delay = Math.min(delay, Math.max(1, holdMs - (now - line.finalized_at)));
+    }
+    if (delay === Infinity) return;
+
+    retentionTimer = setTimeout(() => {
+      retentionTimer = null;
+      if (disposed || !options.retention) return;
+      trimLinesWithRetention(subtitles.value, options.maxItems(), !!options.trimAll, stopTyping, Date.now(), options.retention);
+      scheduleRetentionTrim();
+    }, delay);
   }
 
   function getApiBase(): string {
@@ -221,7 +256,19 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
 
     const result = updateLine(subtitles.value, data, broadcast, options.queueLatency);
     if (!result) return;
-    const trim = () => trimLines(subtitles.value, options.maxItems(), !!options.trimAll, stopTyping);
+    if ('removed' in result && result.removed) {
+      stopTyping(result.item.id);
+      scheduleRetentionTrim();
+      return;
+    }
+    const trim = () => {
+      if (options.retention) {
+        trimLinesWithRetention(subtitles.value, options.maxItems(), !!options.trimAll, stopTyping, Date.now(), options.retention);
+        scheduleRetentionTrim();
+      } else {
+        trimLines(subtitles.value, options.maxItems(), !!options.trimAll, stopTyping);
+      }
+    };
     if (!result.replaced && options.trimBeforeTyping) trim();
     startTyping(result.item.id);
     if (result.replaced && !options.scrollOnReplacement) return;
@@ -244,6 +291,7 @@ export function useSubtitleStream(options: SubtitleStreamOptions) {
 
   function dispose() {
     disposed = true;
+    clearRetentionTimer();
     discoveryController?.abort();
     discoveryController = null;
     closeSource();

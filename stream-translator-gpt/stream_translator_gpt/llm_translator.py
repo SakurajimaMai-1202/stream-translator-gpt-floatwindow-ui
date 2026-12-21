@@ -237,7 +237,9 @@ class LLMClient():
                  api_key: str | None = None,
                  base_url: str | None = None,
                  request_timeout: float = 30.0,
-                 hy_mt2_native_mt3: bool = False) -> None:
+                 hy_mt2_native_mt3: bool = False,
+                 contextual_disambiguation: bool = False,
+                 session_glossary: "dict | None" = None) -> None:
         if llm_type not in (self.LLM_TYPE.GPT, self.LLM_TYPE.GEMINI):
             raise ValueError(f'Unknow LLM type: {llm_type}')
         print(f'{INFO}Using {model} API as translation engine.')
@@ -332,6 +334,9 @@ class LLMClient():
         if (self.model_family == "hy_mt2" and self.translation_target_language
                 and (hy_mt2_native_mt3 or re.search(r"hy[-_ ]?mt3", f"{model} {model_family}", re.I))):
             self.mt3_terms = TermIndex(self.glossary)
+        self.contextual_disambiguation = bool(contextual_disambiguation)
+        self.session_glossary = dict(session_glossary) if session_glossary else {}
+        self._context_tracker = None
         self.glossary_auditor = TranslationGlossaryAuditor(
             self.glossary,
             enabled=glossary_audit_enabled, term_index=self.mt3_terms,
@@ -367,6 +372,10 @@ class LLMClient():
                 return "", ""
             return self.history_pairs[-1]
 
+    def set_session_glossary(self, entries: "dict | None") -> None:
+        with self._history_lock:
+            self.session_glossary = dict(entries) if entries else {}
+
     def reset_context(self):
         with self._history_lock:
             self._context_generation += 1
@@ -375,6 +384,8 @@ class LLMClient():
             self._pending_sources.clear()
             if self.hy_mt2_context is not None:
                 self.hy_mt2_context.clear()
+            if self._context_tracker is not None:
+                self._context_tracker.reset()
 
     def prepare_translation_request(self, source_text, segment_id=0, previous_sources=(),
                                     candidates=None, preserve_elements=(), repair=False, residual_kana=()):
@@ -389,8 +400,19 @@ class LLMClient():
         if self.mt3_terms is not None:
             from .hy_mt3 import select_terms
             previous_sources = tuple(line for line in previous_sources if line.strip() != source_text.strip())
-            glossary, context_terms = select_terms(self.mt3_terms, source_text, previous_sources,
-                                                   settings, repair, preserve_elements)
+            if self.contextual_disambiguation and not repair:
+                with self._history_lock:
+                    if self._context_tracker is None:
+                        from .context_glossary import SessionContextTracker
+                        self._context_tracker = SessionContextTracker()
+                    self._context_tracker.update(source_text)
+                    glossary, context_terms = select_terms(
+                        self.mt3_terms, source_text, previous_sources, settings, repair, preserve_elements,
+                        contextual_disambiguation=True, session_glossary=self.session_glossary,
+                        context_tracker=self._context_tracker)
+            else:
+                glossary, context_terms = select_terms(self.mt3_terms, source_text, previous_sources,
+                                                       settings, repair, preserve_elements)
         elif self.family_optimizer_enabled:
             glossary = _matching_glossary(source_text, glossary, settings.max_terms)
         request = TranslationRequest(

@@ -21,7 +21,7 @@ def test_pipeline_does_not_construct_sdk_clients_without_translation(monkeypatch
     with pytest.raises(RuntimeError, match='stop'):
         pipeline_runner.run_inprocess_pipeline('test.wav', {
             'openai_api_key': 'openai-key', 'google_api_key': 'google-key'
-        }, object())
+        }, SimpleNamespace())
     openai.assert_not_called()
     google.assert_not_called()
 

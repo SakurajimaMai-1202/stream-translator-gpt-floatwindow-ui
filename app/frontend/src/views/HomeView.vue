@@ -969,14 +969,17 @@ function applySimpleAsr() {
 watch([() => interfaceMode.isSimple, selectedInputLanguage, () => store.isRunning], applySimpleAsr);
 
 watch(
-  [selectedAsrModelId, () => runtimeCapabilities.value?.asr_model_capabilities],
+  [selectedAsrModelId, selectedInputLanguage, () => runtimeCapabilities.value?.asr_model_capabilities],
   () => {
     if (interfaceMode.isSimple) return;
-    selectedInputLanguage.value = coerceLanguageForModel(
+    const coerced = coerceLanguageForModel(
       runtimeCapabilities.value?.asr_model_capabilities,
       selectedAsrModelId.value,
       selectedInputLanguage.value,
     );
+    if (coerced !== selectedInputLanguage.value) {
+      selectedInputLanguage.value = coerced;
+    }
   },
   { immediate: true, flush: 'post' },
 );

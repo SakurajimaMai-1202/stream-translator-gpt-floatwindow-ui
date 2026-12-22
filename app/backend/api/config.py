@@ -526,7 +526,11 @@ async def delete_session_preset(preset_id: str):
 @router.post("/session-presets/{preset_id}/apply")
 async def apply_session_preset(preset_id: str):
     """一鍵套用指定的場次設定檔（僅更新非敏感場次設定）"""
-    from backend.core.session_presets import find_preset, sanitize_preset_settings
+    from backend.core.session_presets import (
+        coerce_preset_language_for_config,
+        find_preset,
+        sanitize_preset_settings,
+    )
 
     def _apply():
         manager = get_config_manager()
@@ -534,7 +538,10 @@ async def apply_session_preset(preset_id: str):
         preset = find_preset(current, preset_id)
         if preset is None:
             return None, None
-        safe_patch = sanitize_preset_settings(preset.get("settings"))
+        safe_patch = coerce_preset_language_for_config(
+            sanitize_preset_settings(preset.get("settings")),
+            current,
+        )
         for section, values in safe_patch.items():
             manager.update_section(section, dict(values))
         manager.update_section("ui", {"active_session_preset": preset["id"]})

@@ -795,6 +795,8 @@ function latencyLabel(sub: DesktopSubtitle): string {
 @media (prefers-reduced-transparency: reduce) { .settings-aside { backdrop-filter: none; background: var(--bg); } }
 
 .is-provisional { opacity: 0.72; font-style: italic; }
-.provisional-badge { display: inline-block; font-style: normal; font-size: 0.65em; line-height: 1.2; padding: 0.05em 0.35em; margin-right: 0.35em; border-radius: 4px; background: rgba(251, 191, 36, 0.24); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.5); vertical-align: middle; }
+.provisional-badge { display: inline-block; font-style: normal; font-weight: 600; font-size: 0.65em; line-height: 1.2; padding: 0.05em 0.35em; margin-right: 0.35em; border-radius: 4px; background: rgba(251, 191, 36, 0.24); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.5); vertical-align: middle; }
+.desktop-root.theme-light .provisional-badge { background: rgba(217, 119, 6, 0.16); color: #92400e; border-color: rgba(180, 83, 9, 0.45); }
+@media (prefers-color-scheme: light) { .desktop-root:not(.theme-dark) .provisional-badge { background: rgba(217, 119, 6, 0.16); color: #92400e; border-color: rgba(180, 83, 9, 0.45); } }
 
 </style>

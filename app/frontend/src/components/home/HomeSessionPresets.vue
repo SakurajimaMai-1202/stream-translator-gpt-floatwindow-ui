@@ -2,9 +2,13 @@
 import { ref, computed, onMounted, watch } from 'vue';
 import { configApi, type SessionPreset } from '../../services/api';
 import { useHomeContext } from '../../composables/home/homeContext';
+import { coerceLanguageForModel } from '../../utils/asrCapabilities';
 
 const {
   store,
+  interfaceMode,
+  selectedAsrModelId,
+  runtimeCapabilities,
   selectedInputLanguage,
   selectedOutputLanguage,
   addLog,
@@ -55,16 +59,23 @@ async function applyPreset(preset: SessionPreset) {
     const result = await configApi.applySessionPreset(preset.id);
     activePresetId.value = result.active_session_preset;
     store.applyConfigSnapshot(result.config);
-    const nextInputLang = result.config?.transcription?.language;
-    if (typeof nextInputLang === 'string' && nextInputLang) {
+    const rawLang = result.config?.transcription?.language;
+    const nextInputLang = typeof rawLang === 'string' && rawLang
+      ? (interfaceMode.isSimple
+          ? rawLang
+          : coerceLanguageForModel(runtimeCapabilities.value?.asr_model_capabilities, selectedAsrModelId.value, rawLang))
+      : '';
+    if (nextInputLang) {
       selectedInputLanguage.value = nextInputLang;
     }
     const nextOutputLang = result.config?.translation?.target_language;
     if (typeof nextOutputLang === 'string' && nextOutputLang) {
       selectedOutputLanguage.value = nextOutputLang;
     }
-    addLog(`已套用場次設定檔：${preset.name}`);
-    showMessage(`已套用「${preset.name}」`);
+    const presetLang = preset.settings?.transcription?.language;
+    const keptLang = Boolean(presetLang && nextInputLang && nextInputLang !== presetLang);
+    addLog(`已套用場次設定檔：${preset.name}${keptLang ? '（目前語音模型不支援此輸入語言，已維持原語言）' : ''}`);
+    showMessage(keptLang ? `已套用「${preset.name}」（輸入語言維持原模型支援語言）` : `已套用「${preset.name}」`);
   } catch (error: any) {
     const msg = error?.response?.data?.detail || error?.message || '套用失敗';
     showMessage(msg, true);

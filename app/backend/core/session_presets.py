@@ -217,3 +217,31 @@ def make_custom_preset(
         "builtin": False,
         "settings": preset_settings,
     }
+
+
+def coerce_preset_language_for_config(
+    safe_patch: dict[str, dict[str, Any]],
+    config: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Keep preset transcription.language compatible with fixed/limited ASR models in advanced mode."""
+    from backend.core.asr_model_capabilities import coerce_model_language
+
+    transcription_patch = safe_patch.get("transcription")
+    if not isinstance(transcription_patch, dict) or "language" not in transcription_patch:
+        return safe_patch
+    if str((config.get("interface") or {}).get("mode") or "").strip().lower() == "simple":
+        return safe_patch
+
+    tx = config.get("transcription") if isinstance(config, dict) else {}
+    backend = str(tx.get("backend") or "").strip().lower().replace("_", "-")
+    if tx.get("use_sensevoice_asr") or backend == "sensevoice":
+        model_id = str(tx.get("sensevoice_model") or "iic/SenseVoiceSmall").strip()
+    elif tx.get("use_nemo_asr") or backend == "parakeet-ctc-ja":
+        model_id = str(tx.get("nemo_asr_model") or "nvidia/parakeet-tdt-0.6b-v3").strip()
+    elif tx.get("use_qwen3_asr") or backend == "qwen3-asr":
+        model_id = str(tx.get("qwen3_asr_model") or "Qwen/Qwen3-ASR-1.7B").strip()
+    else:
+        return safe_patch
+
+    transcription_patch["language"] = coerce_model_language(model_id, transcription_patch["language"])
+    return safe_patch

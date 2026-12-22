@@ -120,3 +120,49 @@ def test_snapshot_current_session_settings_never_includes_secrets(tmp_path):
     cfg["translation"]["openai_api_key"] = "sk-secret"
     snap = snapshot_current_session_settings(cfg)
     assert "openai_api_key" not in snap.get("translation", {})
+
+
+def test_apply_english_preset_keeps_japanese_for_fixed_haas_model(tmp_path, monkeypatch):
+    from backend.core.cpu_asr_runtime import HAAS_MODEL_ID
+
+    client, manager = _make_client(tmp_path, monkeypatch)
+    manager.update_section("interface", {"mode": "advanced"})
+    manager.update_section(
+        "transcription",
+        {
+            "backend": "parakeet-ctc-ja",
+            "use_nemo_asr": True,
+            "use_qwen3_asr": False,
+            "use_sensevoice_asr": False,
+            "nemo_asr_model": HAAS_MODEL_ID,
+            "language": "ja",
+        },
+    )
+
+    res = client.post("/api/config/session-presets/en_tech_keynote/apply")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["config"]["transcription"]["language"] == "ja"
+    assert "tech_keynote" in body["config"]["terminology"]["active_categories"]
+
+
+def test_apply_english_preset_allows_en_in_simple_mode_even_when_current_model_is_haas(tmp_path, monkeypatch):
+    from backend.core.cpu_asr_runtime import HAAS_MODEL_ID
+
+    client, manager = _make_client(tmp_path, monkeypatch)
+    manager.update_section("interface", {"mode": "simple"})
+    manager.update_section(
+        "transcription",
+        {
+            "backend": "parakeet-ctc-ja",
+            "use_nemo_asr": True,
+            "use_qwen3_asr": False,
+            "use_sensevoice_asr": False,
+            "nemo_asr_model": HAAS_MODEL_ID,
+            "language": "ja",
+        },
+    )
+
+    res = client.post("/api/config/session-presets/en_tech_keynote/apply")
+    assert res.status_code == 200
+    assert res.json()["config"]["transcription"]["language"] == "en"

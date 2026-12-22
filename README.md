@@ -4,9 +4,9 @@
 
 將直播、影片、遊戲或其他系統音訊轉為原文與翻譯字幕，透過桌面浮動視窗或區網字幕頁呈現。可依硬體與使用需求，選擇本機模型、雲端服務，或兩者搭配的處理方式。
 
-[下載最新版](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/releases/latest) · [更新說明](app/docs/RELEASE_NOTES_v1.6.7_zh-TW.md) · [操作指南](USER_GUIDE.md) · [觀看示範](https://youtu.be/p1O2Ecu4js0) · [回報問題](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/issues)
+[下載最新版](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/releases/latest) · [更新說明](app/docs/RELEASE_NOTES_v1.6.8_zh-TW.md) · [操作指南](USER_GUIDE.md) · [觀看示範](https://youtu.be/p1O2Ecu4js0) · [回報問題](https://github.com/SakurajimaMai-1202/stream-translator-gpt-floatwindow-ui/issues)
 
-![Version](https://img.shields.io/badge/version-v1.6.7-blue)
+![Version](https://img.shields.io/badge/version-v1.6.8-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![CPU](https://img.shields.io/badge/ASR-CPU-blueviolet)
 ![CUDA](https://img.shields.io/badge/ASR-NVIDIA%20CUDA-green)
@@ -26,16 +26,14 @@
 
 適合直播字幕、遊戲與影音翻譯，以及需要跨裝置觀看字幕的使用情境。完成模型與執行環境準備後，可使用本機音源搭配本機辨識及翻譯；使用雲端服務時則需要網路與對應 API 金鑰。
 
-## v1.6.7 更新亮點
+## v1.6.8 更新亮點
 
-- **場次快速設定。** 首頁一鍵切換「VTuber 雜談」「Cosplay 雜談」「一般影片」「英文科技發表會」，也能把目前設定存成自己的場次。
-- **長句先看原文。** 可選擇在長句說完前先顯示原文預覽（或即時暫譯），正式譯文到了再取代；預覽不會寫進字幕檔。
-- **開頭不漏聽。** 啟動時先緩衝開頭音訊，剛按下開始時說的話也會被辨識。
-- **多義詞翻得更對。** 依最近的對話判斷是遊戲、直播或 VTuber 情境，再決定多義詞的譯法（實驗功能，預設開啟）。
-- **本場新詞建議。** 直播中反覆出現、還沒收錄的專有名詞會列在術語表，填好譯法就能一鍵加入。
-- **字幕更好讀。** 新字幕出現時上一句會多停留一下；日文長句的切句位置更自然。
+- **長句更早看到原文。** 使用 CPU 語音辨識時，連續說話約 2 秒就先顯示原文預覽，正式譯文到了再取代；預覽不會寫進字幕檔。
+- **預設就有預覽與開頭保護。** 新安裝會預設開啟原文預覽與低延遲開頭緩衝；已儲存過的設定不會被更改。
+- **場次切換更可靠。** 套用場次時，若語音模型不支援該語言，會維持可用的語言並提示。
+- **暫時字幕不殘留。** 被判定為雜訊、重複或併入前一句的預覽會自動清除。
 
-CUDA 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.7 的 CPU ASR 元件。完整內容請參閱 [v1.6.7 更新說明](app/docs/RELEASE_NOTES_v1.6.7_zh-TW.md)。
+CUDA 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.8 的 CPU ASR 元件。完整內容請參閱 [v1.6.8 更新說明](app/docs/RELEASE_NOTES_v1.6.8_zh-TW.md)。
 
 ## 下載與安裝
 
@@ -52,8 +50,8 @@ CUDA 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.7 的 
 
 | 程式 | 適用情境 | 檔名 |
 | --- | --- | --- |
-| **遠端字幕視窗** | 另一台 Windows 電腦，外觀同主程式浮動字幕，免安裝 | `StreamTranslatorRemoteSubtitle-v1.6.7.exe` |
-| **Android 字幕 app** | Android 8.0 以上手機或平板，可懸浮在其他 app 上 | `StreamTranslatorSubtitle-Android-v1.6.7.apk` |
+| **遠端字幕視窗** | 另一台 Windows 電腦，外觀同主程式浮動字幕，免安裝 | `StreamTranslatorRemoteSubtitle-v1.6.8.exe` |
+| **Android 字幕 app** | Android 8.0 以上手機或平板，可懸浮在其他 app 上 | `StreamTranslatorSubtitle-Android-v1.6.8.apk` |
 
 初次使用可從 **CPU 完整包＋雲端翻譯**開始。CPU 完整包已內附 CPU ASR 執行環境，無須另裝 CPU ASR Sidecar。
 
@@ -62,7 +60,7 @@ CUDA 版搭配 CPU 語音辨識的使用者，**必須重新安裝** v1.6.7 的 
 ### 安裝步驟
 
 1. **下載完整包。** CPU 下載 ZIP；CUDA 請下載全部 3 個分卷及 `merge-full-package.bat`，放在同一資料夾後執行合併。
-2. **確認檔案完整性。** 使用發布頁提供的 `SHA256SUMS-v1.6.7.txt` 核對下載檔案。
+2. **確認檔案完整性。** 使用發布頁提供的 `SHA256SUMS-v1.6.8.txt` 核對下載檔案。
 3. **解壓並啟動。** 解壓到可寫入的資料夾，例如 `D:\Apps\StreamTranslator`，執行 `Stream Translator.exe`。
 4. **完成首次設定。** 選擇音訊來源與辨識語言，依提示準備模型；需要翻譯時，再設定翻譯服務或本機模型。
 
@@ -82,11 +80,11 @@ CUDA 完整包須先合併為 ZIP 再解壓。請下載上述 Full 完整包；G
 1. 備份 `config.yaml`、Cookies、術語與自訂規則，停止正在執行的辨識與翻譯任務。
 2. 下載對應更新包與 SHA-256 清單。CUDA 更新包需下載全部 2 個分卷並放在同一資料夾。
 3. 使用程式提供的更新功能；手動更新器可直接選擇 ZIP 或 `.zip.part01`，依提示完成更新。
-4. 更新後確認版本為 **v1.6.7**，再啟動原本使用的音源、辨識模型與翻譯服務。
+4. 更新後確認版本為 **v1.6.8**，再啟動原本使用的音源、辨識模型與翻譯服務。
 
 更新包包含對應執行環境，並保留既有模型、設定與輸出檔案。切換 CPU／CUDA 類型，或無法識別的舊版安裝，請使用完整包；v1.3.11 以下版本亦建議使用完整包。
 
-CUDA 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.7.zip`，再於模型管理頁準備對應的 CPU 模型。
+CUDA 使用者若要改用 CPU 語音辨識，可匯入 `StreamTranslator-CPU-ASR-Sidecar-v1.6.8.zip`，再於模型管理頁準備對應的 CPU 模型。
 
 ## 開始使用
 
@@ -173,7 +171,7 @@ CPU 模式使用對應的 sherpa-onnx 模型，無法直接沿用 GPU 權重。�
 ## 文件與專案資訊
 
 - [操作與設定指南](USER_GUIDE.md)
-- [版本更新說明](app/docs/RELEASE_NOTES_v1.6.7_zh-TW.md)
+- [版本更新說明](app/docs/RELEASE_NOTES_v1.6.8_zh-TW.md)
 - [手動更新指南](app/docs/MANUAL_UPDATE_zh-TW.md)
 - [開發與打包文件](app/packaging/README.md)
 - [文件索引](app/docs/README.md)（含[環境變數清單](app/docs/README.md#環境變數)）

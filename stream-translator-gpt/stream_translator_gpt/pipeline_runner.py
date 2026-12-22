@@ -1,3 +1,4 @@
+import math
 import os
 import queue
 import sys
@@ -9,7 +10,7 @@ from .audio_getter import StreamAudioGetter, LocalFileAudioGetter, DeviceAudioGe
 from .process_audio_capture import ProcessAudioGetter
 from .audio_slicer import AudioSlicer
 from .audio_preprocessor import build_audio_preprocessor
-from .common import AudioSourceQueue, ApiKeyPool, FRAME_DURATION, INFO, is_url, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, configure_utf8_stdio
+from .common import AudioSourceQueue, ApiKeyPool, FRAME_DURATION, INFO, is_url, LatestPartialSlot, ObservableTaskQueue, PipelineWorkers, SAMPLE_RATE, create_pipeline_backlog_monitors, configure_utf8_stdio
 from .audio_ring_buffer import StartupAudioRingBuffer
 from .common import AUDIO_STREAM_GAP, emit_subtitle_event
 from .provisional_translator import ProvisionalTranslatorController
@@ -420,6 +421,10 @@ def run_inprocess_pipeline(url: str,
         # The segmenter decides which ASR results actually enter translation.
         # Printing earlier leaves untranslated rows behind for discarded overlaps.
         transcriber.print_result = False
+        # Clear any partial preview hooks left over from a previous run on a preloaded transcriber.
+        transcriber.partial_slot = None
+        transcriber.on_partial_transcript = None
+        transcriber.on_partial_cancel = None
         exporter = create_exporter(options, subtitle_share_push_url, subtitle_share_token)
 
         if buffered_queue is None:
@@ -432,7 +437,26 @@ def run_inprocess_pipeline(url: str,
             options, translator, emit_subtitle_event, primary_queue=segmenter_to_translator_queue)
         if provisional is not None:
             segmenter.on_provisional_candidate = provisional.submit
+            segmenter.on_segment_cancelled = provisional.cancel
             exporter.on_segment_finalized = provisional.mark_finalized
+            transcriber.on_partial_cancel = provisional.cancel
+            slicer._on_partial_cancel = provisional.cancel
+            if (bool(options.get("early_partial_asr_enabled", False))
+                    and callable(getattr(transcriber, "transcribe_partial", None))
+                    and getattr(slicer, "slicing_mode", None) == "omnivad_native"):
+                raw_trigger = options.get("early_partial_trigger_s", 2.0)
+                trigger_s = (
+                    max(0.8, min(6.0, float(raw_trigger)))
+                    if isinstance(raw_trigger, (int, float))
+                    and not isinstance(raw_trigger, bool)
+                    and math.isfinite(float(raw_trigger))
+                    else 2.0
+                )
+                partial_slot = LatestPartialSlot()
+                slicer._partial_slot = partial_slot
+                slicer._early_partial_trigger_samples = max(1, round(trigger_s * SAMPLE_RATE))
+                transcriber.partial_slot = partial_slot
+                transcriber.on_partial_transcript = provisional.submit_original_only
             provisional.start()
         report_startup(options, transcriber, slicer, segmenter, translator, exporter, timings)
         if buffered_queue is None:
@@ -470,6 +494,10 @@ def run_inprocess_pipeline(url: str,
             time.sleep(0.2)
         workers.raise_if_failed()
     finally:
+        if transcriber is not None:
+            transcriber.partial_slot = None
+            transcriber.on_partial_transcript = None
+            transcriber.on_partial_cancel = None
         if buffered_queue is not None:
             buffered_queue.cancel()
         if provisional is not None:

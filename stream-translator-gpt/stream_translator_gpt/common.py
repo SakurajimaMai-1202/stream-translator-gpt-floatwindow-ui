@@ -319,10 +319,14 @@ class TranslationTask:
     _segment_counter = itertools.count(1)
     _segment_counter_lock = threading.Lock()
 
+    @classmethod
+    def reserve_segment_id(cls) -> int:
+        with cls._segment_counter_lock:
+            return next(cls._segment_counter)
+
     def __init__(self, audio: 'np.ndarray', time_range: tuple[float, float], latency_trace: LatencyTrace | None = None,
-                 speech_rms: float | None = None):
-        with self._segment_counter_lock:
-            self.segment_id = next(self._segment_counter)
+                 speech_rms: float | None = None, segment_id: int | None = None):
+        self.segment_id = segment_id if segment_id is not None else self.reserve_segment_id()
         self.audio = audio
         self.speech_rms = speech_rms
         self.reset_context = False
@@ -353,6 +357,72 @@ class TranslationTask:
         self.translation_completion_tokens = None
         self._translation_attempts = 0
         self._translation_inflight = False
+
+
+@dataclass(frozen=True)
+class PartialASRJob:
+    """Single-slot, display-only early partial ASR snapshot."""
+
+    segment_id: int
+    generation: int
+    audio: 'np.ndarray'
+    speech_samples: int
+    submitted_at: float
+
+
+class LatestPartialSlot:
+    """Thread-safe capacity=1 side channel isolated from ObservableTaskQueue."""
+
+    def __init__(self, max_invalidated: int = 512):
+        self._lock = threading.Lock()
+        self._job: PartialASRJob | None = None
+        self._generation = 0
+        self._invalidated: dict[int, None] = {}
+        self._max_invalidated = max(32, int(max_invalidated))
+
+    @property
+    def generation(self) -> int:
+        with self._lock:
+            return self._generation
+
+    def offer(self, job: PartialASRJob) -> bool:
+        with self._lock:
+            if job.generation != self._generation or job.segment_id in self._invalidated:
+                return False
+            self._job = job
+            return True
+
+    def take_latest(self) -> PartialASRJob | None:
+        with self._lock:
+            job = self._job
+            self._job = None
+            if job is None:
+                return None
+            if job.generation != self._generation or job.segment_id in self._invalidated:
+                return None
+            return job
+
+    def is_fresh(self, segment_id: int, generation: int) -> bool:
+        with self._lock:
+            return generation == self._generation and segment_id not in self._invalidated
+
+    def invalidate(self, segment_id: int | None) -> None:
+        if segment_id is None:
+            return
+        with self._lock:
+            if self._job is not None and self._job.segment_id == segment_id:
+                self._job = None
+            self._invalidated[segment_id] = None
+            if len(self._invalidated) > self._max_invalidated:
+                oldest = next(iter(self._invalidated))
+                del self._invalidated[oldest]
+
+    def clear(self) -> int:
+        with self._lock:
+            self._job = None
+            self._generation += 1
+            self._invalidated.clear()
+            return self._generation
 
 
 class ObservableTaskQueue(queue.Queue):

@@ -99,6 +99,24 @@ class ProvisionalTranslatorController:
             except Exception:
                 self._counts["errors"] += 1
 
+    def submit_original_only(self, segment_id: int, original_text: str) -> bool:
+        """Emit an immediate original-only preview without queueing any LLM translation."""
+        with self._cv:
+            if self._mode == "off":
+                self._counts["skipped_disabled"] += 1
+                return False
+            text = original_text.strip()
+            if not text or len(text) < self._min_chars:
+                return False
+            if segment_id in self._finalized:
+                self._counts["dropped_stale"] += 1
+                return False
+            self._counts["submitted"] += 1
+            event = ProvisionalEvent(self._session, segment_id, self._next(segment_id),
+                                     "provisional", text, "")
+            self._deliver(event)
+            return True
+
     def submit(self, segment_id: int, original_text: str) -> bool:
         with self._cv:
             if self._mode == "off":
@@ -154,6 +172,10 @@ class ProvisionalTranslatorController:
     def cancel(self, segment_id: int) -> ProvisionalEvent | None:
         with self._cv:
             self._invalidate(segment_id)
+            self._finalized[segment_id] = None
+            self._finalized.move_to_end(segment_id)
+            if len(self._finalized) > 1000:
+                self._finalized.popitem(last=False)
             if segment_id not in self._active:
                 return None
             self._active.remove(segment_id)

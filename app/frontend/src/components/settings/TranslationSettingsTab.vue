@@ -501,6 +501,25 @@ onUnmounted(() => {
                   <p id="provisional-translation-mode-help" class="text-white/50 text-sm mt-1">正式譯文會取代原文預覽與暫譯。預覽與暫譯皆不會納入 SRT／ASS 匯出或翻譯歷史。</p>
                 </div>
 
+                <template v-if="localConfig.translation.provisional_translation_mode !== 'off'">
+                  <div class="md:col-span-2 flex flex-col gap-3 rounded-lg border border-white/10 bg-white/5 p-3">
+                    <label class="flex items-center gap-3 cursor-pointer">
+                      <input id="early-partial-asr-enabled" type="checkbox"
+                        v-model="localConfig.translation.early_partial_asr_enabled"
+                        class="w-4 h-4 rounded accent-blue-500" />
+                      <span class="text-white/80 font-semibold">長句提前原文預覽（CPU ASR 一次性 Partial）</span>
+                    </label>
+                    <p class="text-white/50 text-sm">長句連續語音達門檻時，利用 CPU ASR（如 Haas-ja-v1.5）提前送出一次原文預覽；不額外呼叫翻譯模型，定稿仍由完整 Final ASR 與正式翻譯覆寫。</p>
+                    <div v-if="localConfig.translation.early_partial_asr_enabled" class="max-w-xs">
+                      <label for="early-partial-trigger-s" class="block text-white/70 font-semibold mb-1 text-sm">提前觸發門檻 (秒)</label>
+                      <input id="early-partial-trigger-s"
+                        v-model.number="localConfig.translation.early_partial_trigger_s"
+                        type="number" min="0.8" max="6.0" step="0.1"
+                        class="w-full px-3 py-1.5 bg-white/5 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-400" />
+                    </div>
+                  </div>
+                </template>
+
                 <div class="md:col-span-2">
                   <label for="startup-audio-buffer-mode" class="block text-white/70 font-semibold mb-2">啟動開頭音訊緩衝保護</label>
                   <select id="startup-audio-buffer-mode" v-model="localConfig.translation.startup_audio_buffer_mode"

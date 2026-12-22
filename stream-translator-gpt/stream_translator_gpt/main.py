@@ -725,6 +725,10 @@ def cli():
 
     parser.add_argument('--provisional_translation_mode', default='off',
                         choices=['off', 'original_preview', 'provisional_translate'])
+    parser.add_argument('--early_partial_asr_enabled', action='store_true', default=False,
+                        help='Run one-shot stateless CPU partial ASR during long speech for earlier original preview.')
+    parser.add_argument('--early_partial_trigger_s', type=float, default=2.0,
+                        help='Continuous speech duration in seconds before firing the one-shot early partial ASR (default: 2.0).')
     parser.add_argument('--startup_audio_buffer_mode', default='off',
                         choices=['off', 'low_latency', 'full_capture'])
     args = parser.parse_args().__dict__

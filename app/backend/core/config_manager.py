@@ -424,6 +424,8 @@ class ConfigManager:
             'paired_subtitle_mode': True,
             'deduplicate_asr_overlap': True,
             'provisional_translation_mode': 'off',
+            'early_partial_asr_enabled': False,
+            'early_partial_trigger_s': 2.0,
             'startup_audio_buffer_mode': 'off',
             'subtitle_assembler_enabled': True,
             'subtitle_assembler_wait_ms': 400,
@@ -1551,6 +1553,14 @@ class ConfigManager:
                 and str(translation_config.get('provisional_translation_mode', 'off')).strip().lower()
                 in ('off', 'original_preview', 'provisional_translate')
                 else 'off'
+            ),
+            'early_partial_asr_enabled': translation_config.get('early_partial_asr_enabled', False) is True,
+            'early_partial_trigger_s': (
+                max(0.8, min(6.0, float(translation_config.get('early_partial_trigger_s', 2.0))))
+                if isinstance(translation_config.get('early_partial_trigger_s', 2.0), (int, float))
+                and not isinstance(translation_config.get('early_partial_trigger_s', 2.0), bool)
+                and math.isfinite(float(translation_config.get('early_partial_trigger_s', 2.0)))
+                else 2.0
             ),
             'startup_audio_buffer_mode': (
                 str(translation_config.get('startup_audio_buffer_mode', 'off')).strip().lower()

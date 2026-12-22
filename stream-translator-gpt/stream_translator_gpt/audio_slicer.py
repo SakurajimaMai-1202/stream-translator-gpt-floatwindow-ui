@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from .common import ObservableTaskQueue, AudioSourceQueue, AUDIO_STREAM_GAP, LatencyTrace, TranslationTask, SAMPLE_RATE, FRAME_DURATION, LoopWorkerBase, WARNING
+from .common import ObservableTaskQueue, AudioSourceQueue, AUDIO_STREAM_GAP, LatestPartialSlot, LatencyTrace, PartialASRJob, TranslationTask, SAMPLE_RATE, FRAME_DURATION, LoopWorkerBase, WARNING
 from .torch_setup import disable_nnpack
 
 try:
@@ -184,6 +184,12 @@ class AudioSlicer(LoopWorkerBase):
     _recent_native = None
     _native_active = False
     _native_buffer_samples = None
+    _partial_slot = None
+    _early_partial_trigger_samples = 0
+    _active_segment_id = None
+    _early_partial_emitted = False
+    _active_speech_samples = 0
+    _on_partial_cancel = None
 
     def __init__(self, min_audio_length: float, max_audio_length: float, target_audio_length: float,
                  continuous_no_speech_threshold: float, dynamic_no_speech_threshold: bool,
@@ -200,7 +206,10 @@ class AudioSlicer(LoopWorkerBase):
                  omnivad_adaptive_cut_enabled: bool = False,
                  omnivad_adaptive_cut_max_audio_length: float = 14,
                  omnivad_adaptive_cut_depth_db: float = 12,
-                 native_silence_vad_reset_s: float = 4.0):
+                 native_silence_vad_reset_s: float = 4.0,
+                 partial_slot: LatestPartialSlot | None = None,
+                 early_partial_trigger_s: float = 0.0,
+                 on_partial_cancel=None):
         self.preprocessor = preprocessor
         self.min_audio_length = min_audio_length
         self.max_audio_length = max_audio_length
@@ -262,6 +271,16 @@ class AudioSlicer(LoopWorkerBase):
         self._native_silence_samples = 0
         self._native_silence_reset_done = False
         self._native_vad_silence_resets = 0
+        self._partial_slot = partial_slot
+        self._early_partial_trigger_samples = (
+            max(0, round(float(early_partial_trigger_s) * SAMPLE_RATE))
+            if partial_slot is not None and early_partial_trigger_s and float(early_partial_trigger_s) > 0
+            else 0
+        )
+        self._on_partial_cancel = on_partial_cancel
+        self._active_segment_id = None
+        self._early_partial_emitted = False
+        self._active_speech_samples = 0
 
         self.disable_vad = disable_vad
         if not self.disable_vad:
@@ -378,6 +397,11 @@ class AudioSlicer(LoopWorkerBase):
                 self._record_speech_energy(chunk)
                 self.speech_count = max(1, self.speech_count)
                 self.last_speech_at = frame_received_at
+                if self._early_partial_trigger_samples > 0:
+                    self._active_speech_samples += len(chunk)
+                    if (self._native_active and not self._early_partial_emitted
+                            and self._active_speech_samples >= self._early_partial_trigger_samples):
+                        self._emit_early_partial()
             if event is not None and event.is_speech_end:
                 self._native_active = False
                 self._native_end_pending = True
@@ -400,6 +424,39 @@ class AudioSlicer(LoopWorkerBase):
                             reset_fn()
                         self._native_silence_reset_done = True
                         self._native_vad_silence_resets += 1
+
+    def _emit_early_partial(self) -> None:
+        if self._partial_slot is None or self._early_partial_emitted:
+            return
+        frames = self.prefix_audio_buffer + self.audio_buffer
+        if not frames:
+            return
+        snapshot = np.concatenate(frames).copy()
+        if self._active_segment_id is None:
+            self._active_segment_id = TranslationTask.reserve_segment_id()
+        self._early_partial_emitted = True
+        self._partial_slot.offer(PartialASRJob(
+            segment_id=self._active_segment_id,
+            generation=self._partial_slot.generation,
+            audio=snapshot,
+            speech_samples=self._active_speech_samples,
+            submitted_at=time.perf_counter(),
+        ))
+
+    def _reset_partial_segment(self, *, cancel: bool = False) -> int | None:
+        segment_id = self._active_segment_id
+        self._active_segment_id = None
+        self._early_partial_emitted = False
+        self._active_speech_samples = 0
+        if segment_id is not None:
+            if self._partial_slot is not None:
+                self._partial_slot.invalidate(segment_id)
+            if cancel and self._on_partial_cancel is not None:
+                try:
+                    self._on_partial_cancel(segment_id)
+                except Exception:
+                    pass
+        return segment_id
 
     def _at_length_limit(self, duration):
         if self._adaptive_start is not None:
@@ -551,9 +608,10 @@ class AudioSlicer(LoopWorkerBase):
 
         def emit_slice() -> None:
             nonlocal reset_context_pending
+            reserved_id = self._reset_partial_segment(cancel=False)
             sliced_audio, time_range = self.slice()
             task = TranslationTask(sliced_audio, time_range, latency_trace=self.last_latency_trace,
-                                   speech_rms=self.last_speech_rms)
+                                   speech_rms=self.last_speech_rms, segment_id=reserved_id)
             task.audio_boundary = self.last_slice_boundary
             task.audio_overlap_ms = self.last_audio_overlap_ms
             task.reset_context = reset_context_pending
@@ -581,7 +639,10 @@ class AudioSlicer(LoopWorkerBase):
                 emit_slice()
             elif self.audio_buffer:
                 # Do not merge a short/noise-only tail across a transport gap.
+                self._reset_partial_segment(cancel=True)
                 self.slice()
+            elif self._active_segment_id is not None:
+                self._reset_partial_segment(cancel=True)
 
         while True:
             if isinstance(input_queue, AudioSourceQueue):
@@ -593,10 +654,15 @@ class AudioSlicer(LoopWorkerBase):
                 arrived_at = None
             if audio is None:
                 flush_buffer(eof=True)
+                if self._partial_slot is not None:
+                    self._partial_slot.clear()
                 output_queue.put(None)
                 break
             if audio is AUDIO_STREAM_GAP:
                 flush_buffer(eof=False)
+                self._reset_partial_segment(cancel=True)
+                if self._partial_slot is not None:
+                    self._partial_slot.clear()
                 self.prefix_audio_buffer.clear()
                 self._prefix_from_length_cut = False
                 self.capture_started_at = None

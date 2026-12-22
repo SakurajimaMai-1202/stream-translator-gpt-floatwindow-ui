@@ -115,9 +115,11 @@ class SubtitleSegmenter(LoopWorkerBase):
         min_next_audio_ms: float = 450,
         on_provisional_candidate=None,
         on_segment_finalized=None,
+        on_segment_cancelled=None,
     ):
         self.on_provisional_candidate = on_provisional_candidate
         self.on_segment_finalized = on_segment_finalized
+        self.on_segment_cancelled = on_segment_cancelled
         self._provisional_seq = 0
         self.activity = activity
         self.assembler_skip_idle_wait = assembler_skip_idle_wait
@@ -160,6 +162,13 @@ class SubtitleSegmenter(LoopWorkerBase):
         tail = re.sub(r'[。！？!?…．.」』”’）)\]]+$', '', str(task.transcript or '').strip())
         return getattr(task, 'audio_boundary', None) not in _CONTINUATION_BOUNDARIES and not _CONTINUATION_RE.search(tail)
 
+    def _cancel_segment(self, segment_id: int | None) -> None:
+        if self.on_segment_cancelled is not None and segment_id is not None:
+            try:
+                self.on_segment_cancelled(segment_id)
+            except Exception:
+                pass
+
     def _prepare(self, task: TranslationTask) -> TranslationTask | None:
         if task.reset_context:
             self.previous_transcript = ""
@@ -169,6 +178,7 @@ class SubtitleSegmenter(LoopWorkerBase):
         transcript = str(task.transcript or "").strip()
         if not transcript or is_punctuation_only(transcript):
             asr_drops.record("punctuation" if transcript else "empty_segment")
+            self._cancel_segment(task.segment_id)
             return None
         original_transcript = transcript
         if (self.deduplicate_overlap and self.previous_time_range is not None
@@ -184,11 +194,13 @@ class SubtitleSegmenter(LoopWorkerBase):
         self.previous_time_range = tuple(task.time_range)
         if not transcript or is_punctuation_only(transcript):
             asr_drops.record("overlap")
+            self._cancel_segment(task.segment_id)
             return None
         if self.filler_guard_enabled:
             duration_s = max(0.0, float(task.time_range[1]) - float(task.time_range[0]))
             if is_japanese_filler_hallucination(transcript, duration_s):
                 asr_drops.record("filler")
+                self._cancel_segment(task.segment_id)
                 return None
         task.transcript = transcript
         print(f'[Assembler] received trace={task.latency_trace.trace_id} '
@@ -221,6 +233,8 @@ class SubtitleSegmenter(LoopWorkerBase):
         # The deadline belongs to the first fragment, including after a merge.
         first.latency_trace.assembler_received_at = received_at
         first.audio_boundary = getattr(second, 'audio_boundary', None)
+        if second.segment_id != first.segment_id:
+            self._cancel_segment(second.segment_id)
         return first
 
     def _can_merge(self, first: TranslationTask, second: TranslationTask) -> bool:

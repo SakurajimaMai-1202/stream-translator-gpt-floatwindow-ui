@@ -183,6 +183,25 @@ class SherpaOnnxTranscriber(AudioTranscriber):
         self._decode_ms = (time.perf_counter() - started) * 1000
         return stream.result
 
+    def transcribe_partial(self, audio: np.ndarray) -> str:
+        """Stateless single-shot decode for display-only early previews.
+
+        Never touches P4T audio context (_previous_audio/_previous_end),
+        _decode_ms, or _drop_reason.
+        """
+        samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if samples.size == 0:
+            return ""
+        stream = self.recognizer.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, samples)
+        self.recognizer.decode_stream(stream)
+        text = str(getattr(stream.result, "text", "") or "").strip()
+        if self.spec.family == "qwen3_asr":
+            text = strip_qwen3_asr_markers(text)
+            if self.language.split("-")[0].split("_")[0] == "ja" and is_foreign_for_japanese(text):
+                return ""
+        return text
+
     def transcribe(self, audio: np.ndarray, initial_prompt: str = None) -> tuple[str, list | None]:
         del initial_prompt  # Offline sherpa models do not share a cross-segment prompt API.
         self._decode_ms = 0.0

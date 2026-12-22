@@ -177,6 +177,10 @@ class _DecodeTrace(LatencyTrace):
 class AudioTranscriber(LoopWorkerBase):
 
     suppress_consecutive_duplicates = False
+    partial_slot = None
+    on_partial_transcript = None
+    on_partial_cancel = None
+    partial_poll_interval = 0.02
 
     def __init__(self, whisper_filters: str = None, print_result: bool = False, output_timestamps: bool = False,
                  disable_transcription_context: bool = False, transcription_initial_prompt: str = None,
@@ -242,6 +246,48 @@ class AudioTranscriber(LoopWorkerBase):
                 learner.close()
             asr_drops.flush()
 
+    def _cancel_partial(self, segment_id: int | None) -> None:
+        if segment_id is None:
+            return
+        if self.partial_slot is not None:
+            self.partial_slot.invalidate(segment_id)
+        if self.on_partial_cancel is not None:
+            try:
+                self.on_partial_cancel(segment_id)
+            except Exception:
+                pass
+
+    def _process_partial_job(self, job, input_queue) -> None:
+        slot = self.partial_slot
+        if slot is None or self.on_partial_transcript is None:
+            return
+        decode_partial = getattr(self, "transcribe_partial", None)
+        if not callable(decode_partial):
+            return
+        if not slot.is_fresh(job.segment_id, job.generation) or not input_queue.empty():
+            return
+        try:
+            text = decode_partial(job.audio)
+            if not text:
+                return
+            text = normalize_chinese_script(text, self.asr_output_language)
+            text = _filter_text(text, self.whisper_filters).strip()
+            if not text:
+                return
+            text, _ = self.term_corrector.apply_with_details(text)
+            text = text.strip()
+            if not text:
+                return
+        except Exception:
+            # Partial decode failures must never terminate the primary ASR worker.
+            return
+        if not slot.is_fresh(job.segment_id, job.generation):
+            return
+        try:
+            self.on_partial_transcript(job.segment_id, text)
+        except Exception:
+            pass
+
     def _transcribe_loop(self, input_queue, output_queue, learner):
         activity = input_queue if isinstance(input_queue, ObservableTaskQueue) else None
         previous_text = ""
@@ -249,10 +295,23 @@ class AudioTranscriber(LoopWorkerBase):
         reset_pending = False
 
         while True:
-            task = input_queue.get()
+            if self.partial_slot is not None:
+                try:
+                    task = input_queue.get(timeout=self.partial_poll_interval)
+                except queue.Empty:
+                    job = self.partial_slot.take_latest()
+                    if job is not None:
+                        self._process_partial_job(job, input_queue)
+                    continue
+            else:
+                task = input_queue.get()
             if task is None:
+                if self.partial_slot is not None:
+                    self.partial_slot.clear()
                 output_queue.put(None)
                 break
+            if self.partial_slot is not None:
+                self.partial_slot.invalidate(task.segment_id)
             try:
                 if hasattr(input_queue, "snapshot"):
                     queue_snapshot = input_queue.snapshot()
@@ -349,6 +408,7 @@ class AudioTranscriber(LoopWorkerBase):
                     self._last_emitted_end_time = end
                     previous_text = ""
                     asr_drops.record("repeat")
+                    self._cancel_partial(task.segment_id)
                     continue
                 task.transcript, correction_matches = self.term_corrector.apply_with_details(
                     task.raw_transcript
@@ -378,6 +438,7 @@ class AudioTranscriber(LoopWorkerBase):
                     )
                 if not task.transcript:
                     asr_drops.record(drop_reason)
+                    self._cancel_partial(task.segment_id)
                     continue
                 task.reset_context = reset_pending
                 reset_pending = False

@@ -318,8 +318,10 @@ def test_early_partial_cli_and_backend_config_wiring(tmp_path):
 
     cfg = ConfigManager(config_path=tmp_path / "config.yaml")
     cli_default = cfg.to_main_args()
-    assert cli_default["early_partial_asr_enabled"] is False
+    assert cli_default["provisional_translation_mode"] == "original_preview"
+    assert cli_default["early_partial_asr_enabled"] is True
     assert cli_default["early_partial_trigger_s"] == 2.0
+    assert cli_default["startup_audio_buffer_mode"] == "low_latency"
 
     cfg.update_config({"translation": {
         "provisional_translation_mode": "original_preview",

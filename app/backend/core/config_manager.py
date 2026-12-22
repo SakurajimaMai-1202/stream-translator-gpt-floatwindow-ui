@@ -423,10 +423,10 @@ class ConfigManager:
             'translation_glossary_scope': None,
             'paired_subtitle_mode': True,
             'deduplicate_asr_overlap': True,
-            'provisional_translation_mode': 'off',
-            'early_partial_asr_enabled': False,
+            'provisional_translation_mode': 'original_preview',
+            'early_partial_asr_enabled': True,
             'early_partial_trigger_s': 2.0,
-            'startup_audio_buffer_mode': 'off',
+            'startup_audio_buffer_mode': 'low_latency',
             'subtitle_assembler_enabled': True,
             'subtitle_assembler_wait_ms': 400,
             'subtitle_assembler_skip_idle_wait': True,
@@ -1548,13 +1548,13 @@ class ConfigManager:
             'disable_paired_subtitle_mode': not translation_config.get('paired_subtitle_mode', True),
             'disable_asr_overlap_deduplication': not translation_config.get('deduplicate_asr_overlap', True),
             'provisional_translation_mode': (
-                str(translation_config.get('provisional_translation_mode', 'off')).strip().lower()
-                if isinstance(translation_config.get('provisional_translation_mode', 'off'), str)
-                and str(translation_config.get('provisional_translation_mode', 'off')).strip().lower()
+                str(translation_config.get('provisional_translation_mode', 'original_preview')).strip().lower()
+                if isinstance(translation_config.get('provisional_translation_mode', 'original_preview'), str)
+                and str(translation_config.get('provisional_translation_mode', 'original_preview')).strip().lower()
                 in ('off', 'original_preview', 'provisional_translate')
-                else 'off'
+                else 'original_preview'
             ),
-            'early_partial_asr_enabled': translation_config.get('early_partial_asr_enabled', False) is True,
+            'early_partial_asr_enabled': translation_config.get('early_partial_asr_enabled', True) is True,
             'early_partial_trigger_s': (
                 max(0.8, min(6.0, float(translation_config.get('early_partial_trigger_s', 2.0))))
                 if isinstance(translation_config.get('early_partial_trigger_s', 2.0), (int, float))
@@ -1563,11 +1563,11 @@ class ConfigManager:
                 else 2.0
             ),
             'startup_audio_buffer_mode': (
-                str(translation_config.get('startup_audio_buffer_mode', 'off')).strip().lower()
-                if isinstance(translation_config.get('startup_audio_buffer_mode', 'off'), str)
-                and str(translation_config.get('startup_audio_buffer_mode', 'off')).strip().lower()
+                str(translation_config.get('startup_audio_buffer_mode', 'low_latency')).strip().lower()
+                if isinstance(translation_config.get('startup_audio_buffer_mode', 'low_latency'), str)
+                and str(translation_config.get('startup_audio_buffer_mode', 'low_latency')).strip().lower()
                 in ('off', 'low_latency', 'full_capture')
-                else 'off'
+                else 'low_latency'
             ),
             'disable_subtitle_assembler': not translation_config.get('subtitle_assembler_enabled', True),
             'disable_subtitle_assembler_skip_idle_wait': not translation_config.get('subtitle_assembler_skip_idle_wait', True),

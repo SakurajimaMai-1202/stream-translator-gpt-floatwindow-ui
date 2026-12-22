@@ -78,8 +78,11 @@ def create_provisional_controller(options, translator, emit_fn, *, primary_queue
             return str((result or {}).get("translation") or "").strip()
 
     def is_primary_busy():
-        return bool(getattr(translator, "_in_flight", None)) or (
-            primary_queue is not None and not primary_queue.empty())
+        return (
+            bool(getattr(translator, "is_busy", False))
+            or bool(getattr(translator, "_in_flight", None))
+            or (primary_queue is not None and not primary_queue.empty())
+        )
 
     def emit(event):
         emit_fn({**event.to_payload(), "timestamp": f"provisional:{event.segment_id}"})
@@ -191,6 +194,7 @@ def create_translator(options: dict):
         except (ValueError, TypeError):
             pass
 
+    from .hy_mt2_optimizer import optimizer_client_kwargs, resolve_optimizer_settings
     from .llm_translator import LLMClient, ParallelTranslator
     from .translation_policy import get_capabilities, resolve_model_family
     provider = options.get("translation_provider")
@@ -206,53 +210,35 @@ def create_translator(options: dict):
         provider,
     )
     capabilities = get_capabilities(model_family)
-    optimizer_active = bool(options.get("hy_mt2_optimizer_enabled")) and model_family == "hy_mt2"
+    resolved_optimizer = resolve_optimizer_settings(options, model_family)
     history_size = int(options.get("translation_history_size", 0))
-    index_active = bool(options.get("index_translate_optimizer_enabled")) and model_family == "index_translate"
-    if optimizer_active or index_active:
-        context_key = "hy_mt2_context_window" if optimizer_active else "index_translate_context_window"
-        history_size = max(history_size, max(0, min(5, int(options.get(context_key, 3)))))
+    if resolved_optimizer.enabled and resolved_optimizer.settings is not None:
+        history_size = max(history_size, resolved_optimizer.settings.context_window)
     requested_concurrency = int(options.get("translation_max_concurrency") or 0)
     max_concurrency = requested_concurrency or capabilities.default_max_concurrency
 
+    common_kwargs = dict(
+        prompt=options.get("translation_prompt"),
+        translation_target_language=options.get("translation_target_language"),
+        history_size=history_size,
+        proxy=options.get("processing_proxy"),
+        use_json_result=options.get("use_json_result"),
+        glossary=glossary,
+        model_family=model_family,
+        output_format=options.get("translation_output_format", "auto"),
+        max_output_tokens=options.get("translation_max_output_tokens", 128),
+        provider=provider,
+        glossary_audit_enabled=options.get("translation_glossary_audit_enabled", False),
+        contextual_disambiguation=bool(options.get("contextual_disambiguation", False)),
+        hy_mt2_native_mt3=options.get("hy_mt2_native_mt3", False),
+        **optimizer_client_kwargs(options, model_family),
+    )
     if provider == "gemini":
         llm_client = LLMClient(
             llm_type=LLMClient.LLM_TYPE.GEMINI,
             model=options.get("gemini_model"),
-            prompt=options.get("translation_prompt"),
-            translation_target_language=options.get("translation_target_language"),
-            history_size=history_size,
-            proxy=options.get("processing_proxy"),
-            use_json_result=options.get("use_json_result"),
             gemini_base_url=options.get("gemini_base_url"),
-            glossary=glossary,
-            model_family=model_family,
-            output_format=options.get("translation_output_format", "auto"),
-            max_output_tokens=options.get("translation_max_output_tokens", 128),
-            provider=provider,
-            glossary_audit_enabled=options.get("translation_glossary_audit_enabled", False),
-            contextual_disambiguation=bool(options.get("contextual_disambiguation", False)),
-            hy_mt2_native_mt3=options.get("hy_mt2_native_mt3", False),
-            hy_mt2_optimizer_enabled=optimizer_active,
-            hy_mt2_context_window=options.get("hy_mt2_context_window", 3),
-            hy_mt2_max_context_chars=options.get("hy_mt2_max_context_chars", 1000),
-            hy_mt2_max_terms=options.get("hy_mt2_max_terms", 10),
-            hy_mt2_style=options.get("hy_mt2_style", True),
-            hy_mt2_style_text=options.get("hy_mt2_style_text", ""),
-            hy_mt2_preferences=options.get("hy_mt2_preferences", ""),
-            hy_mt2_debug=options.get("hy_mt2_debug", False),
-            hy_mt2_aliases=options.get("hy_mt2_aliases"),
-            hy_mt2_glossary_folder=options.get("hy_mt2_glossary_folder"),
-            index_translate_optimizer_enabled=bool(options.get("index_translate_optimizer_enabled")),
-            index_translate_context_window=options.get("index_translate_context_window", 3),
-            index_translate_max_context_chars=options.get("index_translate_max_context_chars", 1000),
-            index_translate_max_terms=options.get("index_translate_max_terms", 10),
-            index_translate_style=options.get("index_translate_style", True),
-            index_translate_style_text=options.get("index_translate_style_text", ""),
-            index_translate_preferences=options.get("index_translate_preferences", ""),
-            index_translate_debug=options.get("index_translate_debug", False),
-            index_translate_aliases=options.get("index_translate_aliases"),
-            index_translate_glossary_folder=options.get("index_translate_glossary_folder"),
+            **common_kwargs,
         )
     else:
         llm_client = LLMClient(
@@ -261,39 +247,7 @@ def create_translator(options: dict):
             base_url=options.get("gpt_base_url") or options.get("openai_base_url"),
             request_timeout=max(1.0, float(options.get("translation_timeout") or 30)),
             model=options.get("gpt_model"),
-            prompt=options.get("translation_prompt"),
-            translation_target_language=options.get("translation_target_language"),
-            history_size=history_size,
-            proxy=options.get("processing_proxy"),
-            use_json_result=options.get("use_json_result"),
-            glossary=glossary,
-            model_family=model_family,
-            output_format=options.get("translation_output_format", "auto"),
-            max_output_tokens=options.get("translation_max_output_tokens", 128),
-            provider=provider,
-            glossary_audit_enabled=options.get("translation_glossary_audit_enabled", False),
-            contextual_disambiguation=bool(options.get("contextual_disambiguation", False)),
-            hy_mt2_native_mt3=options.get("hy_mt2_native_mt3", False),
-            hy_mt2_optimizer_enabled=optimizer_active,
-            hy_mt2_context_window=options.get("hy_mt2_context_window", 3),
-            hy_mt2_max_context_chars=options.get("hy_mt2_max_context_chars", 1000),
-            hy_mt2_max_terms=options.get("hy_mt2_max_terms", 10),
-            hy_mt2_style=options.get("hy_mt2_style", True),
-            hy_mt2_style_text=options.get("hy_mt2_style_text", ""),
-            hy_mt2_preferences=options.get("hy_mt2_preferences", ""),
-            hy_mt2_debug=options.get("hy_mt2_debug", False),
-            hy_mt2_aliases=options.get("hy_mt2_aliases"),
-            hy_mt2_glossary_folder=options.get("hy_mt2_glossary_folder"),
-            index_translate_optimizer_enabled=bool(options.get("index_translate_optimizer_enabled")),
-            index_translate_context_window=options.get("index_translate_context_window", 3),
-            index_translate_max_context_chars=options.get("index_translate_max_context_chars", 1000),
-            index_translate_max_terms=options.get("index_translate_max_terms", 10),
-            index_translate_style=options.get("index_translate_style", True),
-            index_translate_style_text=options.get("index_translate_style_text", ""),
-            index_translate_preferences=options.get("index_translate_preferences", ""),
-            index_translate_debug=options.get("index_translate_debug", False),
-            index_translate_aliases=options.get("index_translate_aliases"),
-            index_translate_glossary_folder=options.get("index_translate_glossary_folder"),
+            **common_kwargs,
         )
 
     return ParallelTranslator(

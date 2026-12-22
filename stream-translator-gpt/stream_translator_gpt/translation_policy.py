@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import re
 import unicodedata
@@ -403,8 +404,10 @@ def _preserved_quotes(source, translation):
 
 
 def _residual_kana_parts(request: TranslationRequest, translation: str) -> list[str]:
-    protected = [element for element in (*request.preserve_elements, *(request.glossary or {}).values())
-                 if element]
+    protected = [
+        element for element in (*request.preserve_elements, *(request.glossary or {}).values())
+        if element and element in translation
+    ]
     protected.extend(_preserved_quotes(request.source_text, translation))
     if protected:
         pattern = "(" + "|".join(re.escape(e) for e in sorted(set(protected), key=len, reverse=True)) + ")"
@@ -636,6 +639,12 @@ def echoes_history(request, translation, history):
     return repeats_previous_translation(request.source_text, translation, history)
 
 
+@lru_cache(maxsize=8192)
+def _cached_zh_tw_normalize(text: str) -> str:
+    from .qwen3_asr_postprocess import normalize_translation_script
+    return normalize_translation_script(text, "zh-tw")
+
+
 def validate_translation(request: TranslationRequest, translation: str,
                          history: tuple[tuple[str, str], ...] = (),
                          normalize_output=None, raw_translation=None, *,
@@ -655,9 +664,11 @@ def validate_translation(request: TranslationRequest, translation: str,
         # The context note, echoed in either script; the source may legitimately say it.
         issues.append(ValidationIssue("prompt_leakage"))
     if normalize_output is None:
-        from .qwen3_asr_postprocess import normalize_translation_script
-        normalize_output = lambda text: (normalize_translation_script(text, "zh-tw")
-            if is_traditional_chinese_target(request.target_language) else text)
+        normalize_output = (
+            _cached_zh_tw_normalize
+            if is_traditional_chinese_target(request.target_language)
+            else (lambda text: text)
+        )
     translation = normalize_output(translation)
     if not str(translation or "").strip():
         return tuple(issues) + (ValidationIssue("empty_output"),)

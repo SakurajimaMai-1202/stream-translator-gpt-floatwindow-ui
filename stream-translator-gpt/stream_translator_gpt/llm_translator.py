@@ -271,64 +271,39 @@ class LLMClient():
         requested_format = "json" if use_json_result and output_format == "auto" else output_format
         self.output_format = resolve_output_format(requested_format, self.capabilities)
         self.prompt_strategy = create_prompt_strategy(self.model_family, prompt, self.output_format)
+        from .hy_mt2_optimizer import resolve_optimizer_settings
+        resolved_optimizer = resolve_optimizer_settings({
+            "hy_mt2_optimizer_enabled": hy_mt2_optimizer_enabled,
+            "hy_mt2_context_window": hy_mt2_context_window,
+            "hy_mt2_max_context_chars": hy_mt2_max_context_chars,
+            "hy_mt2_max_terms": hy_mt2_max_terms,
+            "hy_mt2_style": hy_mt2_style,
+            "hy_mt2_style_text": hy_mt2_style_text,
+            "hy_mt2_preferences": hy_mt2_preferences,
+            "hy_mt2_debug": hy_mt2_debug,
+            "hy_mt2_aliases": hy_mt2_aliases,
+            "hy_mt2_glossary_folder": hy_mt2_glossary_folder,
+            "index_translate_optimizer_enabled": index_translate_optimizer_enabled,
+            "index_translate_context_window": index_translate_context_window,
+            "index_translate_max_context_chars": index_translate_max_context_chars,
+            "index_translate_max_terms": index_translate_max_terms,
+            "index_translate_style": index_translate_style,
+            "index_translate_style_text": index_translate_style_text,
+            "index_translate_preferences": index_translate_preferences,
+            "index_translate_debug": index_translate_debug,
+            "index_translate_aliases": index_translate_aliases,
+            "index_translate_glossary_folder": index_translate_glossary_folder,
+        }, self.model_family)
         self.hy_mt2_context = None
-        self.hy_mt2_debug = bool(hy_mt2_debug and hy_mt2_optimizer_enabled and self.model_family == "hy_mt2")
+        self.hy_mt2_debug = resolved_optimizer.debug
+        self.family_optimizer_enabled = resolved_optimizer.enabled
         # Opt-in replay observer. Normal runtime never stores raw model content.
         self.replay_response_hook = replay_response_hook
-        if hy_mt2_optimizer_enabled and self.model_family == "hy_mt2":
+        if resolved_optimizer.enabled and resolved_optimizer.settings is not None:
             from .hy_mt2_context import SourceContext
-            self.hy_mt2_context = SourceContext(max(0, min(5, int(hy_mt2_context_window))))
-            if hy_mt2_glossary_folder:
-                from .hy_mt2_glossary import load_glossary_folder
-                self.glossary = dict(self.glossary)
-                for source, target in load_glossary_folder(hy_mt2_glossary_folder).items():
-                    self.glossary.setdefault(source, target)
-            if hy_mt2_aliases:
-                import json
-                try:
-                    aliases = json.loads(hy_mt2_aliases)
-                    if isinstance(aliases, dict):
-                        self.glossary = dict(self.glossary)
-                        for alias, target in aliases.items():
-                            if isinstance(alias, str) and isinstance(target, str) and alias and target:
-                                self.glossary.setdefault(alias, target)
-                except (TypeError, ValueError):
-                    pass
-            from .hy_mt2_optimizer import OptimizerSettings
-            self.prompt_strategy.optimizer_settings = OptimizerSettings(
-                context_window=max(0, min(5, int(hy_mt2_context_window))),
-                max_context_chars=max(0, min(4000, int(hy_mt2_max_context_chars))),
-                max_terms=max(0, min(30, int(hy_mt2_max_terms))),
-                style=bool(hy_mt2_style),
-                style_text=str(hy_mt2_style_text or ""),
-                preferences=str(hy_mt2_preferences or ""),
-            )
-        self.family_optimizer_enabled = bool(
-            (self.model_family == "hy_mt2" and hy_mt2_optimizer_enabled)
-            or (self.model_family == "index_translate" and index_translate_optimizer_enabled))
-        if self.model_family == "index_translate" and index_translate_optimizer_enabled:
-            from .hy_mt2_context import SourceContext
-            from .hy_mt2_optimizer import OptimizerSettings
-            self.hy_mt2_context = SourceContext(max(0, min(5, int(index_translate_context_window))))
-            self.prompt_strategy.optimizer_settings = OptimizerSettings(
-                max(0, min(5, int(index_translate_context_window))),
-                max(0, min(4000, int(index_translate_max_context_chars))),
-                max(0, min(30, int(index_translate_max_terms))), bool(index_translate_style),
-                str(index_translate_style_text or ""), str(index_translate_preferences or ""))
-            self.hy_mt2_debug = bool(index_translate_debug)
-            self.glossary = dict(self.glossary)
-            if index_translate_glossary_folder:
-                from .hy_mt2_glossary import load_glossary_folder
-                for source, target in load_glossary_folder(index_translate_glossary_folder).items():
-                    self.glossary.setdefault(source, target)
-            if index_translate_aliases:
-                import json
-                aliases = json.loads(index_translate_aliases)
-                if not isinstance(aliases, dict):
-                    raise ValueError("index_translate_aliases must be a JSON object")
-                for alias, target in aliases.items():
-                    if isinstance(alias, str) and isinstance(target, str) and alias and target:
-                        self.glossary.setdefault(alias, target)
+            self.hy_mt2_context = SourceContext(resolved_optimizer.settings.context_window)
+            self.prompt_strategy.optimizer_settings = resolved_optimizer.settings
+            self.glossary = resolved_optimizer.merge_glossary(self.glossary)
         from .hy_mt3 import TermIndex
         self.mt3_terms = None
         if (self.model_family == "hy_mt2" and self.translation_target_language
@@ -342,10 +317,9 @@ class LLMClient():
             enabled=glossary_audit_enabled, term_index=self.mt3_terms,
             normalize_output=lambda text: normalize_translation_output(text, self.translation_target_language),
         )
-        self._preview_glossary_folder = (index_translate_glossary_folder if self.model_family == "index_translate"
-                                         else hy_mt2_glossary_folder if self.model_family == "hy_mt2" else None)
-        self._preview_aliases = (index_translate_aliases if self.model_family == "index_translate"
-                                else hy_mt2_aliases if self.model_family == "hy_mt2" else None)
+        self._preview_glossary_folder = resolved_optimizer.glossary_folder
+        self._preview_aliases = resolved_optimizer.aliases_raw
+        self._glossary_norm_cache: dict[tuple[str | None, object, object, str], str] = {}
         self._context_generation = 0
         self.max_output_tokens = max(16, int(max_output_tokens or 128))
         self.history_pairs = deque(maxlen=max(3 if self.family_optimizer_enabled else 0, history_size))
@@ -687,6 +661,47 @@ class LLMClient():
             task.translation_validation_rejected = True
             task._family_repair = False
 
+    def _normalization_signature(self, text: str):
+        return (
+            text,
+            self.translation_target_language,
+            normalize_translation_output,
+            normalize_translation_script,
+        )
+
+    def _mark_translation_normalized(self, task: TranslationTask, text: str) -> None:
+        task._last_normalized_translation = self._normalization_signature(text)
+
+    def _ensure_normalized_translation(self, task: TranslationTask) -> str:
+        text = task.translation
+        if not text:
+            return text
+        if getattr(task, "_last_normalized_translation", None) == self._normalization_signature(text):
+            return text
+        normalized = normalize_translation_output(text, self.translation_target_language)
+        task.translation = normalized
+        self._mark_translation_normalized(task, normalized)
+        return normalized
+
+    def _normalize_glossary_value(self, text: str) -> str:
+        if not text:
+            return text
+        cache = self._glossary_norm_cache
+        key = (
+            self.translation_target_language,
+            normalize_translation_output,
+            normalize_translation_script,
+            text,
+        )
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        converted = normalize_translation_output(text, self.translation_target_language)
+        if len(cache) >= 4096:
+            cache.clear()
+        cache[key] = converted
+        return converted
+
     def _validate_hy_mt2_output(self, task: TranslationTask, raw_translation=None) -> str | None:
         # Preserve the pre-validation token cleanup without converting leak markers.
         task.translation = strip_unknown_token(task.translation)
@@ -707,6 +722,23 @@ class LLMClient():
         if request is None:
             request, _ = self.prepare_translation_request(task.transcript or "", task.segment_id)
             task._family_request = request
+        attempt_cache: dict[str, str] = {}
+        glossary_values = set((request.glossary or {}).values())
+        current_translation = task.translation
+
+        def normalize_once(text: str) -> str:
+            if not text:
+                return text
+            cached = attempt_cache.get(text)
+            if cached is not None:
+                return cached
+            if text != current_translation and text in glossary_values:
+                converted = self._normalize_glossary_value(text)
+            else:
+                converted = normalize_translation_output(text, self.translation_target_language)
+            attempt_cache[text] = converted
+            return converted
+
         if request.session_id != self._context_generation or getattr(task, "_translation_expired", False) or (task.start_time is not None and _is_task_timeout(task, getattr(task, "_translation_timeout", 0))):
             reasons = ("stale_result",)
         else:
@@ -717,15 +749,24 @@ class LLMClient():
                 # Check individual lines for context echoes before folding subtitle wraps.
                 if "\n" in task.translation and hasattr(task, "_source_snapshot"):
                     # In-flight predecessors only become available at ordered retirement.
-                    task._mt3_unfolded = normalize_translation_output(task.translation, request.target_language)
+                    task._mt3_unfolded = (
+                        normalize_once(task.translation)
+                        if request.target_language == self.translation_target_language
+                        else normalize_translation_output(task.translation, request.target_language)
+                    )
                 if "\n" not in task.translation or not echoes_history(request, task.translation, history):
                     task.translation = normalize_subtitle(request, task.translation)
+                    current_translation = task.translation
             reasons = tuple(issue.code for issue in validate_translation(request, task.translation, history,
-                normalize_output=lambda text: normalize_translation_output(text, self.translation_target_language),
+                normalize_output=normalize_once,
                 raw_translation=raw_translation, shadow_events=shadow_events))
         task._attempt_validation = reasons
         task.translation_validation_reasons = reasons
         if not reasons:
+            normalized_translation = attempt_cache.get(task.translation)
+            if normalized_translation is not None:
+                task.translation = normalized_translation
+                self._mark_translation_normalized(task, normalized_translation)
             task.translation_error = None
             task.translation_validation_rejected = False
             task.translation_failed = False
@@ -733,11 +774,24 @@ class LLMClient():
             return None
         task._family_failure_reasons = getattr(task, "_family_failure_reasons", ()) + reasons
         kana_reasons = {"target_language_mismatch", "residual_kana"}
-        normalized_request = replace(request, glossary={source: normalize_translation_output(target, self.translation_target_language) if target else target
-            for source, target in (request.glossary or {}).items()})
+        normalized_request = None
+
+        def get_normalized_request():
+            nonlocal normalized_request
+            if normalized_request is None:
+                normalized_request = replace(
+                    request,
+                    glossary={
+                        source: normalize_once(target) if target else target
+                        for source, target in (request.glossary or {}).items()
+                    },
+                )
+            return normalized_request
+
         if kana_reasons.intersection(reasons):
-            task._family_residual_kana = residual_kana_runs(normalized_request,
-                normalize_translation_output(task.translation, self.translation_target_language))
+            task._family_residual_kana = residual_kana_runs(
+                get_normalized_request(), normalize_once(task.translation)
+            )
         else:
             task._family_residual_kana = ()
         candidates = getattr(task, "_family_kana_candidates", ())
@@ -751,7 +805,7 @@ class LLMClient():
         if (final_attempt and "untranslated_source" in reasons
                 and set(reasons) <= kana_reasons | {"untranslated_source"}
                 and "stale_result" not in task._family_failure_reasons):
-            fallback = short_line_fallback(normalized_request)
+            fallback = short_line_fallback(get_normalized_request())
             if fallback is not None:
                 task.translation = fallback
                 task.translation_failed = False
@@ -769,9 +823,12 @@ class LLMClient():
             candidate = min(reversed(task._family_kana_candidates),
                             key=lambda text: len(re.findall(r"[\u3041-\u3096]", text)))
             # Kana checks only run for Chinese targets, so this is always one.
-            candidate = normalize_translation_output(candidate, self.translation_target_language)
-            task.translation = (localize_residual_kana(normalized_request, candidate)
-                if residual_kana_share(normalized_request, candidate) < 0.25 else candidate)
+            candidate = normalize_once(candidate)
+            norm_req = get_normalized_request()
+            task.translation = (localize_residual_kana(norm_req, candidate)
+                if residual_kana_share(norm_req, candidate) < 0.25 else candidate)
+            if task.translation == candidate:
+                self._mark_translation_normalized(task, task.translation)
             task.translation_failed = False
             task.translation_validation_rejected = False
             task.translation_error = None
@@ -784,6 +841,10 @@ class LLMClient():
         if (final_attempt and reasons == ("fixed_term_missing",)
                 and "stale_result" not in task._family_failure_reasons
                 and (task.translation or "").strip()):
+            normalized_translation = attempt_cache.get(task.translation)
+            if normalized_translation is not None:
+                task.translation = normalized_translation
+                self._mark_translation_normalized(task, normalized_translation)
             task.translation_failed = False
             task.translation_validation_rejected = False
             task.translation_error = None
@@ -941,9 +1002,7 @@ class LLMClient():
             )
             translation_task.translation = parsed_translation
             validation_reason = self._validate_hy_mt2_output(translation_task, translation_content)
-            translation_task.translation = normalize_translation_output(
-                translation_task.translation, self.translation_target_language,
-            )
+            self._ensure_normalized_translation(translation_task)
             if self.hy_mt2_debug:
                 print(f'[DEBUG] [FAMILY OPTIMIZER] RAW_OUTPUT={raw_content!r} VALIDATION={validation_reason!r}',
                       file=sys.stderr, flush=True)
@@ -1063,9 +1122,7 @@ class LLMClient():
             self._record_truncation_shadow(translation_task, translation_task._attempt_raw_output)
             translation_task.translation = parse_translation_output(response.text, prepared.output_format)
             self._validate_hy_mt2_output(translation_task, response.text)
-            translation_task.translation = normalize_translation_output(
-                translation_task.translation, self.translation_target_language,
-            )
+            self._ensure_normalized_translation(translation_task)
         except Exception as e:
             self._record_translation_failure(translation_task, e, api_key)
             _log_failure(translation_task, e, api_key)
@@ -1137,6 +1194,7 @@ class LLMClient():
         translation_task._attempt_prompt_text = ""
         translation_task._attempt_finish_reason = None
         translation_task._attempt_error = None
+        translation_task._last_normalized_translation = None
         translation_task.translation_prompt_tokens = None
         translation_task.translation_completion_tokens = None
         translation_task._llm_latency_started_at = llm_started_at
@@ -1149,9 +1207,7 @@ class LLMClient():
         try:
             self.provider_adapter.translate(self, translation_task)
             if translation_task.translation:
-                translation_task.translation = normalize_translation_output(
-                    translation_task.translation, self.translation_target_language,
-                )
+                self._ensure_normalized_translation(translation_task)
                 if not hasattr(translation_task, "_preview_deadline") and not translation_task.translation_failed:
                     try:
                         self._term_candidate_collector.record_pair(
@@ -1284,6 +1340,11 @@ class ParallelTranslator(LoopWorkerBase):
         self._workers = 0
         self._shutdown = False
         self._worker_lock = threading.Lock()
+
+    @property
+    def is_busy(self) -> bool:
+        with self._worker_lock:
+            return self._workers > 0 or bool(self._running)
 
     def _trigger(self, task: TranslationTask):
         if task._translation_inflight:

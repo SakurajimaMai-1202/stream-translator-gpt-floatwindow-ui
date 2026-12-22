@@ -112,6 +112,62 @@ def _is_consecutive_duplicate(previous_text: str, current_text: str) -> bool:
     return len(current) >= 6 and current == previous
 
 
+_INMEMORY_AUDIO_FALLBACK_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    AttributeError,
+    FileNotFoundError,
+    OSError,
+)
+
+
+def _prepare_inmemory_audio(audio: np.array) -> np.ndarray:
+    samples = np.asarray(audio, dtype=np.float32)
+    if samples.ndim > 1:
+        samples = samples.reshape(-1)
+    elif samples.ndim == 0:
+        samples = samples.reshape(1)
+    samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
+    samples = np.clip(samples, -1.0, 1.0)
+    return np.ascontiguousarray(samples, dtype=np.float32)
+
+
+_INMEMORY_AUDIO_DENY_PATTERNS = (
+    'out of memory',
+    'cuda',
+    'cudnn',
+    'disk full',
+    'no space',
+    'permission',
+    'tokenizer',
+    'tensor shape',
+    'has no attribute',
+)
+_INMEMORY_AUDIO_ALLOW_PATTERNS = (
+    'path',
+    'pathlike',
+    'fspath',
+    'ndarray',
+    'str, bytes',
+    'string',
+    'filename',
+    'audio_file',
+    'wav',
+    'stat:',
+    'not supported',
+    'unsupported',
+)
+
+
+def _should_fallback_inmemory_audio(exc: BaseException) -> bool:
+    if not isinstance(exc, _INMEMORY_AUDIO_FALLBACK_EXCEPTIONS):
+        return False
+    message = str(exc).lower()
+    if any(pattern in message for pattern in _INMEMORY_AUDIO_DENY_PATTERNS):
+        return False
+    return any(pattern in message for pattern in _INMEMORY_AUDIO_ALLOW_PATTERNS)
+
+
 @dataclass
 class _DecodeTrace(LatencyTrace):
     """Keep decode timing optional for engines that only report total ASR time."""
@@ -536,11 +592,13 @@ class HFTranscriber(AudioTranscriber):
 class NemoASRTranscriber(AudioTranscriber):
 
     DEFAULT_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
+    _prefer_inmemory_audio: bool = True
 
     def __init__(self, model: str = DEFAULT_MODEL, language: str = 'auto',
                  device: str = 'auto', decoding: str = 'tdt', dtype: str = 'bfloat16',
                  runtime_profile: str = 'cuda', proxy: str = None, **kwargs) -> None:
         super().__init__(**kwargs)
+        self._prefer_inmemory_audio = True
         if str(runtime_profile or 'cuda').lower() != 'cuda':
             raise RuntimeError('NVIDIA Parakeet is only enabled for the CUDA runtime profile.')
         self.model_id = model or self.DEFAULT_MODEL
@@ -583,6 +641,18 @@ class NemoASRTranscriber(AudioTranscriber):
         self._print_memory_diagnostics(torch)
 
     def transcribe(self, audio: np.array, initial_prompt: str = None) -> tuple[str, list | None]:
+        fallback_exc = None
+        if getattr(self, '_prefer_inmemory_audio', True):
+            samples = _prepare_inmemory_audio(audio)
+            try:
+                result = self._transcribe_input(samples)
+            except _INMEMORY_AUDIO_FALLBACK_EXCEPTIONS as exc:
+                if not _should_fallback_inmemory_audio(exc):
+                    raise
+                fallback_exc = exc
+            else:
+                return self._extract_text(result), None
+
         wav_path = self._write_temp_wav(audio)
         try:
             result = self._transcribe_file(wav_path)
@@ -591,13 +661,20 @@ class NemoASRTranscriber(AudioTranscriber):
                 wav_path.unlink()
             except OSError:
                 pass
+        if fallback_exc is not None:
+            self._prefer_inmemory_audio = False
+            print(
+                f'{WARNING}NVIDIA Parakeet in-memory ndarray input unavailable '
+                f'({type(fallback_exc).__name__}); falling back to temp WAV.',
+                file=sys.stderr, flush=True,
+            )
         return self._extract_text(result), None
 
-    def _transcribe_file(self, wav_path: Path):
+    def _transcribe_input(self, audio_input: Any):
         if self.torch_dtype is None:
             return self._quiet_call(
                 self.model.transcribe,
-                [str(wav_path)],
+                [audio_input],
                 batch_size=1,
                 return_hypotheses=False,
             )
@@ -607,10 +684,13 @@ class NemoASRTranscriber(AudioTranscriber):
         with torch.inference_mode(), torch.autocast(device_type='cuda', dtype=self.torch_dtype):
             return self._quiet_call(
                 self.model.transcribe,
-                [str(wav_path)],
+                [audio_input],
                 batch_size=1,
                 return_hypotheses=False,
             )
+
+    def _transcribe_file(self, wav_path: Path):
+        return self._transcribe_input(str(wav_path))
 
     @staticmethod
     def _normalize_decoding(decoding: str | None) -> str:
@@ -729,9 +809,7 @@ class NemoASRTranscriber(AudioTranscriber):
 
     @staticmethod
     def _write_temp_wav(audio: np.array) -> Path:
-        samples = np.asarray(audio, dtype=np.float32)
-        samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
-        samples = np.clip(samples, -1.0, 1.0)
+        samples = _prepare_inmemory_audio(audio)
         pcm = (samples * 32767.0).astype(np.int16)
         tmp = tempfile.NamedTemporaryFile(prefix='nvidia-parakeet-', suffix='.wav', delete=False)
         tmp_path = Path(tmp.name)
@@ -767,10 +845,12 @@ class NemoASRTranscriber(AudioTranscriber):
 class SenseVoiceTranscriber(AudioTranscriber):
 
     TAG_RE = re.compile(r"<\|[^|>]+?\|>")
+    _prefer_inmemory_audio: bool = True
 
     def __init__(self, model: str = 'iic/SenseVoiceSmall', language: str = 'auto',
                  device: str = 'cpu', proxy: str = None, **kwargs) -> None:
         super().__init__(**kwargs)
+        self._prefer_inmemory_audio = True
         if proxy:
             _apply_hf_proxy(proxy)
         try:
@@ -793,32 +873,51 @@ class SenseVoiceTranscriber(AudioTranscriber):
             disable_update=True,
         )
 
+    def _generate_input(self, audio_input: Any):
+        return self._quiet_call(
+            self.model.generate,
+            input=audio_input,
+            cache={},
+            language=self.language,
+            use_itn=True,
+            batch_size_s=60,
+            merge_vad=True,
+            merge_length_s=15,
+        )
+
     def transcribe(self, audio: np.array, initial_prompt: str = None) -> tuple[str, list | None]:
+        fallback_exc = None
+        if getattr(self, '_prefer_inmemory_audio', True):
+            samples = _prepare_inmemory_audio(audio)
+            try:
+                result = self._generate_input(samples)
+            except _INMEMORY_AUDIO_FALLBACK_EXCEPTIONS as exc:
+                if not _should_fallback_inmemory_audio(exc):
+                    raise
+                fallback_exc = exc
+            else:
+                return self._extract_text(result), None
+
         wav_path = self._write_temp_wav(audio)
         try:
-            result = self._quiet_call(
-                self.model.generate,
-                input=str(wav_path),
-                cache={},
-                language=self.language,
-                use_itn=True,
-                batch_size_s=60,
-                merge_vad=True,
-                merge_length_s=15,
-            )
+            result = self._generate_input(str(wav_path))
         finally:
             try:
                 wav_path.unlink()
             except OSError:
                 pass
-
+        if fallback_exc is not None:
+            self._prefer_inmemory_audio = False
+            print(
+                f'{WARNING}SenseVoice in-memory ndarray input unavailable '
+                f'({type(fallback_exc).__name__}); falling back to temp WAV.',
+                file=sys.stderr, flush=True,
+            )
         return self._extract_text(result), None
 
     @classmethod
     def _write_temp_wav(cls, audio: np.array) -> Path:
-        samples = np.asarray(audio, dtype=np.float32)
-        samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
-        samples = np.clip(samples, -1.0, 1.0)
+        samples = _prepare_inmemory_audio(audio)
         pcm = (samples * 32767.0).astype(np.int16)
         tmp = tempfile.NamedTemporaryFile(prefix='sensevoice-', suffix='.wav', delete=False)
         tmp_path = Path(tmp.name)

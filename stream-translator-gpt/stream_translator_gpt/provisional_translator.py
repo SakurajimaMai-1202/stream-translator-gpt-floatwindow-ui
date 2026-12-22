@@ -110,7 +110,13 @@ class ProvisionalTranslatorController:
             if segment_id in self._finalized:
                 self._counts["dropped_stale"] += 1
                 return False
-            if self._mode == "provisional_translate" and self._emit_original_immediately:
+            if self._mode == "original_preview":
+                self._counts["submitted"] += 1
+                event = ProvisionalEvent(self._session, segment_id, self._next(segment_id),
+                                         "provisional", text, "")
+                self._deliver(event)
+                return True
+            if self._emit_original_immediately:
                 preview = ProvisionalEvent(self._session, segment_id, self._next(segment_id),
                                            "provisional", text, "")
                 self._deliver(preview)
@@ -119,13 +125,10 @@ class ProvisionalTranslatorController:
             self._counts["submitted"] += 1
             event = ProvisionalEvent(self._session, segment_id, self._next(segment_id),
                                      "provisional", text, "")
-            if self._mode == "original_preview":
-                self._deliver(event)
-            else:
-                if self._pending_candidate is not None:
-                    self._counts["replaced_pending"] += 1
-                self._pending_candidate = event
-                self._cv.notify_all()
+            if self._pending_candidate is not None:
+                self._counts["replaced_pending"] += 1
+            self._pending_candidate = event
+            self._cv.notify_all()
             return True
 
     def _invalidate(self, segment_id):

@@ -28,6 +28,11 @@
     <string name="stop">停止</string>
     <string name="notification_channel">懸浮字幕連線</string>
     <string name="overlay_permission">請允許顯示在其他應用程式上層，再返回此畫面。</string>
+    <string name="overlay_permission_title">需要懸浮視窗權限</string>
+    <string name="overlay_permission_restricted_message">請允許「顯示在其他應用程式上層」，再返回此畫面。\n\n若開關呈灰色或顯示「受限制的設定」（直接安裝 APK 時常見），請先點「應用程式資訊」→ 右上角「⋮」→「允許受限制的設定」，完成驗證後返回即可開啟。</string>
+    <string name="overlay_permission_open_settings">前往開啟權限</string>
+    <string name="overlay_permission_app_info">應用程式資訊</string>
+    <string name="cancel">取消</string>
     <string name="overlay_failed">無法顯示懸浮字幕，請確認上層顯示權限。</string>
     <string name="notification_needed">觸控穿透需要通知權限，才能從通知關閉穿透。請在系統設定允許通知。</string>
     <string name="latency_value">延遲 %1$s 毫秒</string>

@@ -15,6 +15,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import android.graphics.drawable.GradientDrawable
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textfield.TextInputEditText
 import android.view.View
@@ -45,6 +46,15 @@ class MainActivity : AppCompatActivity() {
     private val overlayPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (pendingOverlay && Settings.canDrawOverlays(this)) startOverlay()
         pendingOverlay = false
+    }
+    private val appDetailsPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (!pendingOverlay) return@registerForActivityResult
+        if (Settings.canDrawOverlays(this)) {
+            startOverlay()
+            pendingOverlay = false
+        } else {
+            launchOverlaySettings()
+        }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -205,10 +215,24 @@ class MainActivity : AppCompatActivity() {
     }
     private fun requestOverlayPermission() {
         if (Settings.canDrawOverlays(this)) { startOverlay(); pendingOverlay = false }
-        else {
-            Toast.makeText(this, R.string.overlay_permission, Toast.LENGTH_LONG).show()
-            overlayPermission.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        else if (Build.VERSION.SDK_INT >= 33) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.overlay_permission_title)
+                .setMessage(R.string.overlay_permission_restricted_message)
+                .setPositiveButton(R.string.overlay_permission_open_settings) { _, _ -> launchOverlaySettings() }
+                .setNeutralButton(R.string.overlay_permission_app_info) { _, _ ->
+                    appDetailsPermission.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton(R.string.cancel) { _, _ -> pendingOverlay = false }
+                .setOnCancelListener { pendingOverlay = false }
+                .show()
+        } else {
+            launchOverlaySettings()
         }
+    }
+    private fun launchOverlaySettings() {
+        Toast.makeText(this, R.string.overlay_permission, Toast.LENGTH_LONG).show()
+        overlayPermission.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
     }
     private fun startOverlay() {
         // Reconnect if Android stopped the visible-only owner while permission settings were open.

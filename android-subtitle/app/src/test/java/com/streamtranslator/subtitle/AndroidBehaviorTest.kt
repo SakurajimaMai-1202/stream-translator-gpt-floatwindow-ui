@@ -1,8 +1,11 @@
 package com.streamtranslator.subtitle
 
+import android.Manifest
 import android.app.NotificationManager
+import android.content.DialogInterface
 import android.content.Intent
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
@@ -28,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowSettings
 
 @RunWith(RobolectricTestRunner::class)
@@ -710,5 +714,46 @@ class AndroidBehaviorTest {
                 SubtitleRepository.disconnect()
             }
         }
+    }
+
+    @Test fun restrictedOverlayDialogGuidesToAppInfoAndChainsOverlaySettings() {
+        Preferences.server = "http://127.0.0.1:1"
+        ShadowSettings.setCanDrawOverlays(false)
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val overlayButton = descendants(activity.window.decorView)
+            .filterIsInstance<MaterialButton>()
+            .single { it.text == activity.getString(R.string.overlay) }
+
+        // Clicking "應用程式資訊" opens app details, and returning chains to overlay permission.
+        overlayButton.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val firstDialog = ShadowAlertDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        assertNotNull(firstDialog)
+        firstDialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val appDetails = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appDetails.intent.action)
+        assertEquals("package:${activity.packageName}", appDetails.intent.dataString)
+        shadowOf(activity).receiveResult(appDetails.intent, android.app.Activity.RESULT_CANCELED, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        val chainedOverlay = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, chainedOverlay.intent.action)
+        assertEquals("package:${activity.packageName}", chainedOverlay.intent.dataString)
+        shadowOf(activity).receiveResult(chainedOverlay.intent, android.app.Activity.RESULT_CANCELED, null)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Clicking "前往開啟權限" opens overlay permission directly.
+        overlayButton.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val secondDialog = ShadowAlertDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        secondDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val directOverlay = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, directOverlay.intent.action)
+        assertEquals("package:${activity.packageName}", directOverlay.intent.dataString)
+
+        controller.pause().stop().destroy()
     }
 }

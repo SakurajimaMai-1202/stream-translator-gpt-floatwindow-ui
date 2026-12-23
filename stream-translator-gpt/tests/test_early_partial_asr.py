@@ -433,3 +433,57 @@ def test_config_manager_rejects_string_false_for_early_partial(tmp_path):
     cfg = ConfigManager(config_path=tmp_path / "config.yaml")
     cfg.update_config({"translation": {"early_partial_asr_enabled": "false"}})
     assert cfg.to_main_args()["early_partial_asr_enabled"] is False
+
+
+def test_slicer_emits_periodic_partials_on_long_utterance_and_skips_near_hard_cut(monkeypatch):
+    # 10.0s continuous speech with max_audio_length=12.0, trigger=2.0, interval=2.5
+    # Expected partials at 2.0s, 4.5s, 7.0s, 9.5s (4 updates), all sharing final segment_id.
+    monkeypatch.setattr(
+        "stream_translator_gpt.audio_slicer.create_vad_adapter",
+        lambda *args, **kwargs: _FakeVAD(speech_frames=1000),
+    )
+    slot = LatestPartialSlot()
+    slicer = AudioSlicer(
+        min_audio_length=0.7, max_audio_length=12.0, target_audio_length=3.0,
+        continuous_no_speech_threshold=0.5, dynamic_no_speech_threshold=False,
+        prefix_retention_length=0.25, vad_threshold=0.35, dynamic_vad_threshold=False,
+        vad_backend="firered", slicing_mode="omnivad_native",
+        partial_slot=slot, early_partial_trigger_s=2.0, early_partial_interval_s=2.5,
+    )
+
+    in_q = queue.SimpleQueue()
+    out_q = ObservableTaskQueue()
+    captured_partials = []
+    orig_offer = slot.offer
+
+    def spy_offer(job):
+        captured_partials.append(job)
+        return orig_offer(job)
+
+    slot.offer = spy_offer
+
+    for _ in range(1050):
+        in_q.put(np.full(FIRERED_FRAME_LENGTH, 0.1, dtype=np.float32))
+    in_q.put(None)
+
+    slicer.loop(in_q, out_q)
+
+    assert [round(j.speech_samples / SAMPLE_RATE, 2) for j in captured_partials] == [2.0, 4.5, 7.0, 9.5]
+    final_task = out_q.get_nowait()
+    assert isinstance(final_task, TranslationTask)
+    assert all(j.segment_id == final_task.segment_id for j in captured_partials)
+    assert slot.is_fresh(final_task.segment_id, captured_partials[-1].generation) is False
+
+
+def test_submit_original_only_deduplicates_identical_text_and_increments_revision():
+    events = []
+    controller = ProvisionalTranslatorController(mode="original_preview", emit_fn=events.append)
+
+    assert controller.submit_original_only(501, "始まりました") is True
+    assert controller.submit_original_only(501, "始まりました") is False  # unchanged -> skipped
+    assert controller.submit_original_only(501, "始まりました!だって僕は") is True
+
+    assert len(events) == 2
+    assert events[0].segment_id == 501 and events[0].revision == 1
+    assert events[1].segment_id == 501 and events[1].revision == 2
+    assert events[1].original == "始まりました!だって僕は"

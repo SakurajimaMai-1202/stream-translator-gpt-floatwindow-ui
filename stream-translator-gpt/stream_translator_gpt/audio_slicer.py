@@ -186,8 +186,11 @@ class AudioSlicer(LoopWorkerBase):
     _native_buffer_samples = None
     _partial_slot = None
     _early_partial_trigger_samples = 0
+    _early_partial_interval_samples = 0
+    _early_partial_max_updates = 5
     _active_segment_id = None
-    _early_partial_emitted = False
+    _early_partial_count = 0
+    _next_early_partial_samples = 0
     _active_speech_samples = 0
     _on_partial_cancel = None
 
@@ -209,6 +212,8 @@ class AudioSlicer(LoopWorkerBase):
                  native_silence_vad_reset_s: float = 4.0,
                  partial_slot: LatestPartialSlot | None = None,
                  early_partial_trigger_s: float = 0.0,
+                 early_partial_interval_s: float = 2.5,
+                 early_partial_max_updates: int = 5,
                  on_partial_cancel=None):
         self.preprocessor = preprocessor
         self.min_audio_length = min_audio_length
@@ -277,9 +282,16 @@ class AudioSlicer(LoopWorkerBase):
             if partial_slot is not None and early_partial_trigger_s and float(early_partial_trigger_s) > 0
             else 0
         )
+        self._early_partial_interval_samples = (
+            max(0, round(float(early_partial_interval_s) * SAMPLE_RATE))
+            if early_partial_interval_s and float(early_partial_interval_s) > 0
+            else 0
+        )
+        self._early_partial_max_updates = max(1, int(early_partial_max_updates))
         self._on_partial_cancel = on_partial_cancel
         self._active_segment_id = None
-        self._early_partial_emitted = False
+        self._early_partial_count = 0
+        self._next_early_partial_samples = self._early_partial_trigger_samples
         self._active_speech_samples = 0
 
         self.disable_vad = disable_vad
@@ -399,8 +411,9 @@ class AudioSlicer(LoopWorkerBase):
                 self.last_speech_at = frame_received_at
                 if self._early_partial_trigger_samples > 0:
                     self._active_speech_samples += len(chunk)
-                    if (self._native_active and not self._early_partial_emitted
-                            and self._active_speech_samples >= self._early_partial_trigger_samples):
+                    if (self._native_active
+                            and self._next_early_partial_samples > 0
+                            and self._active_speech_samples >= self._next_early_partial_samples):
                         self._emit_early_partial()
             if event is not None and event.is_speech_end:
                 self._native_active = False
@@ -426,15 +439,31 @@ class AudioSlicer(LoopWorkerBase):
                         self._native_vad_silence_resets += 1
 
     def _emit_early_partial(self) -> None:
-        if self._partial_slot is None or self._early_partial_emitted:
+        if self._partial_slot is None:
             return
+        if self._early_partial_count > 0:
+            if (self._early_partial_interval_samples <= 0
+                    or self._early_partial_count >= self._early_partial_max_updates):
+                self._next_early_partial_samples = 0
+                return
+            # Skip a late refresh if hard-cut Final is imminent (< 0.5s away).
+            if (self.max_audio_length - self._buffer_duration()) < 0.5:
+                self._next_early_partial_samples = 0
+                return
         frames = self.prefix_audio_buffer + self.audio_buffer
         if not frames:
             return
         snapshot = np.concatenate(frames).copy()
         if self._active_segment_id is None:
             self._active_segment_id = TranslationTask.reserve_segment_id()
-        self._early_partial_emitted = True
+        self._early_partial_count += 1
+        if (self._early_partial_interval_samples > 0
+                and self._early_partial_count < self._early_partial_max_updates):
+            self._next_early_partial_samples = (
+                self._active_speech_samples + self._early_partial_interval_samples
+            )
+        else:
+            self._next_early_partial_samples = 0
         self._partial_slot.offer(PartialASRJob(
             segment_id=self._active_segment_id,
             generation=self._partial_slot.generation,
@@ -446,7 +475,8 @@ class AudioSlicer(LoopWorkerBase):
     def _reset_partial_segment(self, *, cancel: bool = False) -> int | None:
         segment_id = self._active_segment_id
         self._active_segment_id = None
-        self._early_partial_emitted = False
+        self._early_partial_count = 0
+        self._next_early_partial_samples = self._early_partial_trigger_samples
         self._active_speech_samples = 0
         if segment_id is not None:
             if self._partial_slot is not None:

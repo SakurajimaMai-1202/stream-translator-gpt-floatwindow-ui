@@ -63,6 +63,7 @@ class ProvisionalTranslatorController:
         self._counts = vars(ProvisionalStats()).copy()
         self._finalized = OrderedDict()
         self._revisions = {}
+        self._last_original = {}
         self._active = set()
         self._pending_candidate = None
         self._inflight = None
@@ -111,6 +112,9 @@ class ProvisionalTranslatorController:
             if segment_id in self._finalized:
                 self._counts["dropped_stale"] += 1
                 return False
+            if self._last_original.get(segment_id) == text:
+                return False
+            self._last_original[segment_id] = text
             self._counts["submitted"] += 1
             event = ProvisionalEvent(self._session, segment_id, self._next(segment_id),
                                      "provisional", text, "")
@@ -160,6 +164,7 @@ class ProvisionalTranslatorController:
             self._invalidate(segment_id)
             self._active.discard(segment_id)
             self._revisions.pop(segment_id, None)
+            self._last_original.pop(segment_id, None)
             self._finalized[segment_id] = None
             self._finalized.move_to_end(segment_id)
             if len(self._finalized) > 1000:
@@ -172,6 +177,7 @@ class ProvisionalTranslatorController:
     def cancel(self, segment_id: int) -> ProvisionalEvent | None:
         with self._cv:
             self._invalidate(segment_id)
+            self._last_original.pop(segment_id, None)
             self._finalized[segment_id] = None
             self._finalized.move_to_end(segment_id)
             if len(self._finalized) > 1000:
@@ -190,6 +196,7 @@ class ProvisionalTranslatorController:
             self._pending_candidate = self._inflight = None
             self._session = new_session_id
             self._revisions.clear()
+            self._last_original.clear()
             self._finalized.clear()
             for event in events:
                 self._deliver(event)

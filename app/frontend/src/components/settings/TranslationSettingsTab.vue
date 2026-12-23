@@ -507,9 +507,9 @@ onUnmounted(() => {
                       <input id="early-partial-asr-enabled" type="checkbox"
                         v-model="localConfig.translation.early_partial_asr_enabled"
                         class="w-4 h-4 rounded accent-blue-500" />
-                      <span class="text-white/80 font-semibold">長句提前原文預覽（CPU ASR 一次性 Partial）</span>
+                      <span class="text-white/80 font-semibold">長句提前原文預覽（CPU ASR 週期 Partial）</span>
                     </label>
-                    <p class="text-white/50 text-sm">長句連續語音達門檻時，利用 CPU ASR（如 Haas-ja-v1.5）提前送出一次原文預覽；不額外呼叫翻譯模型，定稿仍由完整 Final ASR 與正式翻譯覆寫。</p>
+                    <p class="text-white/50 text-sm">長句連續語音達門檻時，利用 CPU ASR（如 Haas-ja-v1.5）提前送出原文預覽，並於長句期間每 2.5 秒自動刷新一次；不額外呼叫翻譯模型，定稿仍由完整 Final ASR 與正式翻譯覆寫。</p>
                     <div v-if="localConfig.translation.early_partial_asr_enabled" class="max-w-xs">
                       <label for="early-partial-trigger-s" class="block text-white/70 font-semibold mb-1 text-sm">提前觸發門檻 (秒)</label>
                       <input id="early-partial-trigger-s"

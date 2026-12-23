@@ -487,3 +487,85 @@ def test_submit_original_only_deduplicates_identical_text_and_increments_revisio
     assert events[0].segment_id == 501 and events[0].revision == 1
     assert events[1].segment_id == 501 and events[1].revision == 2
     assert events[1].original == "始まりました!だって僕は"
+
+
+def test_latest_partial_slot_auto_throttle_transitions_and_jitter_tolerance():
+    slot = LatestPartialSlot(slow_ms=250.0, pause_ms=500.0, hard_pause_ms=1000.0, consecutive_limit=2)
+    assert slot.mode == LatestPartialSlot.MODE_PERIODIC
+
+    # Single spike >= 250ms followed by fast decode does NOT downgrade (jitter tolerance).
+    assert slot.record_decode_ms(300.0) is None
+    assert slot.mode == LatestPartialSlot.MODE_PERIODIC
+    assert slot.record_decode_ms(80.0) is None
+    assert slot.mode == LatestPartialSlot.MODE_PERIODIC
+
+    # Two consecutive >= 250ms downgrades periodic -> oneshot.
+    assert slot.record_decode_ms(260.0) is None
+    assert slot.record_decode_ms(310.0) == LatestPartialSlot.MODE_ONESHOT
+    assert slot.mode == LatestPartialSlot.MODE_ONESHOT
+
+    # Two consecutive >= 500ms downgrades oneshot -> paused and rejects future offers.
+    assert slot.record_decode_ms(520.0) is None
+    assert slot.record_decode_ms(610.0) == LatestPartialSlot.MODE_PAUSED
+    assert slot.mode == LatestPartialSlot.MODE_PAUSED
+    job = PartialASRJob(901, slot.generation, np.zeros(160, dtype=np.float32), 32000, time.perf_counter())
+    assert slot.offer(job) is False
+
+    # Single >= 1000ms immediately pauses.
+    slot2 = LatestPartialSlot(slow_ms=250.0, pause_ms=500.0, hard_pause_ms=1000.0, consecutive_limit=2)
+    assert slot2.record_decode_ms(1050.0) == LatestPartialSlot.MODE_PAUSED
+    assert slot2.mode == LatestPartialSlot.MODE_PAUSED
+
+
+def test_slicer_respects_oneshot_and_paused_throttle_modes(monkeypatch):
+    # In oneshot mode, 10s speech must emit only 1 partial (at 2.0s), not periodic refreshes.
+    monkeypatch.setattr(
+        "stream_translator_gpt.audio_slicer.create_vad_adapter",
+        lambda *args, **kwargs: _FakeVAD(speech_frames=1000),
+    )
+    slot = LatestPartialSlot()
+    slot.record_decode_ms(300.0)
+    slot.record_decode_ms(300.0)
+    assert slot.mode == LatestPartialSlot.MODE_ONESHOT
+
+    slicer = AudioSlicer(
+        min_audio_length=0.7, max_audio_length=12.0, target_audio_length=3.0,
+        continuous_no_speech_threshold=0.5, dynamic_no_speech_threshold=False,
+        prefix_retention_length=0.25, vad_threshold=0.35, dynamic_vad_threshold=False,
+        vad_backend="firered", slicing_mode="omnivad_native",
+        partial_slot=slot, early_partial_trigger_s=2.0, early_partial_interval_s=2.5,
+    )
+    captured = []
+    orig_offer = slot.offer
+    slot.offer = lambda job: (captured.append(job), orig_offer(job))[1]
+
+    in_q = queue.SimpleQueue()
+    out_q = ObservableTaskQueue()
+    for _ in range(1050):
+        in_q.put(np.full(FIRERED_FRAME_LENGTH, 0.1, dtype=np.float32))
+    in_q.put(None)
+    slicer.loop(in_q, out_q)
+    assert [round(j.speech_samples / SAMPLE_RATE, 2) for j in captured] == [2.0]
+
+    # In paused mode, 0 partials are emitted.
+    monkeypatch.setattr(
+        "stream_translator_gpt.audio_slicer.create_vad_adapter",
+        lambda *args, **kwargs: _FakeVAD(speech_frames=1000),
+    )
+    slot.record_decode_ms(1200.0)
+    assert slot.mode == LatestPartialSlot.MODE_PAUSED
+    captured.clear()
+    slicer2 = AudioSlicer(
+        min_audio_length=0.7, max_audio_length=12.0, target_audio_length=3.0,
+        continuous_no_speech_threshold=0.5, dynamic_no_speech_threshold=False,
+        prefix_retention_length=0.25, vad_threshold=0.35, dynamic_vad_threshold=False,
+        vad_backend="firered", slicing_mode="omnivad_native",
+        partial_slot=slot, early_partial_trigger_s=2.0, early_partial_interval_s=2.5,
+    )
+    in_q2 = queue.SimpleQueue()
+    out_q2 = ObservableTaskQueue()
+    for _ in range(1050):
+        in_q2.put(np.full(FIRERED_FRAME_LENGTH, 0.1, dtype=np.float32))
+    in_q2.put(None)
+    slicer2.loop(in_q2, out_q2)
+    assert captured == []

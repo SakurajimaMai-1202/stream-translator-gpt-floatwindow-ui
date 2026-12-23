@@ -373,21 +373,82 @@ class PartialASRJob:
 class LatestPartialSlot:
     """Thread-safe capacity=1 side channel isolated from ObservableTaskQueue."""
 
-    def __init__(self, max_invalidated: int = 512):
+    MODE_PERIODIC = "periodic"
+    MODE_ONESHOT = "oneshot"
+    MODE_PAUSED = "paused"
+
+    def __init__(
+        self,
+        max_invalidated: int = 512,
+        *,
+        slow_ms: float = 250.0,
+        pause_ms: float = 500.0,
+        hard_pause_ms: float = 1000.0,
+        consecutive_limit: int = 2,
+    ):
         self._lock = threading.Lock()
         self._job: PartialASRJob | None = None
         self._generation = 0
         self._invalidated: dict[int, None] = {}
         self._max_invalidated = max(32, int(max_invalidated))
+        self._slow_ms = float(slow_ms)
+        self._pause_ms = float(pause_ms)
+        self._hard_pause_ms = float(hard_pause_ms)
+        self._consecutive_limit = max(1, int(consecutive_limit))
+        self._mode = self.MODE_PERIODIC
+        self._slow_streak = 0
+        self._pause_streak = 0
 
     @property
     def generation(self) -> int:
         with self._lock:
             return self._generation
 
+    @property
+    def mode(self) -> str:
+        with self._lock:
+            return self._mode
+
+    def record_decode_ms(self, elapsed_ms: float) -> str | None:
+        """Record one partial decode duration and degrade mode if CPU is too slow.
+
+        Returns the new mode string only when a downgrade transition occurs.
+        """
+        ms = float(elapsed_ms)
+        with self._lock:
+            if self._mode == self.MODE_PAUSED:
+                return None
+            if ms >= self._hard_pause_ms:
+                self._mode = self.MODE_PAUSED
+                self._job = None
+                return self._mode
+            if ms >= self._pause_ms:
+                self._pause_streak += 1
+                self._slow_streak += 1
+                if self._pause_streak >= self._consecutive_limit:
+                    self._mode = self.MODE_PAUSED
+                    self._job = None
+                    return self._mode
+                if self._mode == self.MODE_PERIODIC and self._slow_streak >= self._consecutive_limit:
+                    self._mode = self.MODE_ONESHOT
+                    return self._mode
+                return None
+            if ms >= self._slow_ms:
+                self._pause_streak = 0
+                self._slow_streak += 1
+                if self._mode == self.MODE_PERIODIC and self._slow_streak >= self._consecutive_limit:
+                    self._mode = self.MODE_ONESHOT
+                    return self._mode
+                return None
+            self._slow_streak = 0
+            self._pause_streak = 0
+            return None
+
     def offer(self, job: PartialASRJob) -> bool:
         with self._lock:
-            if job.generation != self._generation or job.segment_id in self._invalidated:
+            if (self._mode == self.MODE_PAUSED
+                    or job.generation != self._generation
+                    or job.segment_id in self._invalidated):
                 return False
             self._job = job
             return True

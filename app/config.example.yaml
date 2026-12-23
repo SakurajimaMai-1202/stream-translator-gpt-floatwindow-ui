@@ -156,7 +156,7 @@ translation:
   deduplicate_asr_overlap: true
   subtitle_assembler_enabled: true
   provisional_translation_mode: original_preview  # 暫時字幕：off 關閉、original_preview 預覽原文、provisional_translate 預覽譯文
-  early_partial_asr_enabled: true  # 長句提前原文預覽（CPU ASR 一次性 Partial，預設開啟）
+  early_partial_asr_enabled: true  # 長句提前原文預覽（CPU ASR 週期 Partial，含耗時自動降級保護，預設開啟）
   early_partial_trigger_s: 2.0  # 長句連續語音達此秒數時觸發一次早期原文預覽（範圍 0.8~6.0）
   startup_audio_buffer_mode: low_latency  # 啟動音訊緩衝：low_latency 低延遲、full_capture 完整擷取、'off' 關閉
   subtitle_assembler_wait_ms: 400

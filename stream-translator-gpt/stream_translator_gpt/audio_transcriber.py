@@ -20,7 +20,7 @@ from scipy.io.wavfile import write as write_audio
 import numpy as np
 
 from . import filters
-from .common import LatencyTrace, ObservableTaskQueue, TranslationTask, SAMPLE_RATE, LoopWorkerBase, sec2str, ApiKeyPool, ERROR, INFO, WARNING
+from .common import LatencyTrace, LatestPartialSlot, ObservableTaskQueue, TranslationTask, SAMPLE_RATE, LoopWorkerBase, sec2str, ApiKeyPool, ERROR, INFO, WARNING
 from .torch_setup import disable_nnpack
 from .asr_postprocessor import (
     ASRTermCorrector,
@@ -267,7 +267,24 @@ class AudioTranscriber(LoopWorkerBase):
         if not slot.is_fresh(job.segment_id, job.generation) or not input_queue.empty():
             return
         try:
+            decode_start = time.perf_counter()
             text = decode_partial(job.audio)
+            decode_ms = (time.perf_counter() - decode_start) * 1000.0
+            record_fn = getattr(slot, "record_decode_ms", None)
+            if callable(record_fn):
+                new_mode = record_fn(decode_ms)
+                if new_mode == LatestPartialSlot.MODE_ONESHOT:
+                    print(
+                        f'{INFO}Early partial ASR auto-throttled to one-shot mode '
+                        f'(partial decode {decode_ms:.0f} ms).',
+                        file=sys.stderr, flush=True,
+                    )
+                elif new_mode == LatestPartialSlot.MODE_PAUSED:
+                    print(
+                        f'{INFO}Early partial ASR auto-paused for this session to protect final latency '
+                        f'(partial decode {decode_ms:.0f} ms).',
+                        file=sys.stderr, flush=True,
+                    )
             if not text:
                 return
             text = normalize_chinese_script(text, self.asr_output_language)

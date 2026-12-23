@@ -441,8 +441,13 @@ class AudioSlicer(LoopWorkerBase):
     def _emit_early_partial(self) -> None:
         if self._partial_slot is None:
             return
+        slot_mode = getattr(self._partial_slot, 'mode', LatestPartialSlot.MODE_PERIODIC)
+        if slot_mode == LatestPartialSlot.MODE_PAUSED:
+            self._next_early_partial_samples = 0
+            return
         if self._early_partial_count > 0:
-            if (self._early_partial_interval_samples <= 0
+            if (slot_mode != LatestPartialSlot.MODE_PERIODIC
+                    or self._early_partial_interval_samples <= 0
                     or self._early_partial_count >= self._early_partial_max_updates):
                 self._next_early_partial_samples = 0
                 return

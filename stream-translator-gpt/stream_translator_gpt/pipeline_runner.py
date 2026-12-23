@@ -10,7 +10,7 @@ from .audio_getter import StreamAudioGetter, LocalFileAudioGetter, DeviceAudioGe
 from .process_audio_capture import ProcessAudioGetter
 from .audio_slicer import AudioSlicer
 from .audio_preprocessor import build_audio_preprocessor
-from .common import AudioSourceQueue, ApiKeyPool, FRAME_DURATION, INFO, is_url, LatestPartialSlot, ObservableTaskQueue, PipelineWorkers, SAMPLE_RATE, create_pipeline_backlog_monitors, configure_utf8_stdio
+from .common import AudioSourceQueue, ApiKeyPool, FRAME_DURATION, INFO, is_url, LatestPartialSlot, ObservableTaskQueue, PipelineWorkers, create_pipeline_backlog_monitors, configure_utf8_stdio
 from .audio_ring_buffer import StartupAudioRingBuffer
 from .common import AUDIO_STREAM_GAP, emit_subtitle_event
 from .provisional_translator import ProvisionalTranslatorController
@@ -453,8 +453,7 @@ def run_inprocess_pipeline(url: str,
                     else 2.0
                 )
                 partial_slot = LatestPartialSlot()
-                slicer._partial_slot = partial_slot
-                slicer._early_partial_trigger_samples = max(1, round(trigger_s * SAMPLE_RATE))
+                slicer.enable_early_partial(partial_slot, trigger_s)
                 transcriber.partial_slot = partial_slot
                 transcriber.on_partial_transcript = provisional.submit_original_only
             provisional.start()

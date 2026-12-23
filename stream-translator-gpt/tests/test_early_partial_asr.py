@@ -380,6 +380,9 @@ def test_preloaded_transcriber_clears_partial_hooks_when_disabled_next_run(monke
 
     class DummySlicer:
         slicing_mode = "omnivad_native"
+        def enable_early_partial(self, slot, trigger_s):
+            self._partial_slot = slot
+
         def loop(self, input_queue, output_queue):
             assert input_queue.get() is None
             output_queue.put(None)
@@ -569,3 +572,28 @@ def test_slicer_respects_oneshot_and_paused_throttle_modes(monkeypatch):
     in_q2.put(None)
     slicer2.loop(in_q2, out_q2)
     assert captured == []
+
+
+def test_enable_early_partial_after_construction_covers_first_utterance(monkeypatch):
+    # The pipeline attaches the slot after building the slicer; the first utterance must preview too.
+    monkeypatch.setattr(
+        "stream_translator_gpt.audio_slicer.create_vad_adapter",
+        lambda *args, **kwargs: _FakeVAD(speech_frames=300),
+    )
+    slicer = AudioSlicer(
+        min_audio_length=0.7, max_audio_length=12.0, target_audio_length=3.0,
+        continuous_no_speech_threshold=0.5, dynamic_no_speech_threshold=False,
+        prefix_retention_length=0.25, vad_threshold=0.35, dynamic_vad_threshold=False,
+        vad_backend="firered", slicing_mode="omnivad_native",
+    )
+    slot = LatestPartialSlot()
+    slicer.enable_early_partial(slot, 2.0)
+    captured = []
+    slot.offer = lambda job: captured.append(job) or True
+
+    in_q = queue.SimpleQueue()
+    for _ in range(350):
+        in_q.put(np.full(FIRERED_FRAME_LENGTH, 0.1, dtype=np.float32))
+    in_q.put(None)
+    slicer.loop(in_q, ObservableTaskQueue())
+    assert [round(job.speech_samples / SAMPLE_RATE, 2) for job in captured] == [2.0]

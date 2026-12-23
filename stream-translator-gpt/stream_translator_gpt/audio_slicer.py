@@ -438,6 +438,12 @@ class AudioSlicer(LoopWorkerBase):
                         self._native_silence_reset_done = True
                         self._native_vad_silence_resets += 1
 
+    def enable_early_partial(self, slot: LatestPartialSlot, trigger_s: float) -> None:
+        """Attach the preview slot after construction, armed for the very first utterance."""
+        self._partial_slot = slot
+        self._early_partial_trigger_samples = max(1, round(trigger_s * SAMPLE_RATE))
+        self._next_early_partial_samples = self._early_partial_trigger_samples
+
     def _emit_early_partial(self) -> None:
         if self._partial_slot is None:
             return
